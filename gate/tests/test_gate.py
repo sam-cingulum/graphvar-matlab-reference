@@ -1109,12 +1109,16 @@ class JudgeArgumentsTest(unittest.TestCase):
         self.assertEqual(outcomes, "timing/outcomes.tsv")
         self.assertIn(outcomes, self.record_members(text))
         sys.path.insert(0, str(REPO / "firstblind" / "g2"))
+        sys.path.insert(0, str(REPO / "firstblind" / "g2-timing"))
         try:
             import make_input
+            import outcomes as g2_outcomes
         finally:
-            sys.path.pop(0)
+            del sys.path[:2]
+        # The null-model record files are judged case by case but not kept (outcomes.NO_COPY).
         small = sorted(f"outputs/n{n}/{step}/{name.rsplit('.', 1)[0]}.txt"
-                       for n in (268, 379) for step, name in make_input.STEP_FILES)
+                       for n in (268, 379) for step, name in make_input.STEP_FILES
+                       if f"{step}/{name}" not in g2_outcomes.NO_COPY)
         self.assertEqual(sorted(m for m in members if m.startswith("outputs/")), small)
         self.assertEqual(sorted(m for m in self.record_members(text) if m.startswith("outputs/")), small)
 

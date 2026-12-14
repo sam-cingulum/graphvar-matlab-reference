@@ -8,7 +8,8 @@ usage: outcomes.py KIT RESULTS OUT
 Run 49406141318 timed the measures steps at under half a second for 37-38 measures at n = 379, and each case
 wrote one ~170-byte record. The record only had output sizes, so nobody could say whether a case returned words or
 was refused. This names every case's outcome from what its record says (graphvar-spec P0-reference-format.md: a
-case record holds "case", "outputs" and "error", which is null or {"identifier", "message"}):
+case record holds "case", "outputs" and "error", which is null or {"identifier", "message"}; the null-model records
+in nm/nm.jsonl and nm4/nm4.jsonl carry "error" only when there is one, so an absent "error" is no error):
 
   RETURNED    "error" is empty (null, [] or "") and "outputs" is a non-empty object (or a non-empty list of objects
               with the same non-empty keys); words = the array elements in it (len(hex), or the product of "size" for a
@@ -27,6 +28,8 @@ inside MATLAB and fails a step whose call returned nothing, so the step is not c
 
 The small case-record files are also copied into the draw record as OUT/outputs/n<n>/<step>/<stem>.txt (verbatim
 when at most COPY_MAX bytes; otherwise one line "TOO_BIG <bytes> <sha256>"; "MISSING" when the step wrote none).
+The null-model files (NO_COPY) are judged case by case like the others but never copied: when they return they are
+megabytes, and a refused call's identifier and message are already in outcomes.tsv.
 """
 import hashlib
 import json
@@ -39,6 +42,7 @@ HEADER = ("atlas", "step", "file", "case", "expect", "outcome", "words", "identi
 OUTCOMES = ("RETURNED", "REFUSED", "EMPTY", "UNREADABLE", "MISSING", "UNEXPECTED", "DUPLICATE")
 EXPECTS = ("RETURNED", "ANY")
 MAX_TEXT = 300
+NO_COPY = {"nm/nm.jsonl", "nm4/nm4.jsonl"}
 
 
 def clean(text, limit=MAX_TEXT):
@@ -147,7 +151,8 @@ def main(argv):
             src = results / f"n{n}" / step / name
             for case, exp, outcome, count, ident, msg in judge_file(src, expect[key]):
                 lines.append("\t".join((str(n), step, name, case, exp, outcome, str(count), ident, msg)))
-            copy_small(src, out / "outputs" / f"n{n}" / step / (name.rsplit(".", 1)[0] + ".txt"))
+            if key not in NO_COPY:
+                copy_small(src, out / "outputs" / f"n{n}" / step / (name.rsplit(".", 1)[0] + ".txt"))
     (out / "timing").mkdir(parents=True, exist_ok=True)
     (out / "timing" / "outcomes.tsv").write_text("\n".join(lines) + "\n")
     rows = [l.split("\t") for l in lines[1:]]

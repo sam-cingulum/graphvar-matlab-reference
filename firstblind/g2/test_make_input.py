@@ -27,43 +27,43 @@ ALLOWED_MATH = {"sqrt", "ldexp"}  # sqrt is correctly rounded by IEEE-754; ldexp
 f64 = lambda h: struct.unpack(">d", bytes.fromhex(h))[0]
 # MANIFEST.txt of make_input.py --seed 101 --profile smoke (test seed 101 only).
 GOLDEN_101 = """\
-abeb88a5891901d8fac69895f9dc4098796820bcaa3d432e3d5b41dad6c2ac45  n268/base/construct.json
-7f35fd7aa6a42af3081efbbc308ad20c770ef355e24325428bf15eac5e935b87  n268/base/matrices.json
-5e57247b0ae8c70e87f619fdf57cf7f3992d6e20e6ddb0b349a3bd98f40315bb  n268/base/nm.json
-7d4b50181707769db2384659b13c7611e8b9a4f39ff3a1dfec839f22e554d30a  n268/base/nm4.json
-0ed9e5cd3049d7d51309bc5a08c97da30612396725030038d1f3ca32005ed274  n268/cm/p103/matrices.json
-51de78b32ef3a1c890d2d561b32e55fde765b3e0be1359d5810fea9e2c8886c7  n268/cm/p2c/cmeasures.json
-0ed9e5cd3049d7d51309bc5a08c97da30612396725030038d1f3ca32005ed274  n268/cm/p2c/matrices.json
-17bc615653307f6c700d1caf81320097a8eb7ae1e11b0c756214295c093c1268  n268/cm/phase1/construct.json
-0ed9e5cd3049d7d51309bc5a08c97da30612396725030038d1f3ca32005ed274  n268/cm/phase1/matrices.json
-3eaa8df0582208fa52558cf91057000a3ca4916b6b96fad5fac14bebc8f022db  n268/expect.json
-96eb9a7a0573341e34f22a55907c82e68af9975ecebff22bad6cb385e57e5e5e  n268/mb/construct.json
-2550b99a2ffd30f2df16bc2586c2fdd2f6336defc76b0c653edb7270fbd99986  n268/mb/matrices.json
+8c23509638b015728b95de00149869ecefadddd53c450e91794d1154329c0bd1  n268/base/construct.json
+bbd80a5395fdece4b116e5ed7ce6227a079a37a463dc4f2eb81c3214aa4f3de7  n268/base/matrices.json
+108532e2c8ead43b8d70bce5f66b93ae70ab5fa5bdc34149e73929df33233680  n268/base/nm.json
+f167f21f675b8e0ea816342ad058c8b56aaa29fa8e6bdc607f4d34e81db4fbe2  n268/base/nm4.json
+fd0f927f331a109bb00ad7c5a41f57cc9c67b9ff5cce668ed62d0f5da284476c  n268/cm/p103/matrices.json
+ab1104f0dce5fa9beeb0fabc2819a86deadc1af445b4b1e733a7d3cda236e778  n268/cm/p2c/cmeasures.json
+fd0f927f331a109bb00ad7c5a41f57cc9c67b9ff5cce668ed62d0f5da284476c  n268/cm/p2c/matrices.json
+aef7ecbe4a5f6cf14e75d7e478d781d4797c50bb198c038f7b66c52e7247864e  n268/cm/phase1/construct.json
+fd0f927f331a109bb00ad7c5a41f57cc9c67b9ff5cce668ed62d0f5da284476c  n268/cm/phase1/matrices.json
+27328744e42d155b40c389287ca210a4aafcfbb1854d616cc3a3b4a8834b2d8d  n268/expect.json
+9911b3449d5692728710c9b0f68362fb845b6418157e5d8cb5a3dc133fef9659  n268/mb/construct.json
+ae486ef141179c87ecd48f1f7ae12cd5c7fdd1a2e044e103c2781f9a0dcf5afe  n268/mb/matrices.json
 8095a18c2e34e487a9c068506c15bd40260fd43fca88032a41d9df4540e7eb54  n268/mb/measures.json
-4767033afee6b104ef497d675769b7e0887bc3937b9c61a24a485d0b404f7499  n268/mw/construct.json
-0bada4644bb8678fa5100bd6446159962b7e2560bae292dfb6c7c7fa0bf262d3  n268/mw/matrices.json
+a0b788826e21d571abb499e4f29d91afd0c589ae2e21a6079eaa91a345142872  n268/mw/construct.json
+d6e5edc4b10c7e49634cfcbe77a6e1a233ffcd4e4379c69660ed2038b48f829e  n268/mw/matrices.json
 0c4e953ee8d5d3a89600531488412157906901628bcd98c2b8cdc8508341545a  n268/mw/measures.json
-e166da85f8c554808a5e80ed944074c86da9a24bb6a15f6e03bc4b2bbb5fadf2  n268/mwd/construct.json
-4670cc8acc37486f1b7c8a1a360116eb2c26444f7795ee380e0c2206c73101eb  n268/mwd/matrices.json
+cd654d256dc5a5a8a35aed2752844367b21d2d5c74fde6248361c00990660b8d  n268/mwd/construct.json
+d8f41ab77e012d95029a9fb8433eb214f14a8f43d3dae94208e2ae1d06db7eec  n268/mwd/matrices.json
 3fd52e632728b87d5b1a345baa2643e3861bdc67da1c87fd47fc95683fe1454c  n268/mwd/measures.json
-0c2e55db5bb72585692b9ff5f0504ac7f60bf6efa0d04c1cf5202d657db3e9ea  n379/base/construct.json
-59f570b3028bb68c6eb9cddc1d2fed5f633324de9ad2f69eaa46c0564a738a13  n379/base/matrices.json
-af2b9d2e54101df371a9f63643a4a900d6563134f240d258866e830b2a1cea9c  n379/base/nm.json
-b99370805264bb2316243e4122b68c32bf3c9aab0355eab9b0a391b09c2b47a8  n379/base/nm4.json
-bd9c72b17013f3f7c22f69de83960ca3815e05026b9f1537f02afd41a31eb894  n379/cm/p103/matrices.json
-35738d03e427a023a7534c4cbfa65c814e1b23728bc4dea9f7d4e5df298d406c  n379/cm/p2c/cmeasures.json
-bd9c72b17013f3f7c22f69de83960ca3815e05026b9f1537f02afd41a31eb894  n379/cm/p2c/matrices.json
-cf73a7180ff36b0c9fb357d5bd2af59ce7823255fbbf37d275dc3e744a58d724  n379/cm/phase1/construct.json
-bd9c72b17013f3f7c22f69de83960ca3815e05026b9f1537f02afd41a31eb894  n379/cm/phase1/matrices.json
-8b3987c79d0410e72939499a049aaf04769aeb65ef82133683219975c13985da  n379/expect.json
-15d74b1b2b7adc3ce4f305819685e0a7235f65f8c1a3fb4abfa840c8fb59c426  n379/mb/construct.json
-d0d08f09efd25a925bad0b9908e36faf0c93f3990fa3403b34aa8522f8e5ee9d  n379/mb/matrices.json
+cafc1df4caa0bdd5682abdab8fe11a2e15bb8b1c4fc72f3dd5c3b392755c4ef3  n379/base/construct.json
+e7f9130bcba6ca905c84389368cf834fe87bd89ab0027c65df4197cadd848e80  n379/base/matrices.json
+7c3309288795d6f3c39ccce5851571ca0a875b85b45ddd2a32909b7b984c66e9  n379/base/nm.json
+bbf665f2b78e00ce9bbe6a2c9d24ec04edc940277ba2c5d088ed547835841260  n379/base/nm4.json
+1ae909eae9edca46ff28ff75e1a2953508da486f1d6335a84a15adb852bf48b7  n379/cm/p103/matrices.json
+465afa2dcd864636a1f636d08531ce5f6f66de390baffe0140a3e56e14a5ec13  n379/cm/p2c/cmeasures.json
+1ae909eae9edca46ff28ff75e1a2953508da486f1d6335a84a15adb852bf48b7  n379/cm/p2c/matrices.json
+fb031faf7547019f3cf1113c26e73d6ac11b03a22140c6af1a3737f19156ebd4  n379/cm/phase1/construct.json
+1ae909eae9edca46ff28ff75e1a2953508da486f1d6335a84a15adb852bf48b7  n379/cm/phase1/matrices.json
+4d714ccc0e4bb73eb9f92a2665db048f16280dd587e809bccabbba97de9aac5b  n379/expect.json
+576c1f5b9dbf8cbc6455a481afb8f5db1a28e878a5097b93d2932eed49cc685a  n379/mb/construct.json
+e0d9071668eb45afdd1f9fe74e51ea016b58201bbdf658a1783f3513da38aec9  n379/mb/matrices.json
 754cfd3ce8cd31d52a2ac333962ce66d9c5c64f8317624642089d9c82224cf4f  n379/mb/measures.json
-997d3062a0946127173f34a328d0e6f7c01825e6a47f59ddb4860d5fa4caf611  n379/mw/construct.json
-4206ef3d3b7caa0633c9232304552c0f5d6158138722222b8fb71fb62df07e59  n379/mw/matrices.json
+d858d9f24a6286db0cc3a2a6f91937e030c0906101e32895975a2b361a0b63f1  n379/mw/construct.json
+a362f4902687630d6116edb3d8b5f93f2114b1d34bc57b251dacdebcfc976690  n379/mw/matrices.json
 18b5c9c25679d8920f2b337345ccdcf96234914c00ac4a814dacc47a4da812f6  n379/mw/measures.json
-fbeadfce2c2375c029dc6ec1c6e108441dd35fd802ae16f1e27f5928cca3d124  n379/mwd/construct.json
-badd41d2714b9a2c0d79cc7ece40e473917f5e64d1b1fd633efcbddcdee08712  n379/mwd/matrices.json
+bba58f3986c82b3a2d189d2a11420a65adf227c7f02efac6261812b7b086c7cc  n379/mwd/construct.json
+686313eb3c56d98ac88e896b24509c6df998093d32d10976277dea0c6fb06740  n379/mwd/matrices.json
 5b2038fe9509bd0e50cfbce00fb8646671778f86477936a3bb3b2b22ed2c590b  n379/mwd/measures.json
 """
 
@@ -201,14 +201,14 @@ class Kit(unittest.TestCase):
     def test_connectomes(self):
         for n in mi.ATLASES:
             mx = self.load(n, "matrices.json")
-            W = [f64(h) for h in mx[f"fc-{n}-s1"]["hex"]]
-            self.assertEqual(mx[f"fc-{n}-s1"]["size"], [n, n])
+            W = [f64(h) for h in mx[f"fc_{n}_s1"]["hex"]]
+            self.assertEqual(mx[f"fc_{n}_s1"]["size"], [n, n])
             self.assertTrue(all(W[i + i * n] == 1.0 for i in range(n)))
             off = [(i, j) for j in range(n) for i in range(j + 1, n)]
-            self.assertTrue(all(mx[f"fc-{n}-s1"]["hex"][i + j * n] == mx[f"fc-{n}-s1"]["hex"][j + i * n] for i, j in off))
+            self.assertTrue(all(mx[f"fc_{n}_s1"]["hex"][i + j * n] == mx[f"fc_{n}_s1"]["hex"][j + i * n] for i, j in off))
             self.assertTrue(all(-1.0 <= W[i + j * n] <= 1.0 for i, j in off))
             self.assertTrue(any(W[i + j * n] < 0 for i, j in off), "no negative correlations")
-            hexes = [mx[f"fc-{n}-s1"]["hex"][i + j * n] for i, j in off]
+            hexes = [mx[f"fc_{n}_s1"]["hex"][i + j * n] for i, j in off]
             self.assertEqual(hexes.count("8000000000000000"), 3)                         # -0.0 pairs
             self.assertGreaterEqual(hexes.count("0000000000000000"), 3)                  # +0.0 pairs
             mags = {}
@@ -216,16 +216,16 @@ class Kit(unittest.TestCase):
                 mags.setdefault(abs(W[i + j * n]), set()).add(math.copysign(1.0, W[i + j * n]))
             ties = [m for m, signs in mags.items() if m > 0 and signs == {1.0, -1.0}]
             self.assertGreaterEqual(len(ties), len(mi.TIE_DENSITIES), "planted signed ties missing")
-            P = [f64(h) for h in mx[f"pv-{n}-s1"]["hex"]]
+            P = [f64(h) for h in mx[f"pv_{n}_s1"]["hex"]]
             self.assertTrue(all(P[i + i * n] == 0.0 for i in range(n)))
             self.assertGreaterEqual(sum(1 for i, j in off if P[i + j * n] == 0.05), 1)
             self.assertGreaterEqual(sum(1 for i, j in off if P[i + j * n] == 0.01), 1)
-            C = [f64(h) for h in mx[f"sc-{n}-s1"]["hex"]]
+            C = [f64(h) for h in mx[f"sc_{n}_s1"]["hex"]]
             for v in C:
                 k = v * 64.0
                 self.assertTrue(v >= 0.0 and k == int(k) and k <= 1023)
-            self.assertTrue(math.isnan(f64(mx[f"fc-{n}-nan"]["hex"][1])))
-            self.assertTrue(math.isinf(f64(mx[f"fc-{n}-inf"]["hex"][1])))
+            self.assertTrue(math.isnan(f64(mx[f"fc_{n}_nan"]["hex"][1])))
+            self.assertTrue(math.isinf(f64(mx[f"fc_{n}_inf"]["hex"][1])))
 
     def test_case_files_match_the_existing_schemas(self):
         for n in mi.ATLASES:
@@ -265,7 +265,7 @@ class Kit(unittest.TestCase):
             cm = self.load(n, "cmeasures.json", "cm/p2c")
             self.assertEqual([(m["case"], m["measures"]) for m in cm],
                              [(f"g2t-{n}-cmeasure-0001", ["M76"]), (f"g2t-{n}-cmeasure-0002", ["M77"])])
-            graphs = {f"g-{n}-s1", f"w-{n}-s1"}
+            graphs = {f"g_{n}_s1", f"w_{n}_s1"}
             for folder in ("cm/phase1", "cm/p103", "cm/p2c"):
                 fm = self.load(n, "matrices.json", folder)
                 self.assertEqual(set(fm), graphs, folder)
@@ -286,8 +286,10 @@ class Kit(unittest.TestCase):
                                  [c["case"] for c in self.load(n, "construct.json", folder)])
                 self.assertEqual(list(expect[f"{folder}/measures.jsonl"]),
                                  [m["case"] for m in self.load(n, "measures.json", folder)])
-            anys = sorted(c for key in expect for c, e in expect[key].items() if e == "ANY")
-            self.assertEqual(anys, sorted(c["case"] for c in cons if c["matrix"].endswith(("-nan", "-inf"))
+            anys = sorted(c for key in expect for c, e in expect[key].items() if e == "ANY"
+                          and c not in mi.ENV_RECORDS.values())   # the null-model environment records are not cases
+            self.assertEqual({expect[f"{s}/{s}.jsonl"][e] for s, e in mi.ENV_RECORDS.items()}, {"ANY"})
+            self.assertEqual(anys, sorted(c["case"] for c in cons if c["matrix"].endswith(("_nan", "_inf"))
                                           or (c["mask"] is not None and len(c["mask"]) != n) or c["value"] == "1.5"))
             self.assertEqual(len(anys), 4)
             self.assertTrue(all(e in ("RETURNED", "ANY") for key in expect for e in expect[key].values()))
@@ -306,6 +308,63 @@ class Kit(unittest.TestCase):
             for c in nm4["sw"]:
                 self.assertIn(c["graph"], {g["name"] for g in nm4["graphs"]})
             self.assertEqual(len(nm4["shuffle"][0]["R"]), n * n)
+
+    def test_every_key_matlab_decodes_is_an_identifier_and_none_collide(self):
+        # Run 49414132853: hyphenated matrix keys (fc-268-s1) were renamed by jsondecode, so every case was refused
+        # with MATLAB:nonExistentField. Every object key of every kit file MATLAB jsondecodes, and every matrix name a
+        # case uses as a field name, must be a valid identifier; files only Python reads are an explicit allow-list.
+        def valid_name(k):  # what jsondecode makes of a key (matlab.lang.makeValidName, then namelengthmax)
+            v = "".join(ch if ch.isascii() and (ch.isalnum() or ch == "_") else "_" for ch in k)
+            return (v if v[:1].isascii() and v[:1].isalpha() else "x" + v)[:63]
+        def pairs_hook(pairs):
+            keys = [k for k, _ in pairs]
+            self.assertEqual(len(keys), len(set(keys)), f"duplicate key in {path}")
+            self.assertEqual(len({valid_name(k) for k in keys}), len(keys), f"keys collide after renaming in {path}")
+            return dict(pairs)
+        self.assertEqual(set(mi.PYTHON_ONLY), {"expect.json"})
+        allowed = {p for p in self.a if p.rsplit("/", 1)[-1] in mi.PYTHON_ONLY}
+        self.assertEqual(allowed, {f"n{n}/expect.json" for n in mi.ATLASES})
+        checked, files = 0, 0
+        for path, data in sorted(self.a.items()):
+            if not path.endswith(".json"):
+                continue
+            obj = json.loads(data, object_pairs_hook=pairs_hook)
+            if path in allowed:
+                continue
+            files += 1
+            names = list(mi.object_keys(obj)) + mi.matrix_names(path.rsplit("/", 1)[-1], obj)
+            for k in names:
+                self.assertTrue(mi.is_matlab_name(k), f"{path}: {k!r}")
+                self.assertEqual(valid_name(k), k)
+            checked += len(names)
+        self.assertEqual(files, 36)
+        self.assertGreater(checked, 0)
+        # Matrix names stay distinct after jsondecode's renaming across each atlas's whole kit as well.
+        for n in mi.ATLASES:
+            mats = {k for p, d in self.a.items() if p.startswith(f"n{n}/") and p.endswith("/matrices.json")
+                    for k in json.loads(d)}
+            self.assertEqual(len({valid_name(k) for k in mats}), len(mats))
+        for good in ("a", "fc_268_s1", "x" * 63, "A9_"):
+            self.assertTrue(mi.is_matlab_name(good), good)
+        for bad in ("", "fc-268-s1", "_a", "9a", "x" * 64, "a b", "a.b", "\u00e9", None, 7):
+            self.assertFalse(mi.is_matlab_name(bad), repr(bad))
+
+    def test_a_non_identifier_matrix_name_is_refused_at_write_time(self):
+        real = mi.atlas_kit
+        def hyphenated(seed, profile, n):
+            kit = real(seed, profile, n)
+            kit["base"]["matrices.json"]["fc-bad"] = kit["base"]["matrices.json"][f"fc_{n}_s1"]
+            return kit
+        def bad_key(seed, profile, n):
+            kit = real(seed, profile, n)
+            kit["base"]["construct.json"][0]["neg-rule"] = "keep"
+            return kit
+        for patch, word, out in ((hyphenated, "fc-bad", "refused1"), (bad_key, "neg-rule", "refused2")):
+            with mock.patch.object(mi, "atlas_kit", patch):
+                with self.assertRaises(SystemExit) as cm:
+                    mi.write_kit(SEED, "smoke", str(self.base / out))
+            self.assertIn("not a MATLAB identifier", str(cm.exception))
+            self.assertIn(word, str(cm.exception))
 
     # ------------------------------------------------------------------ CLI
 
