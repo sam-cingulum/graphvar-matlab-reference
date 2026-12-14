@@ -47,6 +47,8 @@ GATED = {"ref-g1-gated.yml", "ref-phase1-gated.yml", "ref-p103-gated.yml", "ref-
          "ref-nm-rank.yml", "ref-p2.yml", "ref-p2b.yml", "ref-p2c.yml", "ref-p2d.yml"}
 # Jobs inside gated workflows that are deliberately not on R2026b (evidence on old releases, no CPU gate).
 UNGATED_JOBS = {("ref-nm2.yml", "old")}
+# Jobs that never run MATLAB: they judge the run from the gated draws' records (no gate of their own).
+VERDICT_JOBS = {("ref-g1-gated.yml", "verdict")}
 # Byte-identical to harness main fa2b8471 (28 Nov 2026): these back recorded runs (G1 is scored) and stay as
 # they were. A change here is a new workflow file, never an edit.
 HISTORICAL = {
@@ -615,6 +617,10 @@ class WorkflowTest(unittest.TestCase):
                 if (name, job) in UNGATED_JOBS:
                     self.assertNotIn("./gate/", body)
                     continue
+                if (name, job) in VERDICT_JOBS:
+                    self.assertNotIn("./gate/", body)
+                    self.assertNotIn("matlab-actions/", body)
+                    continue
                 self.assertNotIn("matlab-actions/setup-matlab", body, f"{name}/{job} installs MATLAB ungated")
                 opening = body.find("        uses: ./gate/open\n")
                 closing = body.find("        uses: ./gate/close\n")
@@ -648,6 +654,174 @@ class WorkflowTest(unittest.TestCase):
         for path in sorted(WORKFLOWS.glob("*.yml")) + [GATE / "open" / "action.yml", GATE / "close" / "action.yml"]:
             data = yaml.safe_load(path.read_text())
             self.assertIsInstance(data, dict, path.name)
+
+
+def run_block(text, marker):
+    """The `run: |` script of the step that starts with `marker`, de-indented as YAML would."""
+    start = text.index(marker)
+    start = text.index("        run: |\n", start) + len("        run: |\n")
+    lines = []
+    for line in text[start:].split("\n"):
+        if line.strip() and not line.startswith("          "):
+            break
+        lines.append(line[10:])
+    return "\n".join(lines).rstrip() + "\n"
+
+
+class G1VerdictTest(unittest.TestCase):
+    """ref-g1-gated.yml: a refused CPU ends its draw as success with a refusal record, and the `verdict` job, not the
+    colour of single draws, says whether the run passed."""
+    TEXT = (WORKFLOWS / "ref-g1-gated.yml").read_text()
+    APPROVED = "steps.cpu.outputs.approved == 'true'"
+
+    def reference_steps(self):
+        body = WorkflowTest.jobs(None, self.TEXT)["reference"]
+        return re.split(r"\n      - ", body.split("\n    steps:\n", 1)[1])
+
+    def test_every_step_after_the_cpu_guard_is_skipped_on_refusal(self):
+        steps = self.reference_steps()
+        cpu = [i for i, s in enumerate(steps) if s.startswith("id: cpu\n")]
+        self.assertEqual(len(cpu), 1)
+        self.assertIn("gate/cpu_guard.sh results/g1/cpu.txt", steps[cpu[0]])
+        later = steps[cpu[0] + 1:]
+        self.assertGreater(len(later), 8)
+        for step in later[:-1]:
+            cond = re.search(r"\n        if: \$\{\{ (.*) \}\}\n", "\n" + step)
+            self.assertTrue(cond and self.APPROVED in cond.group(1), step.splitlines()[0])
+            self.assertNotIn("always()", cond.group(1))
+        record = later[-1]
+        self.assertTrue(record.startswith("name: Draw record"), record)
+        self.assertIn("if: ${{ always() && steps.cpu.outputs.approved != '' }}", record)
+        self.assertIn("name: draw-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}", record)
+        for path in ("cpu.txt", "refused.txt", "gate/gate_open.txt", "gate/gate_close.txt"):
+            self.assertIn(f"            results/g1/{path}\n", record)
+
+    def test_verdict_job_needs_every_draw_and_always_runs(self):
+        body = "\n" + WorkflowTest.jobs(None, self.TEXT)["verdict"]
+        self.assertIn("\n    needs: reference\n", body)
+        self.assertIn("\n    if: ${{ always() }}\n", body)
+        self.assertIn("\n    permissions:\n      contents: read\n      actions: read\n", body)
+        self.assertNotIn("uses:", body)
+
+    # The CPU step itself, run against the real cpu_guard.sh with a fake lscpu.
+    def cpu_step(self, tmp, model, guard=None):
+        tmp = pathlib.Path(tmp)
+        (tmp / "gate").mkdir()
+        if guard is None:
+            shutil.copy(GATE / "cpu_guard.sh", tmp / "gate" / "cpu_guard.sh")
+        else:
+            (tmp / "gate" / "cpu_guard.sh").write_text(guard)
+        (tmp / "gate" / "cpu_guard.sh").chmod(0o755)
+        fake = tmp / "bin"
+        fake.mkdir()
+        (fake / "lscpu").write_text(f"#!/bin/sh\nprintf 'Architecture: x86_64\\nModel name: {model}\\n'\n")
+        (fake / "lscpu").chmod(0o755)
+        (tmp / "out.txt").write_text("")
+        env = dict(os.environ, PATH=f"{fake}:/usr/bin:/bin", GITHUB_OUTPUT=str(tmp / "out.txt"),
+                   DRAW="ubuntu-24.04 draw 3", RUNNER_TEMP=str(tmp), GITHUB_RUN_ID="7", GITHUB_RUN_ATTEMPT="1", GITHUB_SHA="abc")
+        script = run_block(self.TEXT, "      - id: cpu\n")
+        run = subprocess.run(["bash", "-e", "-c", script], cwd=tmp, env=env, capture_output=True, text=True)
+        return run, (tmp / "out.txt").read_text(), tmp / "results" / "g1"
+
+    def test_cpu_step_approved_refused_and_broken(self):
+        with scratch_dir() as tmp:
+            run, out, res = self.cpu_step(tmp, "AMD EPYC 9V45 96-Core Processor")
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(out, "approved=true\n")
+            self.assertFalse((res / "refused.txt").exists())
+            self.assertIn("CPU approved: AMD EPYC 9V45", (res / "cpu.txt").read_text())
+            self.assertEqual(sorted(p.name for p in res.iterdir()), ["cpu.txt"])
+        with scratch_dir() as tmp:
+            run, out, res = self.cpu_step(tmp, "AMD EPYC 9V74 80-Core Processor")
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(out, "approved=false\n")
+            self.assertEqual((res / "refused.txt").read_text(),
+                             "REFUSED\tubuntu-24.04 draw 3\tCPU rejected: AMD EPYC 9V74 80-Core Processor\t"
+                             "run=7 attempt=1 sha=abc\n")
+            self.assertIn("Model name: AMD EPYC 9V74", (res / "cpu.txt").read_text())
+            self.assertEqual(sorted(p.name for p in res.iterdir()), ["cpu.txt", "refused.txt"])
+        with scratch_dir() as tmp:
+            run, out, res = self.cpu_step(tmp, "AMD EPYC 7763", guard="#!/bin/sh\necho broken >&2\nexit 3\n")
+            self.assertEqual(run.returncode, 3)
+            self.assertEqual(out, "")
+            self.assertFalse((res / "refused.txt").exists())
+
+    # The verdict script, run on draw records shaped like the uploaded ones.
+    def verdict(self, draws, reference_result="success", attempt="1", extra=()):
+        with scratch_dir() as tmp:
+            tmp = pathlib.Path(tmp)
+            records = tmp / "records"
+            records.mkdir()
+            jobs = [{"name": "verdict", "conclusion": None}]
+            for os_, d, conclusion, kind in draws:
+                jobs.append({"name": f"reference ({os_}, {d})", "conclusion": conclusion})
+                rec = records / f"draw-{os_}-{d}-a{attempt}"
+                model = {"pass": "AMD EPYC 7763 64-Core Processor"}.get(kind, "AMD EPYC 9V45 96-Core Processor")
+                if kind == "none":
+                    continue
+                rec.mkdir()
+                if kind in ("refused", "both"):
+                    (rec / "cpu.txt").write_text("Model name: Intel(R) Xeon(R) 6975P-C\n")
+                    (rec / "refused.txt").write_text(
+                        f"REFUSED\t{os_} draw {d}\tCPU rejected: Intel(R) Xeon(R) 6975P-C\trun=7 attempt=1 sha=abc\n")
+                if kind in ("pass", "gatefail", "approved_nogate", "both"):
+                    with (rec / "cpu.txt").open("a") as fh:
+                        fh.write(f"Model name: {model}\nCPU approved: {model}\n")
+                if kind in ("pass", "gatefail", "both"):
+                    (rec / "gate").mkdir()
+                    (rec / "gate" / "gate_open.txt").write_text("GRAPH_GATE_OPEN_OK\n")
+                    (rec / "gate" / "gate_close.txt").write_text(
+                        "GRAPH_GATE_PASS\n" if kind != "gatefail" else "GRAPH_GATE_FAIL\nwarmup words differ\n")
+            for name in extra:
+                (records / name).mkdir()
+            (tmp / "jobs.jsonl").write_text("".join(json.dumps(j) + "\n" for j in jobs))
+            summary = tmp / "summary.md"
+            script = run_block(self.TEXT, "      - name: Verdict\n")
+            self.assertTrue(script.startswith("python3 -I - verdict/jobs.jsonl"))
+            body = script.split("<<'VERDICT'\n", 1)[1].rsplit("VERDICT\n", 1)[0]
+            run = subprocess.run([sys.executable, "-I", "-", str(tmp / "jobs.jsonl"), str(records), reference_result,
+                                  attempt], input=body, capture_output=True, text=True,
+                                 env=dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)))
+            return run.returncode, run.stdout, summary.read_text() if summary.exists() else ""
+
+    SMOKE = [("ubuntu-22.04", 1, "success", "refused"), ("ubuntu-22.04", 2, "success", "pass"),
+             ("ubuntu-24.04", 1, "success", "refused"), ("ubuntu-24.04", 6, "success", "pass")]
+
+    def test_refusals_and_gate_passes_pass_with_a_coverage_table(self):
+        code, out, summary = self.verdict(self.SMOKE)
+        self.assertEqual(code, 0, out)
+        self.assertIn("RUN_VERDICT_PASS", out)
+        self.assertIn("**PASS**: 2 approved-CPU draw(s) checked, 2 refused, 4 draw(s) in attempt 1.", summary)
+        self.assertIn("| OS | AMD EPYC 7763 64-Core Processor | Intel(R) Xeon(R) 6975P-C |", summary)
+        self.assertIn("| ubuntu-22.04 | 1 gate pass | 1 refused |", summary)
+        self.assertIn("| ubuntu-24.04 | 1 gate pass | 1 refused |", summary)
+
+    def test_every_failure_the_lead_named_fails_the_run(self):
+        cases = {
+            "an approved draw whose gate did not pass": self.SMOKE[:1] + [("ubuntu-22.04", 2, "success", "gatefail")],
+            "an approved draw whose job failed after the gate passed": self.SMOKE[:1] + [("ubuntu-22.04", 2, "failure", "pass")],
+            "an approved draw with no gate record": self.SMOKE[:1] + [("ubuntu-22.04", 2, "failure", "approved_nogate")],
+            "a draw with neither a refusal nor a gate pass": self.SMOKE + [("ubuntu-24.04", 2, "failure", "none")],
+            "a draw with both a refusal and a gate pass": self.SMOKE + [("ubuntu-24.04", 2, "success", "both")],
+            "a refused draw whose job did not succeed": self.SMOKE + [("ubuntu-24.04", 2, "failure", "refused")],
+            "zero approved draws": [d for d in self.SMOKE if d[3] == "refused"],
+            "no draws at all": [],
+        }
+        for why, draws in cases.items():
+            code, out, summary = self.verdict(draws)
+            self.assertEqual(code, 1, why)
+            self.assertIn("RUN_VERDICT_FAIL", out, why)
+            self.assertIn("### Why it failed", summary, why)
+
+    def test_a_failed_or_cancelled_matrix_fails_even_with_good_records(self):
+        for result in ("failure", "cancelled", "skipped"):
+            code, out, _ = self.verdict(self.SMOKE, reference_result=result)
+            self.assertEqual(code, 1, result)
+
+    def test_records_of_another_attempt_are_not_counted(self):
+        code, out, _ = self.verdict(self.SMOKE, attempt="2", extra=("draw-ubuntu-22.04-2-a1",))
+        self.assertEqual(code, 1)
+        self.assertIn("matches no draw of this attempt", out)
 
 
 if __name__ == "__main__":
