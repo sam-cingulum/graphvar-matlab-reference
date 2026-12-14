@@ -1,0 +1,35 @@
+name: Gate self-test (no MATLAB)
+# Checks the gate itself on every pull request and push to main: the pins file, the vendored CPM gate files,
+# the CPU guard, the binary-pin enforcement, the probe and wrapper-target verdicts on fake libraries, the CPM
+# wrapper-target suite, and the shape of every workflow. It never installs or runs MATLAB.
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  selftest:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      MKL_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_CBWR: COMPATIBLE
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Pins file and vendored gate agree
+        run: python3 -I gate/pins.py check
+      - name: Gate self-test
+        run: python3 -I gate/tests/test_gate.py -v
+      - name: CPM wrapper-target suite on the vendored reader and C (byte for byte)
+        # The suite needs Python 3.12 (an f-string form 3.10 rejects); ubuntu-22.04 has 3.10. The reader it tests is
+        # 3.10-clean: the gate imports it on both images, and test_gate.py exercises it on both.
+        if: matrix.os == 'ubuntu-24.04'
+        run: python3 -I gate/vendor/test_wrapper_target.py -v

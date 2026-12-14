@@ -1,0 +1,12 @@
+# Byte-for-byte copies from sam-cingulum/cpm-matlab-reference-validation @ 20a0fbb58a79bb2a50ecda198845e1dcdb13856d
+# columns: sha256  vendored-file  <-  source path in that repository
+af2d5b773e2f3d55b17b580aef1fd2b40b9c9fed713d18eef7e1f39d22979c9d  mkl_probe.c  <-  Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428/mkl_probe.c
+5786eb535e7dc4f50611537ad76ff718f85b934079d405a28bf6834763ed1e3c  hash_loaded.py  <-  Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428/hash_loaded.py
+79fb65aa879be7386deb5af396e44babd4fbd143165ea24f17b4d54564e18244  preflight.sh  <-  Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428/preflight.sh
+fe1f634e9425014330bfe074fcc3b7b2600ebedf6bde2baaa295f5b38683edb5  preflight_check.py  <-  Cingulum_Yale_MATLAB_Online/effective_mkl_v1427_v1428/preflight_check.py
+d1ad0f9572ba352bcd88b4817ef35ac0986562f8b5569eda8b68c3cf8fccffb0  check_effective_mkl.m  <-  Cingulum_Yale_MATLAB_Online/direct_cpm_cv_v1433_effective/check_effective_mkl.m
+3cbea9601bf33083b97b2a350e104a36ba304326084f18c5a2e2a2ccbde5547d  effective_warmup.m  <-  Cingulum_Yale_MATLAB_Online/direct_cpm_cv_v1433_effective/effective_warmup.m
+9bd59c36920b69dc2727dfb9c6331ee3614b6fb6eaa8a674c5f4b4a5b046bbcc  wrapper_target.c  <-  Cingulum_Yale_MATLAB_Online/direct_cpm_cv_v1433_effective/wrapper_target.c
+2f8820d603a29edb70899971e295bebf3b25fd86279a4f48eccb65a63409946c  wrapper_target.py  <-  Cingulum_Yale_MATLAB_Online/direct_cpm_cv_v1433_effective/wrapper_target.py
+c581b91597f990b2e9104804f93d9ef8d32fd612de49d3958df2f89f902b150f  wrapper_static.sh  <-  Cingulum_Yale_MATLAB_Online/direct_cpm_cv_v1433_effective/wrapper_static.sh
+709e09e0c60f4198632a690dc82e7cfcd3e48ca0ce0c1751044df5da13f1d7ed  test_wrapper_target.py  <-  Cingulum_Yale_MATLAB_Online/wrapper_target_v1/test_wrapper_target.py

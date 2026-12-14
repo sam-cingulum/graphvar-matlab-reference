@@ -27,9 +27,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
       - name: Approved CPU only
-        run: mkdir -p results/p2c && tools/cpu_gate.sh results/p2c/cpu.txt
+        run: mkdir -p results/p2c && gate/cpu_guard.sh results/p2c/cpu.txt
       - name: Generate synthetic inputs
         run: python3 -I tools/gen_p103.py cases/p103 && python3 -I tools/gen_p2b.py cases/p2b && python3 -I tools/gen_p2c.py cases/p2c
       - name: Record input hashes
@@ -37,18 +39,20 @@ jobs:
       - name: Fetch and verify BCT 2019-03-03 (never committed)
         run: tools/fetch_bct.sh "$RUNNER_TEMP/bct"
       - id: setup
-        uses: matlab-actions/setup-matlab@v3
+        name: Genuine MATLAB R2026b, gated (exact CPU, pinned binaries, ABI preflight, effective-MKL probe)
+        uses: ./gate/open
         with:
-          release: R2026b
-      - name: Record MathWorks binary provenance
-        run: |
-          set -euo pipefail
-          file="$(find /opt/hostedtoolcache/MATLAB -name libmwmathspec.so -type f -print -quit)"
-          sha256sum "$file" | tee -a results/p2c/cpu.txt
+          record: results/p2c/cpu.txt
+          out: results/p2c/gate
       - name: P2-03 path transitivity (M76, M77)
-        uses: matlab-actions/run-command@v3
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
-          command: maxNumCompThreads(1); addpath('drivers'); b = fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'); ref_phase1(b, 'cases/p2c', 'results/p2c/m', 'p2cmeasures')
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); b = fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'); ref_phase1(b, 'cases/p2c', 'results/p2c/m', 'p2cmeasures')
+      - name: Genuine MATLAB R2026b, gated (closing effective-MKL probe)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        uses: ./gate/close
+        with:
+          out: results/p2c/gate
       - name: Digest
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
@@ -57,10 +61,11 @@ jobs:
           rm -rf results/p2c/m/blobs
       - name: Upload
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: p2c-reference-${{ matrix.os }}-${{ matrix.draw }}
           path: |
             results/p2c/*.jsonl
             results/p2c/*.txt
             results/p2c/m/*.json
+            results/p2c/gate/

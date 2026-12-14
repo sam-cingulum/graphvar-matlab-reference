@@ -1,0 +1,77 @@
+name: Genuine MATLAB R2026b Update 1, gated (open)
+description: >-
+  The graph harness's one pre-flight, used in place of setup-matlab by every gated workflow. Refuses the job
+  before any battery runs unless the CPU is exactly an AMD EPYC 7763 or 9V45, the installed MATLAB, its
+  BLAS/LAPACK wrappers, its mkl.so and the action bundles are the bytes pinned in gate/pins.tsv, MKL loaded by
+  a non-MATLAB process answers the pinned getters correctly (CPM ABI preflight), and a MATLAB session launched
+  like the battery's reports one thread and MKL_CBWR AUTO from the pinned mkl.so (CPM effective-MKL probe) and
+  shows MATLAB's BLAS/LAPACK wrappers dispatching into it (CPM wrapper-target proof, rule WRAPPER_TO_PROVIDER).
+inputs:
+  record:
+    description: Provenance file to append CPU and binary hashes to (the workflow's cpu.txt)
+    required: true
+  out:
+    description: Directory for the gate's own records (uploaded with the job's results)
+    required: true
+  products:
+    description: >-
+      MATLAB products to install, as the ungated workflow installed them (empty = MATLAB only, which is what
+      setup-matlab does when the input is omitted)
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Exact-model CPU guard, pins file and vendored gate consistency, job environment
+      shell: bash
+      env:
+        GATE: ${{ github.action_path }}/..
+        GATE_RECORD: ${{ inputs.record }}
+        GATE_OUT: ${{ inputs.out }}
+      run: |
+        set -euo pipefail
+        mkdir -p "$GATE_OUT"
+        test ! -e "$GATE_OUT/mkl_before.tsv"
+        (cd "$GATE" && pwd -P) > "$GATE_OUT/gate_dir.txt"
+        "$GATE/cpu_guard.sh" "$GATE_OUT/cpu.txt"
+        grep '^CPU approved: ' "$GATE_OUT/cpu.txt" >> "$GATE_RECORD"
+        python3 -I "$GATE/pins.py" check | tee -a "$GATE_OUT/cpu.txt"
+        test "$(python3 -I "$GATE/pins.py" value release)" = R2026bU1
+    - uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d
+      with:
+        release: R2026bU1
+        products: ${{ inputs.products }}
+    - name: Enforce the pinned MATLAB binaries, mkl.so and action bundles
+      shell: bash
+      env:
+        GATE: ${{ github.action_path }}/..
+        GATE_RECORD: ${{ inputs.record }}
+        GATE_OUT: ${{ inputs.out }}
+      run: '"$GATE/enforce_pins.sh" "$GATE_RECORD" "$GATE_OUT"'
+    - name: Static record of MATLAB's BLAS/LAPACK wrapper libraries (CPM wrapper_static.sh, record only)
+      shell: bash
+      env:
+        GATE: ${{ github.action_path }}/..
+        GATE_OUT: ${{ inputs.out }}
+      # readelf/objdump only, before MATLAB starts; no verdict reads wrapper-static.txt and it never fails the job.
+      run: timeout 300 bash "$GATE/vendor/wrapper_static.sh" "$(cat "$GATE_OUT/matlab_root.txt")" "$GATE_OUT" || echo "wrapper_static.sh did not finish (record only)"
+    - name: No-MATLAB ABI preflight of the pinned mkl.so (CPM preflight.sh, byte for byte)
+      shell: bash
+      env:
+        GATE: ${{ github.action_path }}/..
+        GATE_OUT: ${{ inputs.out }}
+      run: |
+        set -euo pipefail
+        mkdir -p "$GATE_OUT/abi"
+        bash "$GATE/vendor/preflight.sh" "$(cat "$GATE_OUT/matlab_root.txt")" "$GATE_OUT/abi"
+        cat "$GATE_OUT/abi/preflight_result.txt"
+    - name: Effective-MKL probe in a MATLAB session launched like the battery's (opening)
+      uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+      with:
+        command: addpath(strtrim(fileread('${{ inputs.out }}/gate_dir.txt'))); graph_effective_gate('before', '${{ inputs.out }}')
+    - name: Judge the opening probes against the pins file (CPM validator and wrapper-target reader)
+      shell: bash
+      env:
+        GATE: ${{ github.action_path }}/..
+        GATE_OUT: ${{ inputs.out }}
+      run: python3 -I "$GATE/pins.py" open "$GATE_OUT"

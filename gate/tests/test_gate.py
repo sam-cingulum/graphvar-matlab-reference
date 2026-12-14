@@ -1,0 +1,654 @@
+"""Self-test of the graph harness gate, without MATLAB.  python3 -I gate/tests/test_gate.py -v
+
+Covers the pins file, the vendored CPM gate files and their agreement with the pins file, the exact-model CPU
+guard, the binary-pin enforcement on a fake MATLAB install, the opening/closing verdicts (effective profile and
+backend rule WRAPPER_TO_PROVIDER, with mock libmwblas/libmwlapack wrappers in MATLAB's recorded shape built by the
+vendored CPM wrapper-target fixtures) and the CPM ABI
+preflight on a fake mkl.so (these need cc, and a filesystem whose stat and /proc/self/maps device numbers agree:
+ext4 or tmpfs, as on a hosted runner, not btrfs), and the shape of every workflow: gated ones call the gate and
+pin every action by SHA, historical ones are byte-identical to the harness at fa2b847.
+"""
+import hashlib
+import importlib.util
+import json
+import mmap
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.dont_write_bytecode = True
+GATE = pathlib.Path(__file__).resolve().parents[1]
+REPO = GATE.parent
+WORKFLOWS = REPO / ".github" / "workflows"
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+pins = load("graph_gate_pins", GATE / "pins.py")
+PINS = pins.read_pins()
+# The CPM wrapper-target suite's fixtures (copied verbatim into wrapper_fixtures.py, which says why): its Build
+# (wrapper_target.c with a stub mex.h and a test main) and its mock wrappers in MATLAB's recorded shape. The suite's
+# own tests run as a separate self-test step.
+wtt = load("graph_gate_wrapper_fixtures", GATE / "tests" / "wrapper_fixtures.py")
+WRAPPERS = {"libmwblas.so": ["dgemm_", "ddot_"], "libmwlapack.so": ["dgeqrf_", "dpotrf_"]}
+
+# Workflows that future runs use: they must call gate/open and gate/close.
+GATED = {"ref-g1-gated.yml", "ref-phase1-gated.yml", "ref-p103-gated.yml", "ref-nm.yml", "ref-nm2.yml", "ref-nm3.yml", "ref-nm4.yml", "ref-nm5.yml",
+         "ref-nm-rank.yml", "ref-p2.yml", "ref-p2b.yml", "ref-p2c.yml", "ref-p2d.yml"}
+# Jobs inside gated workflows that are deliberately not on R2026b (evidence on old releases, no CPU gate).
+UNGATED_JOBS = {("ref-nm2.yml", "old")}
+# Byte-identical to harness main fa2b8471 (28 Nov 2026): these back recorded runs (G1 is scored) and stay as
+# they were. A change here is a new workflow file, never an edit.
+HISTORICAL = {
+    "phase0-mex-probe.yml": "288262831b98b3fd9ee17d3735dd9c50d31fc7047102c9b54b128f160eae6c36",
+    "probe-eig.yml": "c6c8fe03127169f44452f4e4b0edd556f80433f057ce62756d8bf65978e041f5",
+    "probe-eig2.yml": "032c7a6a001b7bba84bbdaee70b54f6d1c560949c307b0e2288454065b0c68a3",
+    "probe-eig3.yml": "5ab3bc35b1bfbd44f1b56b0d60295b0a67f75c981e89ef40fc19c3b368934383",
+    "probe-eig4.yml": "5b665c2c2e475ff395044aff8cdaed69640db7aca1428dfd9e28158c38726daa",
+    "probe-eig5.yml": "4eed15e45891f0ac90845c74eb80e2caed8d4867ed2ba17a61033b383f2ac80e",
+    "probe-eig6.yml": "b4b67395b9332444e5bd104a294bb25bb4e4ed28ae83123270f9ea31e6bb7014",
+    "probe-eig6b.yml": "be01c18426a0edda2b97bcb993a1e59dc47277e01c73c0c623892ea4c8be90e6",
+    "probe-eig6c.yml": "2c27ab2f2df7c4e403ba04229366b82ec22944cfeee5ec18c8df7cb69362f779",
+    "ref-g1.yml": "ef5bf23260982e0d08241c9563615ef50b136cdaea8e2ac66f16906769b3ebf5",
+    "ref-p103.yml": "872f3b18d27c0491af8adb8f6938f0777c076f7ba0e1336782538eb0b2a76621",
+    "ref-phase1.yml": "1b839cfe40a3fae09a2dc9a84818b5923f65e415a96bf1e1640c65401748350a",
+}
+HISTORICAL_TOOLS = {"tools/cpu_gate.sh": "53b27ad940328c832350d8192fce3afe33e36675b82211f949a7629f2603c0cb"}
+SELFTEST = {"gate-selftest.yml"}
+RELEASE_CHECK = "addpath('gate'); graph_release_check(); rmpath('gate'); "
+
+# Fake MKL providers (the CPM harness's test fixtures, effective_mkl_v1427_v1428/test_preflight.py and
+# test_probe_abi.py): getters that read back the environment, so a wrong ABI cannot pass.
+MKL_VERSION = ("Intel(R) oneAPI Math Kernel Library Version 2025.3-Product Build 20251007 "
+               "for Intel(R) 64 architecture applications")
+GOOD_MKL = """#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+static int nt(void){const char*e=getenv("MKL_NUM_THREADS");return e?atoi(e):4;}
+int mkl_serv_get_max_threads(void){return nt();}
+int mkl_serv_domain_get_max_threads(int d){return d==1||d==5?nt():9;}
+int mkl_serv_get_dynamic(void){return 1;}
+void MKL_Get_Version_String(char *s,int n){snprintf(s,n,"%s","__VERSION__");}
+int MKL_CBWR_Get(int o){const char*e=getenv("MKL_CBWR");
+  int v=!e?1:!strcmp(e,"AUTO")?2:!strcmp(e,"COMPATIBLE")?3:10; return o==1||o==~0?v:-2;}
+void dgemm_(void){}
+void ddot_(void){}
+void dgeqrf_(void){}
+void dpotrf_(void){}
+""".replace("__VERSION__", MKL_VERSION)
+CONSTANT_THREADS = GOOD_MKL.replace('static int nt(void){const char*e=getenv("MKL_NUM_THREADS");return e?atoi(e):4;}',
+                                    "static int nt(void){return 1;}")
+
+
+def device_numbers_agree(directory):
+    path = pathlib.Path(directory) / "device-check"
+    path.write_bytes(b"x" * 4096)
+    try:
+        with path.open("rb") as handle:
+            view = mmap.mmap(handle.fileno(), 0, prot=mmap.PROT_READ)
+            st = os.stat(path)
+            with open("/proc/self/maps") as maps_file:
+                maps = [line.split() for line in maps_file if line.rstrip().endswith(str(path))]
+            view.close()
+    finally:
+        path.unlink()
+    return bool(maps) and maps[0][3] == "%02x:%02x" % (os.major(st.st_dev), os.minor(st.st_dev))
+
+
+def scratch_dir():
+    base = os.environ.get("RUNNER_TEMP") or None
+    return tempfile.TemporaryDirectory(prefix="graph-gate-test-", dir=base)
+
+
+def write_pins(path, toolcache, files, mkl_version=None, bundles=None):
+    """A pins file like the real one, with this test's toolcache, file hashes and bundle hashes."""
+    lines = [f"release\t{PINS['release']}", f"version\t{PINS['version']}",
+             f"mkl_version\t{mkl_version or PINS['mkl_version']}", f"toolcache\t{toolcache}"]
+    for rel, (digest, size) in files.items():
+        lines.append(f"file\t{rel}\t{digest}\t{size if size is not None else '-'}")
+    for owner_repo, sha in PINS["actions"].items():
+        lines.append(f"action\t{owner_repo}\t{sha}\t-")
+    for owner_repo, rel, digest in (bundles if bundles is not None else PINS["bundles"]):
+        lines.append(f"bundle\t{owner_repo}\t{rel}\t{digest}")
+    pathlib.Path(path).write_text("\n".join(lines) + "\n")
+
+
+def sha(path):
+    return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
+
+
+class PinsFileTest(unittest.TestCase):
+    def test_values_are_the_old_build(self):
+        self.assertEqual(PINS["release"], "R2026bU1")
+        self.assertEqual(PINS["files"]["bin/glnxa64/MATLAB"][0],
+                         "65c14851fcf1b43a0dc505567c110acd0c8bb68f8294678a1cef8ca25a244460")
+        self.assertEqual(PINS["files"]["bin/glnxa64/libmwlapack.so"][0],
+                         "8924853d749f3443c1f4f459c6059bd8d94b5befa317b30f95584e5c8a6c2120")
+        self.assertEqual(PINS["files"]["bin/glnxa64/libmwblas.so"][0],
+                         "54ad67e42605d349a6dbedf2dccf6b14a38f2feb2de69a41ae26681efa865881")
+        self.assertEqual(PINS["version"], "26.2.0.3433840 (R2026b) Update 1")
+        self.assertEqual(PINS["files"]["bin/glnxa64/libmwmathspec.so"][0],
+                         "625bc659a790963d52dca039c66bcbde68c319caba37f89b85dd977c6a3be848")
+        self.assertEqual(PINS["files"]["bin/glnxa64/mkl.so"],
+                         ("afbb1eb0bf3423ab2b049f10047f1d89de097848ded1dd25db060baf81427d04", 59532072))
+        self.assertEqual(PINS["actions"]["matlab-actions/setup-matlab"], "f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d")
+
+    def test_malformed_files_are_refused(self):
+        text = (GATE / "pins.tsv").read_text()
+        bad = {
+            "duplicate version": text + "version\tother\n",
+            "mkl without size": re.sub(r"(file\tbin/glnxa64/mkl.so\t[0-9a-f]{64}\t)[0-9]+", r"\1-", text),
+            "short hash": text.replace("625bc659a790963d", "625bc659", 1),
+            "missing lapack": re.sub(r"file\tbin/glnxa64/libmwlapack.so[^\n]*\n", "", text),
+            "tag not sha": text.replace("f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d", "v3", 1),
+            "unknown kind": text + "extra\tx\n",
+            "CRLF": text.replace("\n", "\r\n"),
+        }
+        with scratch_dir() as tmp:
+            for label, content in bad.items():
+                path = pathlib.Path(tmp) / "pins.tsv"
+                path.write_bytes(content.encode())
+                with self.assertRaises(ValueError, msg=label):
+                    pins.read_pins(path)
+
+
+class VendoredTest(unittest.TestCase):
+    def test_vendored_files_agree_with_the_pins_file(self):
+        self.assertEqual(pins.vendored_problems(PINS), [])
+
+    def test_a_changed_vendored_byte_is_refused(self):
+        with scratch_dir() as tmp:
+            vendor = pathlib.Path(tmp) / "vendor"
+            shutil.copytree(GATE / "vendor", vendor)
+            path = vendor / "preflight_check.py"
+            path.write_bytes(path.read_bytes() + b"\n")
+            self.assertTrue(any("preflight_check.py" in p for p in pins.vendored_problems(PINS, vendor)))
+
+    def test_a_pin_that_the_vendored_validator_does_not_carry_is_refused(self):
+        other = dict(PINS, files=dict(PINS["files"]))
+        other["files"]["bin/glnxa64/mkl.so"] = ("0" * 64, 59532072)
+        self.assertTrue(any("hash_loaded.py pin" in p for p in pins.vendored_problems(other)))
+        other = dict(PINS, mkl_version="Version 2026.0-Product Build 20260101")
+        problems = pins.vendored_problems(other)
+        self.assertTrue(any("check_effective_mkl.m" in p for p in problems))
+
+    def test_copied_wrapper_fixtures_are_verbatim(self):
+        copied = (GATE / "tests" / "wrapper_fixtures.py").read_text().split("import subprocess\n\n", 1)[1]
+        copied = copied.replace("def __init__(self, base, source_dir, cflags=()):",
+                                "def __init__(self, base, source_dir=HERE, cflags=()):")
+        vendored = (GATE / "vendor" / "test_wrapper_target.py").read_text()
+        blocks = [block.strip("\n") for block in copied.split("\n\n") if block.strip()]
+        self.assertGreaterEqual(len(blocks), 8)
+        for block in blocks:
+            self.assertIn(block, vendored)
+
+    def test_job_environment(self):
+        good = {"MKL_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_CBWR": "COMPATIBLE"}
+        self.assertEqual(pins.env_problems(good), [])
+        self.assertTrue(pins.env_problems(dict(good, MKL_CBWR="AUTO")))
+        self.assertTrue(pins.env_problems(dict(good, MKL_NUM_THREADS="2")))
+        self.assertTrue(pins.env_problems(dict(good, MKL_VERBOSE="1")))
+        self.assertTrue(pins.env_problems({}))
+
+
+class CpuGuardTest(unittest.TestCase):
+    def guard(self, lscpu_text):
+        with scratch_dir() as tmp:
+            tmp = pathlib.Path(tmp)
+            fake = tmp / "bin"
+            fake.mkdir()
+            (fake / "lscpu.txt").write_text(lscpu_text)
+            (fake / "lscpu").write_text(f"#!/bin/sh\ncat '{fake / 'lscpu.txt'}'\n")
+            (fake / "lscpu").chmod(0o755)
+            env = dict(os.environ, PATH=f"{fake}:/usr/bin:/bin")
+            run = subprocess.run(["bash", str(GATE / "cpu_guard.sh"), str(tmp / "out" / "cpu.txt")],
+                                 env=env, capture_output=True, text=True)
+            return run.returncode
+
+    def test_approved_models(self):
+        for model in ("AMD EPYC 7763 64-Core Processor", "AMD EPYC 9V45 96-Core Processor", "AMD EPYC 7763"):
+            self.assertEqual(self.guard(f"Architecture: x86_64\nModel name:          {model}\n"), 0, model)
+
+    def test_refused_models(self):
+        for model in ("AMD EPYC 77630 64-Core Processor", "AMD EPYC 9V45X 96-Core Processor", "AMD EPYC 7B13",
+                      "AMD EPYC 9V74 80-Core Processor", "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz",
+                      "AMD EPYC 7763 64-Core Processor (fake)", "XAMD EPYC 7763", "AMD EPYC  7763"):
+            self.assertEqual(self.guard(f"Model name: {model}\n"), 86, model)
+        self.assertEqual(self.guard("Architecture: x86_64\n"), 86)
+        self.assertEqual(self.guard("Model name: AMD EPYC 7763 64-Core Processor\n"
+                                    "Model name: AMD EPYC 9V74 80-Core Processor\n"), 86)
+
+
+class EnforcePinsTest(unittest.TestCase):
+    """enforce_pins.sh on a fake toolcache with fake libraries, a fake matlab and fake action bundles."""
+
+    def setUp(self):
+        self.tmp = scratch_dir()
+        self.addCleanup(self.tmp.cleanup)
+        base = pathlib.Path(self.tmp.name).resolve()
+        self.toolcache = base / "toolcache"
+        self.root = self.toolcache / "2026.2.999" / "x64"
+        (self.root / "bin" / "glnxa64").mkdir(parents=True)
+        self.files = {}
+        for index, rel in enumerate(pins.REQUIRED_FILES):
+            (self.root / rel).write_bytes(f"fake {rel} {index}".encode() * (index + 1))
+            size = (self.root / rel).stat().st_size if rel.endswith("mkl.so") else None
+            self.files[rel] = (sha(self.root / rel), size)
+        (self.root / "bin" / "matlab").write_text("#!/bin/sh\nexit 0\n")
+        (self.root / "bin" / "matlab").chmod(0o755)
+        self.actions = base / "actions"
+        self.bundles = []
+        for owner_repo, rel, _ in PINS["bundles"]:
+            path = self.actions / owner_repo / PINS["actions"][owner_repo] / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"bundle {owner_repo} {rel}\n")
+            self.bundles.append((owner_repo, rel, sha(path)))
+        self.suite = base / "gate"
+        self.suite.mkdir()
+        for name in ("pins.py", "enforce_pins.sh"):
+            shutil.copy(GATE / name, self.suite / name)
+        self.out = base / "out"
+        self.record = base / "cpu.txt"
+        self.env = dict(os.environ, PATH=f"{self.root / 'bin'}:/usr/bin:/bin", MKL_NUM_THREADS="1",
+                        OMP_NUM_THREADS="1", MKL_CBWR="COMPATIBLE", RUNNER_WORKSPACE=str(base / "work" / "repo"))
+        for key in ("MKL_VERBOSE", "MKL_DOMAIN_NUM_THREADS", "MKL_DYNAMIC", "MKL_ENABLE_INSTRUCTIONS", "LD_PRELOAD"):
+            self.env.pop(key, None)
+
+    def run_enforce(self, files=None, bundles=None, env=None):
+        write_pins(self.suite / "pins.tsv", self.toolcache, files or self.files,
+                   bundles=self.bundles if bundles is None else bundles)
+        return subprocess.run(["bash", str(self.suite / "enforce_pins.sh"), str(self.record), str(self.out),
+                               str(self.actions)], env=env or self.env, capture_output=True, text=True)
+
+    def test_the_pinned_build_passes_and_is_recorded(self):
+        run = self.run_enforce()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        record = self.record.read_text()
+        for rel in pins.REQUIRED_FILES:
+            self.assertIn(f"{self.files[rel][0]}  {self.root / rel}", record)
+        self.assertIn("MATLAB build pinned: " + PINS["version"], record)
+        self.assertEqual((self.out / "matlab_root.txt").read_text(), f"{self.root}\n")
+
+    def test_each_changed_library_is_refused(self):
+        for rel in pins.REQUIRED_FILES:
+            original = (self.root / rel).read_bytes()
+            (self.root / rel).write_bytes(original[:-1] + b"!")
+            files = dict(self.files)
+            if files[rel][1] is not None:
+                files[rel] = (files[rel][0], len(original))
+            self.assertEqual(self.run_enforce(files).returncode, 87, rel)
+            (self.root / rel).write_bytes(original)
+
+    def test_wrong_mkl_size_is_refused(self):
+        files = dict(self.files)
+        files["bin/glnxa64/mkl.so"] = (files["bin/glnxa64/mkl.so"][0], files["bin/glnxa64/mkl.so"][1] + 1)
+        self.assertEqual(self.run_enforce(files).returncode, 87)
+
+    def test_changed_action_bundle_is_refused(self):
+        bundles = list(self.bundles)
+        bundles[0] = (bundles[0][0], bundles[0][1], "0" * 64)
+        self.assertEqual(self.run_enforce(bundles=bundles).returncode, 87)
+
+    def test_second_install_is_refused(self):
+        other = self.toolcache / "2026.2.998" / "x64" / "bin" / "glnxa64"
+        other.mkdir(parents=True)
+        shutil.copy(self.root / "bin/glnxa64/libmwmathspec.so", other / "libmwmathspec.so")
+        self.assertEqual(self.run_enforce().returncode, 87)
+
+    def test_matlab_from_elsewhere_is_refused(self):
+        elsewhere = pathlib.Path(self.tmp.name) / "elsewhere"
+        elsewhere.mkdir()
+        shutil.copy(self.root / "bin" / "matlab", elsewhere / "matlab")
+        self.assertEqual(self.run_enforce(env=dict(self.env, PATH=f"{elsewhere}:/usr/bin:/bin")).returncode, 87)
+
+    def test_job_environment_is_enforced(self):
+        self.assertEqual(self.run_enforce(env=dict(self.env, MKL_CBWR="AUTO")).returncode, 87)
+        self.assertEqual(self.run_enforce(env=dict(self.env, MKL_VERBOSE="1")).returncode, 87)
+        env = dict(self.env)
+        del env["OMP_NUM_THREADS"]
+        self.assertEqual(self.run_enforce(env=env).returncode, 87)
+
+
+def tools_ready():
+    return all(shutil.which(tool) for tool in ("cc", "objdump", "ldd", "timeout"))
+
+
+class ProbeTestBase(unittest.TestCase):
+    """A fake MATLAB root holding a fake mkl.so; the vendored probe compiled as the CPM ABI preflight binary."""
+
+    def setUp(self):
+        if not tools_ready():
+            self.skipTest("cc, objdump, ldd and timeout needed")
+        self.tmp = scratch_dir()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = pathlib.Path(self.tmp.name).resolve()
+        if not device_numbers_agree(self.base):
+            self.skipTest(f"{self.base}: stat and /proc/self/maps device numbers differ (btrfs); runs in CI")
+        self.toolcache = self.base / "toolcache"
+        self.root = self.toolcache / "2026.2.999" / "x64"
+        (self.root / "bin" / "glnxa64").mkdir(parents=True)
+        (self.root / "sys" / "os" / "glnxa64").mkdir(parents=True)
+        self.provider = self.root / "bin" / "glnxa64" / "mkl.so"
+
+    def compile_provider(self, code):
+        source = self.base / "mkl.c"
+        source.write_text(code)
+        run = subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC", str(source), "-o",
+                              str(self.provider)], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+    def pins_for_provider(self, **overrides):
+        files = {rel: ("0" * 64, None) for rel in pins.REQUIRED_FILES}
+        data = self.provider.read_bytes()
+        files["bin/glnxa64/mkl.so"] = (hashlib.sha256(data).hexdigest(), len(data))
+        for library in WRAPPERS:
+            path = self.root / "bin" / "glnxa64" / library
+            if path.exists() and "wrapper_sha256" not in overrides:
+                files[f"bin/glnxa64/{library}"] = (sha(path), None)
+        path = self.base / "pins.tsv"
+        write_pins(path, self.toolcache, files, overrides.get("mkl_version"))
+        result = pins.read_pins(path)
+        if "mkl_sha256" in overrides:
+            result["files"]["bin/glnxa64/mkl.so"] = (overrides["mkl_sha256"], len(data))
+        return result
+
+
+class VerdictTest(ProbeTestBase):
+    """pins.py open/close on probe records made by the vendored mkl_probe.c (standalone build) on a fake mkl.so.
+    The in-MATLAB probe is the same run_probe code compiled as a MEX file."""
+
+    def setUp(self):
+        super().setUp()
+        self.binary = self.base / "probe"
+        run = subprocess.run(["cc", "-O1", "-std=gnu11", "-DCPM_PREFLIGHT", "-o", str(self.binary),
+                              str(GATE / "vendor" / "mkl_probe.c"), "-ldl"], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.out = self.base / "gate"
+        self.out.mkdir()
+        (self.out / "matlab_root.txt").write_text(f"{self.root}\n")
+        # Genuine MATLAB R2026b's mkl.so reports AUTO whatever the job's MKL_CBWR label; the fake reads it back.
+        self.label = {"MKL_CBWR": "COMPATIBLE", "RUNNER_TEMP": str(self.base)}
+        # The vendored wrapper_target.c, built as the CPM suite builds it, and MATLAB's two wrapper libraries in
+        # the recorded shape (mov GOT(<name>vector)(%rip),%rax; jmp *(%rax)), filled from the fake mkl.so.
+        self.wt_dir = self.base / "wrapper-target"
+        self.wt_dir.mkdir()
+        self.wt = wtt.Build(self.wt_dir, GATE / "vendor")
+        self.install_wrappers()
+
+    def wrapper(self, library):
+        return self.root / "bin" / "glnxa64" / library
+
+    def install_wrappers(self, target=None, only=None):
+        """Build libmwblas.so and libmwlapack.so (or only one of them) dispatching into target (default the
+        qualified provider's path)."""
+        target = target or self.provider
+        for library, names in WRAPPERS.items():
+            if only in (None, library):
+                self.wt.lib(self.wrapper(library), wtt.real_wrapper(names, fill=wtt.fill_each(target, names)), "-O0")
+
+    def probe(self, phase, threads="1", cbwr="AUTO", globals_from_wrappers=True):
+        """The CPM probe and the CPM wrapper-target probe for one phase. In MATLAB both run in one process that
+        has the wrappers loaded globally; here the wrappers are preloaded into the MKL probe's process so the
+        global names resolve to them, and the wrapper-target test main loads them itself."""
+        scratch = self.base / f"probe-{phase}"
+        scratch.mkdir()
+        env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "MKL_NUM_THREADS": threads, "OMP_NUM_THREADS": threads,
+               "MKL_CBWR": cbwr}
+        libraries = [str(self.wrapper(library)) for library in WRAPPERS]
+        if globals_from_wrappers:
+            env["LD_PRELOAD"] = ":".join(libraries)
+        run = subprocess.run([str(self.binary), str(self.root), str(self.provider), str(scratch / "a.tsv"),
+                              str(scratch / "b.tsv")], env=env, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        shutil.copy(scratch / "a.tsv", self.out / f"mkl_{phase}.tsv")
+        run = subprocess.run([str(self.wt_dir / "probe"), str(self.root), str(self.provider), "0", *libraries],
+                             env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        (self.out / f"wrapper_{phase}.tsv").write_text(run.stdout)
+
+    def session(self, phase, **changes):
+        record = {"phase": phase, "release": PINS["version"], "blas": "Intel(R) oneAPI Math Kernel Library",
+                  "lapack": "Intel(R) oneAPI Math Kernel Library", "matlabroot": str(self.root),
+                  "provider": str(self.provider), "dynamic": "1", "maxNumCompThreads": 1}
+        record.update(changes)
+        (self.out / f"session_{phase}.json").write_text(json.dumps(record) + "\n")
+        (self.out / f"warmup_{phase}.bin").write_bytes(b"\x01" * pins.WARMUP_BYTES)
+
+    def test_pinned_provider_opens_and_closes(self):
+        self.compile_provider(GOOD_MKL)
+        p = self.pins_for_provider()
+        self.probe("before"); self.session("before")
+        text = pins.run_open(self.out, p, environ=self.label)
+        self.assertTrue(text.startswith(pins.OPEN_OK + "\n"), text)
+        self.assertIn("profile\tEFFECTIVE_PROFILE_MATCH", text)
+        self.assertIn("backend_rule\tWRAPPER_TO_PROVIDER\n", text)
+        self.assertIn(f"wrapper_target\tWRAPPER_TARGETS_PROVIDER | {self.provider} ", text)
+        self.assertTrue((self.out / "wrapper_target_open.txt").read_text().startswith("WRAPPER_TARGETS_PROVIDER | "))
+        self.probe("after"); self.session("after")
+        text = pins.run_close(self.out, p, environ=self.label)
+        self.assertTrue(text.startswith(pins.CLOSE_OK + "\n"), text)
+        verdict = (self.out / "wrapper_target.txt").read_text()
+        self.assertTrue(verdict.startswith(f"WRAPPER_TARGETS_PROVIDER | {self.provider} "), verdict)
+        for name in ("dgemm_", "ddot_", "dgeqrf_", "dpotrf_"):
+            self.assertIn(f"{name}={name} (export", verdict)
+
+    def test_a_wrapper_that_dispatches_elsewhere_is_refused_before_the_battery(self):
+        self.compile_provider(GOOD_MKL)
+        decoy = self.wt.lib(self.root / "bin" / "glnxa64" / "libother_blas.so", wtt.OTHER, "-O0")
+        self.install_wrappers(target=decoy, only="libmwlapack.so")
+        p = self.pins_for_provider()
+        self.probe("before"); self.session("before")
+        with self.assertRaisesRegex(ValueError, "backend rule WRAPPER_TO_PROVIDER: WRAPPER_TARGET_UNPROVEN"):
+            pins.run_open(self.out, p, environ=self.label)
+
+    def test_global_names_that_are_not_matlabs_wrappers_are_refused(self):
+        self.compile_provider(GOOD_MKL)
+        p = self.pins_for_provider()
+        self.probe("before", globals_from_wrappers=False); self.session("before")
+        with self.assertRaisesRegex(ValueError, "global dgemm_ owned by unresolved"):
+            pins.run_open(self.out, p, environ=self.label)
+
+    def test_wrapper_bytes_that_are_not_pinned_are_refused(self):
+        self.compile_provider(GOOD_MKL)
+        p = self.pins_for_provider(wrapper_sha256=True)
+        self.probe("before"); self.session("before")
+        with self.assertRaisesRegex(ValueError, "libmwblas.so on disk is not the pinned bytes"):
+            pins.run_open(self.out, p, environ=self.label)
+
+    def test_close_refuses_a_wrapper_replaced_after_the_opening_probe(self):
+        self.compile_provider(GOOD_MKL)
+        p = self.pins_for_provider()
+        self.probe("before"); self.session("before")
+        pins.run_open(self.out, p, environ=self.label)
+        # Same bytes at the same path, another inode (the old file is kept, so its inode cannot be reused).
+        self.wrapper("libmwblas.so").rename(self.base / "libmwblas.so.replaced")
+        self.install_wrappers(only="libmwblas.so")
+        self.assertEqual(sha(self.wrapper("libmwblas.so")), sha(self.base / "libmwblas.so.replaced"))
+        self.probe("after"); self.session("after")
+        # The wrapper is a loaded library, so the CPM validator refuses first; the wrapper checks would refuse too.
+        with self.assertRaisesRegex(ValueError, "library changed across phases|wrapper"):
+            pins.run_close(self.out, p, environ=self.label)
+
+    def test_close_refuses_when_the_closing_wrapper_record_is_missing(self):
+        self.compile_provider(GOOD_MKL)
+        p = self.pins_for_provider()
+        self.probe("before"); self.session("before")
+        self.probe("after"); self.session("after")
+        (self.out / "wrapper_after.tsv").unlink()
+        with self.assertRaises(OSError):
+            pins.run_close(self.out, p, environ=self.label)
+
+    def test_two_threads_are_refused(self):
+        self.compile_provider(GOOD_MKL)
+        p = self.pins_for_provider()
+        self.probe("before", threads="2"); self.session("before")
+        with self.assertRaisesRegex(ValueError, "effective profile"):
+            pins.run_open(self.out, p, environ=self.label)
+
+    def test_compatible_mode_in_process_is_refused(self):
+        # The CPM rulings: the effective mode must be AUTO (2); COMPATIBLE (3) in process is another profile.
+        self.compile_provider(GOOD_MKL)
+        p = self.pins_for_provider()
+        self.probe("before", cbwr="COMPATIBLE"); self.session("before")
+        with self.assertRaisesRegex(ValueError, "effective profile"):
+            pins.run_open(self.out, p, environ=self.label)
+
+    def test_unpinned_mkl_is_refused(self):
+        self.compile_provider(GOOD_MKL)
+        p = self.pins_for_provider(mkl_sha256="0" * 64)
+        self.probe("before"); self.session("before")
+        with self.assertRaisesRegex(ValueError, "not the pinned MKL build"):
+            pins.run_open(self.out, p, environ=self.label)
+        p = self.pins_for_provider(mkl_version="Version 2026.0-Product Build 20260101")
+        with self.assertRaisesRegex(ValueError, "version string"):
+            pins.run_open(self.out, p, environ=self.label)
+
+    def test_close_refuses_a_session_difference(self):
+        self.compile_provider(GOOD_MKL)
+        p = self.pins_for_provider()
+        self.probe("before"); self.session("before")
+        self.probe("after"); self.session("after", blas="another BLAS")
+        with self.assertRaisesRegex(ValueError, "blas"):
+            pins.run_close(self.out, p, environ=self.label)
+
+    def test_close_refuses_different_warmup_words(self):
+        self.compile_provider(GOOD_MKL)
+        p = self.pins_for_provider()
+        self.probe("before"); self.session("before")
+        self.probe("after"); self.session("after")
+        (self.out / "warmup_after.bin").write_bytes(b"\x01" * (pins.WARMUP_BYTES - 1) + b"\x02")
+        with self.assertRaisesRegex(ValueError, "warm-up"):
+            pins.run_close(self.out, p, environ=self.label)
+
+    def test_close_refuses_a_changed_provider(self):
+        self.compile_provider(GOOD_MKL)
+        p = self.pins_for_provider()
+        self.probe("before"); self.session("before")
+        self.compile_provider(GOOD_MKL + "int extra_symbol(void){return 0;}\n")
+        self.probe("after"); self.session("after")
+        with self.assertRaises(ValueError):
+            pins.run_close(self.out, p, environ=self.label)
+
+
+class AbiPreflightTest(ProbeTestBase):
+    """The vendored CPM preflight.sh, with its validator re-pinned to the fake provider (as the CPM tests do)."""
+
+    def run_preflight(self, code):
+        self.compile_provider(code)
+        suite = self.base / "suite"
+        suite.mkdir(exist_ok=True)
+        for name in ("mkl_probe.c", "preflight.sh", "preflight_check.py"):
+            shutil.copy(GATE / "vendor" / name, suite / name)
+        data = self.provider.read_bytes()
+        source = (GATE / "vendor" / "hash_loaded.py").read_text().replace("/opt/hostedtoolcache/MATLAB",
+                                                                           str(self.toolcache))
+        for pattern, value in ((r'PIN_SHA256 = "[0-9a-f]{64}"', f'PIN_SHA256 = "{hashlib.sha256(data).hexdigest()}"'),
+                               (r"PIN_SIZE = [0-9]+", f"PIN_SIZE = {len(data)}")):
+            source, count = re.subn(pattern, value, source)
+            self.assertEqual(count, 1)
+        (suite / "hash_loaded.py").write_text(source)
+        out = self.base / "abi"
+        out.mkdir(exist_ok=True)
+        run = subprocess.run(["bash", str(suite / "preflight.sh"), str(self.root), str(out)],
+                             env=dict(os.environ, RUNNER_TEMP=str(self.base)), capture_output=True, text=True)
+        return run, (out / "preflight_result.txt").read_text()
+
+    def test_good_provider_passes(self):
+        run, result = self.run_preflight(GOOD_MKL)
+        self.assertEqual(run.returncode, 0, run.stderr + result)
+        self.assertTrue(result.startswith("PREFLIGHT_ABI_OK\n"), result)
+
+    def test_constant_thread_answer_is_refused(self):
+        run, result = self.run_preflight(CONSTANT_THREADS)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertTrue(result.startswith("PREFLIGHT_ABI_REFUSED"), result)
+
+
+class WorkflowTest(unittest.TestCase):
+    USES = re.compile(r"^\s*(?:- )?uses: (\S+)\s*$", re.M)
+
+    def jobs(self, text):
+        """Split a workflow into its jobs by the two-space job keys under 'jobs:'."""
+        body = text.split("\njobs:\n", 1)[1]
+        parts = re.split(r"(?m)^  ([A-Za-z0-9_-]+):\n", body)
+        return dict(zip(parts[1::2], parts[2::2]))
+
+    def test_every_workflow_is_classified(self):
+        present = {p.name for p in WORKFLOWS.glob("*.yml")}
+        self.assertEqual(present, GATED | set(HISTORICAL) | SELFTEST)
+        self.assertFalse(GATED & set(HISTORICAL))
+
+    def test_historical_workflows_are_byte_identical(self):
+        for name, digest in HISTORICAL.items():
+            self.assertEqual(sha(WORKFLOWS / name), digest, name)
+        for rel, digest in HISTORICAL_TOOLS.items():
+            self.assertEqual(sha(REPO / rel), digest, rel)
+
+    def test_every_action_in_gated_files_is_pinned_by_sha(self):
+        allowed = {f"{owner_repo}@{sha_}" for owner_repo, sha_ in PINS["actions"].items()}
+        allowed |= {"./gate/open", "./gate/close"}
+        files = [WORKFLOWS / n for n in sorted(GATED | SELFTEST)] + [GATE / "open" / "action.yml",
+                                                                    GATE / "close" / "action.yml"]
+        for path in files:
+            uses = self.USES.findall(path.read_text())
+            self.assertTrue(uses, path.name)
+            for use in uses:
+                self.assertIn(use, allowed, f"{path.name}: {use}")
+
+    def test_gated_jobs_open_before_and_close_after_matlab(self):
+        for name in sorted(GATED):
+            text = (WORKFLOWS / name).read_text()
+            self.assertNotIn("tools/cpu_gate.sh", text, name)
+            for key in ("MKL_CBWR: COMPATIBLE", 'MKL_NUM_THREADS: "1"', 'OMP_NUM_THREADS: "1"'):
+                self.assertIn(key, text.split("\njobs:\n")[0], f"{name}: {key}")
+            for job, body in self.jobs(text).items():
+                if (name, job) in UNGATED_JOBS:
+                    self.assertNotIn("./gate/", body)
+                    continue
+                self.assertNotIn("matlab-actions/setup-matlab", body, f"{name}/{job} installs MATLAB ungated")
+                opening = body.find("        uses: ./gate/open\n")
+                closing = body.find("        uses: ./gate/close\n")
+                runs = [m.start() for m in re.finditer(r"uses: matlab-actions/run-command@", body)]
+                self.assertTrue(runs, f"{name}/{job}")
+                self.assertTrue(0 < opening < runs[0] <= runs[-1] < closing, f"{name}/{job} gate order")
+                self.assertIn("      - id: setup\n", body[:opening])
+                self.assertEqual(body.count("./gate/open"), 1)
+                self.assertEqual(body.count("./gate/close"), 1)
+                res = re.search(r"\n          out: (results/[a-z0-9_-]+)/gate\n", body[opening:]).group(1)
+                self.assertIn(f"gate/cpu_guard.sh {res}/cpu.txt", body)
+                self.assertIn(f"record: {res}/cpu.txt", body)
+                upload = body[body.find("actions/upload-artifact@"):]
+                self.assertTrue(re.search(rf"\n          path: {res}\n", upload) or f"{res}/gate/" in upload,
+                                f"{name}/{job}: the upload drops the gate records")
+                # Every battery session checks the release in process before it computes anything.
+                commands = re.findall(r"\n          command: ([^\n]+)", body)
+                self.assertTrue(commands, f"{name}/{job}")
+                for command in commands:
+                    self.assertTrue(command.startswith(RELEASE_CHECK + "maxNumCompThreads(1);"), f"{name}/{job}: {command}")
+
+    def test_open_action_installs_the_pinned_release(self):
+        text = (GATE / "open" / "action.yml").read_text()
+        self.assertEqual(re.findall(r"\n        release: (\S+)\n", text), [PINS["release"]])
+
+    def test_workflows_parse_as_yaml(self):
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("PyYAML not installed")
+        for path in sorted(WORKFLOWS.glob("*.yml")) + [GATE / "open" / "action.yml", GATE / "close" / "action.yml"]:
+            data = yaml.safe_load(path.read_text())
+            self.assertIsInstance(data, dict, path.name)
+
+
+if __name__ == "__main__":
+    unittest.main()
