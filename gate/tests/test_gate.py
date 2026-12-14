@@ -48,11 +48,11 @@ WRAPPERS = {"libmwblas.so": ["dgemm_", "ddot_"], "libmwlapack.so": ["dgeqrf_", "
 
 # Workflows that future runs use: they must call gate/open and gate/close.
 GATED = {"ref-g1-gated.yml", "ref-g1-paired.yml", "ref-phase1-gated.yml", "ref-p103-gated.yml", "ref-nm.yml", "ref-nm2.yml", "ref-nm3.yml", "ref-nm4.yml", "ref-nm5.yml",
-         "ref-nm-rank.yml", "ref-p2.yml", "ref-p2b.yml", "ref-p2c.yml", "ref-p2d.yml"}
+         "ref-nm-rank.yml", "ref-p2.yml", "ref-p2b.yml", "ref-p2c.yml", "ref-p2d.yml", "ref-g2-timing.yml"}
 # Jobs inside gated workflows that are deliberately not on R2026b (evidence on old releases, no CPU gate).
 UNGATED_JOBS = {("ref-nm2.yml", "old")}
 # Jobs that never run MATLAB: they judge the run from the gated draws' records (no gate of their own).
-VERDICT_JOBS = {("ref-g1-gated.yml", "verdict"), ("ref-g1-paired.yml", "verdict")}
+VERDICT_JOBS = {("ref-g1-gated.yml", "verdict"), ("ref-g1-paired.yml", "verdict"), ("ref-g2-timing.yml", "verdict")}
 # Byte-identical to harness main fa2b8471 (28 Nov 2026): these back recorded runs (G1 is scored) and stay as
 # they were. A change here is a new workflow file, never an edit.
 HISTORICAL = {
