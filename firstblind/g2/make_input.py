@@ -20,9 +20,9 @@ Usage: python3 -I -B make_input.py --seed N --profile smoke --out DIR
 
 Writes, for each atlas n in (379, 268), kit folders under DIR/n<n>/, one per kind of step, so each step's cost
 can be timed on its own:
-  base/  matrices.json   {name: {"size": [r, c], "hex": [...]}}: per subject fc-<n>-s<k> (correlation, diagonal
-                         1), pv-<n>-s<k> (synthetic p-values, diagonal 0), sc-<n>-s<k> (non-negative count matrix),
-                         the Python-side graphs g-/w-<n>-s1, and the refusal inputs.
+  base/  matrices.json   {name: {"size": [r, c], "hex": [...]}}: per subject fc_<n>_s<k> (correlation, diagonal
+                         1), pv_<n>_s<k> (synthetic p-values, diagonal 0), sc_<n>_s<k> (non-negative count matrix),
+                         the Python-side graphs g_/w_<n>_s1, and the refusal inputs.
          construct.json  [{"case", "matrix", "type", "value", "mode", "neg_rule", "mask", "pvalues"[, "rank"]}]
                          (the G1 kit schema; ref_phase1 mode 'construct'): the full construction cross.
          nm.json         {"graphs", "calls", "rng"} (drivers/ref_nm.m's schema).
@@ -37,7 +37,7 @@ can be timed on its own:
          {"matrix": name} resolves in p103/matrices.json. Contents:
            phase1/matrices.json, phase1/construct.json  the two graphs and one ordinary construction of one of them
                                                         (never an empty file: no empty-input shape is introduced)
-           p103/matrices.json                           the two graphs g-/w-<n>-s1
+           p103/matrices.json                           the two graphs g_/w_<n>_s1
            p2c/matrices.json                            the two graphs (ref-p2c puts its P2-02 graphs here)
            p2c/cmeasures.json                           [{"case", "graph": {"matrix": name}, "measures": ["M76"]|["M77"]}]
   expect.json  {"<step>/<file>": {case: "RETURNED" | "ANY"}} for every case-record file in STEP_FILES: what each
@@ -334,14 +334,14 @@ def atlas_kit(seed, profile, n):
     for k in range(1, profile.subjects + 1):
         W = plant_fc(seed, atlas, k, correlation(time_series(seed, atlas, k)))
         fc[k] = W
-        matrices[f"fc-{n}-s{k}"] = mat(W, n)
-        matrices[f"pv-{n}-s{k}"] = mat(pvalues(seed, n, k), n)
-        matrices[f"sc-{n}-s{k}"] = mat(counts(seed, n, k), n)
+        matrices[f"fc_{n}_s{k}"] = mat(W, n)
+        matrices[f"pv_{n}_s{k}"] = mat(pvalues(seed, n, k), n)
+        matrices[f"sc_{n}_s{k}"] = mat(counts(seed, n, k), n)
 
     def con(matrix, typ, value, mode, neg, rank=None, mask=None, k=None, refusal=False):
         rec = {"case": f"g2t-{n}-construct-{len(construct) + 1:04d}", "matrix": matrix, "type": typ, "value": value,
                "mode": mode, "neg_rule": neg, "mask": mask,
-               "pvalues": f"pv-{n}-s{k}" if typ == "significance" and k is not None else None}
+               "pvalues": f"pv_{n}_s{k}" if typ == "significance" and k is not None else None}
         if rank is not None:
             rec["rank"] = rank
         construct.append(rec)
@@ -354,10 +354,10 @@ def atlas_kit(seed, profile, n):
         for typ, value, rank in THRESHOLDS:
             for mode in MODES:
                 for neg in NEG_RULES:
-                    ids[(k, typ, value, rank, mode, neg)] = con(f"fc-{n}-s{k}", typ, value, mode, neg, rank, k=k)
-        con(f"fc-{n}-s{k}", "proportional", "0.1", "weighted", "keep", mask=atlas.mask, k=k)
-        con(f"sc-{n}-s{k}", "proportional", "0.1", "weighted", "keep", k=k)
-        con(f"sc-{n}-s{k}", "absolute", "0.5", "binary", "keep", k=k)
+                    ids[(k, typ, value, rank, mode, neg)] = con(f"fc_{n}_s{k}", typ, value, mode, neg, rank, k=k)
+        con(f"fc_{n}_s{k}", "proportional", "0.1", "weighted", "keep", mask=atlas.mask, k=k)
+        con(f"sc_{n}_s{k}", "proportional", "0.1", "weighted", "keep", k=k)
+        con(f"sc_{n}_s{k}", "absolute", "0.5", "binary", "keep", k=k)
 
     folders = {"mb": [], "mw": [], "mwd": []}
 
@@ -382,20 +382,20 @@ def atlas_kit(seed, profile, n):
     # Refusal inputs (G2-DESIGN section 2): NaN and Inf input, a mask of the wrong length, an out-of-range value.
     bad = list(fc[1])
     setp(bad, n, 0, 1, float("nan"))
-    matrices[f"fc-{n}-nan"] = mat(bad, n)
+    matrices[f"fc_{n}_nan"] = mat(bad, n)
     bad = list(fc[1])
     setp(bad, n, 0, 1, float("inf"))
-    matrices[f"fc-{n}-inf"] = mat(bad, n)
-    con(f"fc-{n}-nan", "proportional", "0.1", "weighted", "keep", k=1, refusal=True)
-    con(f"fc-{n}-inf", "absolute", "0.25", "binary", "keep", k=1, refusal=True)
-    con(f"fc-{n}-s1", "proportional", "0.1", "weighted", "keep", mask=atlas.mask[:-1], k=1, refusal=True)
-    con(f"fc-{n}-s1", "proportional", "1.5", "weighted", "keep", k=1, refusal=True)
+    matrices[f"fc_{n}_inf"] = mat(bad, n)
+    con(f"fc_{n}_nan", "proportional", "0.1", "weighted", "keep", k=1, refusal=True)
+    con(f"fc_{n}_inf", "absolute", "0.25", "binary", "keep", k=1, refusal=True)
+    con(f"fc_{n}_s1", "proportional", "0.1", "weighted", "keep", mask=atlas.mask[:-1], k=1, refusal=True)
+    con(f"fc_{n}_s1", "proportional", "1.5", "weighted", "keep", k=1, refusal=True)
 
     # Python-side graphs (not GraphVar constructions) for the randomisers and M76/M77.
     graphs = {kind: top_fraction(fc[1], n, 10, 100, kind) for kind in ("bin", "wei", "sig")}
     for kind, W in graphs.items():
         assert has_disjoint_pair(W, n), (n, kind)
-    names = {"bin": f"g-{n}-s1", "wei": f"w-{n}-s1", "sig": f"sg-{n}-s1"}
+    names = {"bin": f"g_{n}_s1", "wei": f"w_{n}_s1", "sig": f"sg_{n}_s1"}
     matrices[names["bin"]] = mat(graphs["bin"], n)
     matrices[names["wei"]] = mat(graphs["wei"], n)
     cmeasures.append({"case": f"g2t-{n}-cmeasure-0001", "graph": {"matrix": names["bin"]}, "measures": ["M76"]})
@@ -431,7 +431,7 @@ def atlas_kit(seed, profile, n):
         "sw": [{"case": f"g2t-{n}-sw-{names[kind]}", "graph": names[kind], "src": "nm4", "nr": R, "iter": it,
                 "seed": call_seed()} for kind in ("bin", "wei")],
         "swpa": [],
-        "shuffle": [{"case": f"g2t-{n}-shuffle-fc-{n}-s1", "n": n, "R": [hx(v) for v in fc[1]], "seed": call_seed()}],
+        "shuffle": [{"case": f"g2t-{n}-shuffle-fc_{n}_s1", "n": n, "R": [hx(v) for v in fc[1]], "seed": call_seed()}],
     }
     kit = {"base": {"matrices.json": matrices, "construct.json": construct, "nm.json": nm, "nm4.json": nm4}}
     for name in ("mb", "mw", "mwd"):
@@ -455,6 +455,44 @@ def atlas_kit(seed, profile, n):
     return kit
 
 
+def is_matlab_name(name):
+    """A valid MATLAB identifier (isvarname): a letter, then letters, digits or underscores, at most 63 characters.
+    MATLAB's jsondecode turns every JSON object into a struct and renames any key that is not a valid identifier
+    (fc-268-s1 becomes fc_268_s1), and the drivers look a matrix up as a struct field by the name a case gives, so
+    a non-identifier key or matrix name is refused with MATLAB:nonExistentField (G2 timing run 49414132853 refused
+    every case that way). Case ids are only ever values, so they may keep hyphens."""
+    return (isinstance(name, str) and 0 < len(name) <= 63 and name[0].isascii() and name[0].isalpha()
+            and all(ch.isascii() and (ch.isalnum() or ch == "_") for ch in name))
+
+
+# Kit files MATLAB never jsondecodes (read only by Python), so their keys need not be identifiers.
+PYTHON_ONLY = {"expect.json": "firstblind/g2-timing/outcomes.py; keys are step/file names and case ids"}
+
+
+def object_keys(obj):
+    """Every key of every JSON object inside obj (a decoded case file)."""
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            yield k
+            yield from object_keys(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from object_keys(v)
+
+
+def matrix_names(name, obj):
+    """Every matrix or graph name one case file refers to as a VALUE that the drivers use as a struct field name."""
+    if name == "construct.json":
+        return [c[k] for c in obj for k in ("matrix", "pvalues") if c[k] is not None]
+    if name in ("measures.json", "cmeasures.json"):
+        return [m["graph"]["matrix"] for m in obj if "matrix" in m["graph"]]
+    if name == "nm.json":
+        return [g["name"] for g in obj["graphs"]] + [c["graph"] for c in obj["calls"]]
+    if name == "nm4.json":
+        return [g["name"] for g in obj["graphs"]] + [c["graph"] for c in obj["sw"]]
+    return []
+
+
 def write_kit(seed, profile_name, out):
     profile = PROFILES[profile_name]
     if os.path.lexists(out):
@@ -466,6 +504,10 @@ def write_kit(seed, profile_name, out):
             folder = os.path.join(out, f"n{n}", sub) if sub else os.path.join(out, f"n{n}")
             os.makedirs(folder, exist_ok=not sub)
             for name, obj in files.items():
+                names = [] if name in PYTHON_ONLY else list(object_keys(obj)) + matrix_names(name, obj)
+                bad = sorted({k for k in names if not is_matlab_name(k)})
+                if bad:
+                    raise SystemExit(f"make_input: n{n}/{sub} {name}: not a MATLAB identifier: {bad[:5]}")
                 data = json.dumps(obj, separators=(",", ":"), allow_nan=False).encode()
                 with open(os.path.join(folder, name), "wb") as f:
                     f.write(data)
