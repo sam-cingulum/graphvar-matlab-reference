@@ -1,0 +1,239 @@
+name: Paired clean/probed sessions (G1 kit) on genuine MATLAB, gated
+# The shared firstblind harness piece (gate/README.md, "Paired runs"), proved on a known battery: the G1 kit runner of
+# ref-g1-gated.yml, with each battery step run twice on one machine, first clean (gate/session/graph_session_clean.m:
+# the battery alone) and then probed (gate/session/graph_session_probed.m: warm-up, the CPM effective-MKL probe and
+# wrapper-target proof before and after the battery, in the battery's own MATLAB process). gate/pair_gate.py seals
+# the clean run while the probed one runs, then requires every output byte of the two runs to be equal and judges
+# each probed session's probes as gate/close does. The battery calls and paths are ref-g1-gated.yml's.
+# With kit=smoke the outputs must also equal the digests recorded by the gated G1 smoke run 49371537555 (harness
+# 5a6b3b15; four approved draws, two on each CPU, all equal), so any failure is the new piece, not the battery.
+on:
+  workflow_dispatch:
+    inputs:
+      kit:
+        description: "Kit folder in this repo (matrices.json, construct.json, measures.json, gemm.json). 'smoke' builds the small test kit."
+        required: true
+        default: smoke
+permissions:
+  contents: read
+env:
+  MKL_CBWR: COMPATIBLE
+  MKL_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  KIT: ${{ inputs.kit == 'smoke' && 'cases/g1smoke' || inputs.kit }}
+jobs:
+  reference:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, draw: 1}
+          - {os: ubuntu-22.04, draw: 2}
+          - {os: ubuntu-22.04, draw: 3}
+          - {os: ubuntu-22.04, draw: 4}
+          - {os: ubuntu-22.04, draw: 5}
+          - {os: ubuntu-22.04, draw: 6}
+          - {os: ubuntu-24.04, draw: 1}
+          - {os: ubuntu-24.04, draw: 2}
+          - {os: ubuntu-24.04, draw: 3}
+          - {os: ubuntu-24.04, draw: 4}
+          - {os: ubuntu-24.04, draw: 5}
+          - {os: ubuntu-24.04, draw: 6}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      # A refused CPU (cpu_guard.sh exit 86) ends the draw early, as in ref-g1-gated.yml: the refusal is recorded
+      # (cpu.txt + refused.txt, uploaded as the draw record), every later step is skipped, and the job ends success.
+      # The battery writes to results/g1 exactly as in ref-g1-gated.yml; everything else goes to results/session.
+      - id: cpu
+        name: Approved CPU only
+        env:
+          DRAW: ${{ matrix.os }} draw ${{ matrix.draw }}
+        run: |
+          set -uo pipefail
+          mkdir -p results/session
+          rc=0
+          gate/cpu_guard.sh results/session/cpu.txt 2> "$RUNNER_TEMP/cpu_guard_stderr.txt" || rc=$?
+          cat "$RUNNER_TEMP/cpu_guard_stderr.txt" >&2
+          if [ "$rc" = 0 ]; then
+            echo "approved=true" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" = 86 ]; then
+            printf 'REFUSED\t%s\t%s\trun=%s attempt=%s sha=%s\n' "$DRAW" "$(head -n 1 "$RUNNER_TEMP/cpu_guard_stderr.txt")" \
+              "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" | tee results/session/refused.txt
+            echo "approved=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=CPU refused::$DRAW: $(head -n 1 "$RUNNER_TEMP/cpu_guard_stderr.txt"); draw recorded and skipped"
+          else
+            echo "cpu_guard.sh failed with exit $rc, which is not a refusal" >&2
+            exit "$rc"
+          fi
+      - name: Build the smoke kit
+        if: ${{ steps.cpu.outputs.approved == 'true' && inputs.kit == 'smoke' }}
+        run: python3 -I tools/gen_p103.py cases/p103 && python3 -I tools/gen_p2.py cases/p2 && python3 -I tools/gen_g1_smoke.py cases/g1smoke
+      - name: Check the kit and record input hashes
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: |
+          set -euo pipefail
+          for f in matrices.json construct.json measures.json; do test -f "$KIT/$f"; done
+          echo "kit=$KIT" | tee results/session/inputs_sha256.txt
+          sha256sum "$KIT"/*.json drivers/ref_phase1.m drivers/ref_p2.m tools/digest_blobs.py | tee -a results/session/inputs_sha256.txt
+      - name: Fetch and verify BCT 2019-03-03 (never committed)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: tools/fetch_bct.sh "$RUNNER_TEMP/bct"
+      - id: setup
+        name: Genuine MATLAB R2026b, gated (exact CPU, pinned binaries, ABI preflight, effective-MKL probe)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        uses: ./gate/open
+        with:
+          products: Statistics_and_Machine_Learning_Toolbox
+          record: results/session/cpu.txt
+          out: results/session/gate
+      - id: begin_clean
+        name: "Pair: start record of the clean run (machine, job, pinned MATLAB, watched inputs)"
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: >-
+          python3 -I gate/pair_gate.py begin-clean results/session/pair results/g1 results/session/gate
+          "${{ matrix.os }}" "${{ matrix.draw }}" "$KIT" drivers gate tools "$RUNNER_TEMP/bct"
+      - name: "Clean run: construction"
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'construct', @() ref_phase1(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), getenv('KIT'), 'results/g1', 'construct'))
+      - name: "Clean run: measures (BCT comparisons off)"
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'g1measures', @() ref_phase1(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), getenv('KIT'), 'results/g1', 'g1measures'))
+      - name: "Clean run: matrix multiply and powers"
+        if: ${{ steps.cpu.outputs.approved == 'true' && hashFiles(format('{0}/gemm.json', env.KIT)) != '' }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'gemm', @() ref_p2(getenv('KIT'), 'results/g1'))
+      - id: begin_probed
+        name: "Pair: seal the clean run outside the checkout (mode 000), start record of the probed run"
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: python3 -I gate/pair_gate.py begin-probed results/session/pair results/g1 results/session/gate "$RUNNER_TEMP/clean_run_sealed"
+      - name: "Probed run: construction"
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'construct', @() ref_phase1(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), getenv('KIT'), 'results/g1', 'construct'))
+      - name: "Probed run: measures (BCT comparisons off)"
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'g1measures', @() ref_phase1(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), getenv('KIT'), 'results/g1', 'g1measures'))
+      - name: "Probed run: matrix multiply and powers"
+        if: ${{ steps.cpu.outputs.approved == 'true' && hashFiles(format('{0}/gemm.json', env.KIT)) != '' }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'gemm', @() ref_p2(getenv('KIT'), 'results/g1'))
+      - name: "Pair: reopen the sealed clean run (records whether the seal held)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && (steps.begin_probed.outcome == 'success' || steps.begin_probed.outcome == 'failure') }}
+        run: python3 -I gate/pair_gate.py reopen results/session/pair results/g1 "$RUNNER_TEMP/clean_run_sealed"
+      - name: Genuine MATLAB R2026b, gated (closing effective-MKL probe)
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        uses: ./gate/close
+        with:
+          out: results/session/gate
+      - name: "Pair: verdict (every output byte equal, seal held, probes judged as gate/close judges them)"
+        # Runs only if every earlier step passed; side_effects.txt is the last thing it writes.
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: python3 -I gate/pair_gate.py finish results/session/pair results/g1 results/session/gate
+      - name: Digest
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: |
+          set -euo pipefail
+          for p in construct measures; do
+            if [ -f "results/g1/$p.jsonl" ]; then
+              python3 tools/digest_blobs.py "results/g1/$p.jsonl" results/g1/blobs "results/g1/$p.json"
+            fi
+          done
+          rm -rf results/g1/blobs results/g1/construct.jsonl results/g1/measures.jsonl
+          (cd results/g1 && sha256sum $(ls *.json *.jsonl 2>/dev/null)) | tee results/g1/outputs_sha256.txt
+      - name: Known outputs of the smoke kit (ref-g1-gated.yml smoke run 49371537555, four approved draws, equal)
+        if: ${{ steps.cpu.outputs.approved == 'true' && inputs.kit == 'smoke' }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' \
+            'bc2488ee6189cd01301edfeff59e41421ffa7187574c7730e4c5f3780e3dc16a  construct.json' \
+            'fb15a4debe36dfc3c63ff656890f421463fd59f88fc5d3af48bb21ba78cea9c7  gemm.jsonl' \
+            'f29d0f8d3ec6999457140c2325acaaca65c60f29c7c386a62dcb54a1ac4a4046  measures.json' > "$RUNNER_TEMP/known_outputs.txt"
+          if cmp -s "$RUNNER_TEMP/known_outputs.txt" results/g1/outputs_sha256.txt; then
+            echo KNOWN_OUTPUTS_MATCH | tee results/session/known_outputs.txt
+          else
+            echo KNOWN_OUTPUTS_DIFFER | tee results/session/known_outputs.txt
+            diff "$RUNNER_TEMP/known_outputs.txt" results/g1/outputs_sha256.txt || true
+            exit 1
+          fi
+      - name: Upload
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: g1paired-${{ matrix.os }}-${{ matrix.draw }}
+          path: |
+            results/g1/*.json
+            results/g1/*.jsonl
+            results/g1/*.txt
+            results/session/*.txt
+            results/session/gate/
+            results/session/pair/
+            !results/session/pair/clean_run/
+      - name: Draw record (the CPU refusal, or the gate's, the pair gate's and the known-output verdicts)
+        if: ${{ always() && steps.cpu.outputs.approved != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: draw-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}
+          path: |
+            results/session/cpu.txt
+            results/session/refused.txt
+            results/session/known_outputs.txt
+            results/session/gate/gate_open.txt
+            results/session/gate/gate_close.txt
+            results/session/pair/pair_verdict.txt
+            results/session/pair/side_effects.txt
+          if-no-files-found: error
+  # The run's verdict (gate/run_verdict.py, shared with ref-g1-gated.yml): every approved draw must close the gate
+  # GRAPH_GATE_PASS, pass the pair gate and, for the smoke kit, match the known outputs. Archives are checked
+  # against the provider's SHA-256 digest before any record is read.
+  verdict:
+    needs: reference
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch this attempt's jobs, artifact listing and draw-record archives (this repository's own run API)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          v="$RUNNER_TEMP/verdict"
+          mkdir -p "$v/zips"
+          gh api --paginate "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | {name, conclusion} | tojson' > "$v/jobs.jsonl"
+          gh api --paginate "repos/$REPO/actions/runs/$RUN/artifacts?per_page=100" --jq '.artifacts[] | tojson' > "$v/artifacts.jsonl"
+          python3 -I gate/run_verdict.py fetch-list "$v/artifacts.jsonl" "$RUN" "$ATTEMPT" > "$v/fetch.txt"
+          while read -r id name; do
+            gh api "repos/$REPO/actions/artifacts/$id/zip" > "$v/zips/$name.zip"
+          done < "$v/fetch.txt"
+          cat "$v/jobs.jsonl" "$v/fetch.txt"
+      - name: Verdict (each archive's bytes checked against the provider's digest before its record is read)
+        env:
+          REFERENCE_RESULT: ${{ needs.reference.result }}
+          KNOWN: ${{ inputs.kit == 'smoke' && '--require known_outputs.txt=KNOWN_OUTPUTS_MATCH' || '--member known_outputs.txt' }}
+        run: >-
+          python3 -I gate/run_verdict.py judge "$RUNNER_TEMP/verdict/jobs.jsonl" "$RUNNER_TEMP/verdict/artifacts.jsonl"
+          "$RUNNER_TEMP/verdict/zips" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$REFERENCE_RESULT"
+          "G1 paired sessions" --require gate/gate_close.txt=GRAPH_GATE_PASS
+          --require pair/side_effects.txt=NO_OBSERVED_WORD_EFFECT --member pair/pair_verdict.txt $KNOWN
