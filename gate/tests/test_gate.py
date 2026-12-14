@@ -11,11 +11,13 @@ pin every action by SHA, historical ones are byte-identical to the harness at fa
 import hashlib
 import importlib.util
 import io
+import itertools
 import json
 import mmap
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -39,6 +41,7 @@ def load(name, path):
 
 pins = load("graph_gate_pins", GATE / "pins.py")
 pair_gate = load("graph_gate_pair_gate", GATE / "pair_gate.py")
+run_verdict = load("graph_gate_run_verdict", GATE / "run_verdict.py")
 PINS = pins.read_pins()
 # The CPM wrapper-target suite's fixtures (copied verbatim into wrapper_fixtures.py, which says why): its Build
 # (wrapper_target.c with a stub mex.h and a test main) and its mock wrappers in MATLAB's recorded shape. The suite's
@@ -770,7 +773,8 @@ class G1VerdictTest(unittest.TestCase):
     # gate/run_verdict.py, run on draw-record archives shaped like the uploaded ones, with a provider listing.
     RUN, SHA = "4242", "a" * 40
 
-    def verdict(self, draws, reference_result="success", attempt="1", extra=(), tamper=None, requires=None):
+    def verdict(self, draws, reference_result="success", attempt="1", extra=(), tamper=None, requires=None,
+                member_flags=("pair/side_effects.txt",)):
         with scratch_dir() as tmp:
             tmp = pathlib.Path(tmp)
             zips = tmp / "zips"
@@ -822,7 +826,8 @@ class G1VerdictTest(unittest.TestCase):
                 flags += ["--require", f"{member}={text}"]
             run = subprocess.run([sys.executable, "-I", str(GATE / "run_verdict.py"), "judge", str(tmp / "jobs.jsonl"),
                                   str(tmp / "artifacts.jsonl"), str(zips), self.RUN, attempt, self.SHA,
-                                  reference_result, "G1 gated", *flags, "--member", "pair/side_effects.txt"],
+                                  reference_result, "G1 gated", *flags,
+                                  *[arg for member in member_flags for arg in ("--member", member)]],
                                  capture_output=True, text=True, env=dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)))
             fetch = subprocess.run([sys.executable, "-I", str(GATE / "run_verdict.py"), "fetch-list",
                                     str(tmp / "artifacts.jsonl"), self.RUN, attempt], capture_output=True, text=True)
@@ -910,6 +915,217 @@ class G1VerdictTest(unittest.TestCase):
                                     tamper=lambda n, m, a: m.pop("pair/side_effects.txt", None))
         self.assertEqual(code, 1)
         self.assertIn("pair/side_effects.txt is 'missing'", out)
+
+    TIMING = ("timing/clean.tsv", "timing/probed.tsv", "timing/outputs.tsv")
+
+    def test_tsv_members_are_allowed(self):
+        """Run 49402546748: the G2 timing records are .tsv and the verdict refused the argument itself."""
+        def add_timing(name, members, artifact):
+            if "gate/gate_close.txt" in members:
+                members.update({m: "0.5\tc\t268\n" for m in self.TIMING})
+        code, out, _ = self.verdict(self.SMOKE, tamper=add_timing, member_flags=("pair/side_effects.txt", *self.TIMING))
+        self.assertEqual(code, 0, out)
+        self.assertIn("RUN_VERDICT_PASS", out)
+        # Named as a member is allowed, not required: a record without them still passes.
+        code, out, _ = self.verdict(self.SMOKE, member_flags=("pair/side_effects.txt", *self.TIMING))
+        self.assertEqual(code, 0, out)
+        # Not named, a .tsv in a record is still an unexpected member.
+        code, out, _ = self.verdict(self.SMOKE, tamper=add_timing)
+        self.assertEqual(code, 1)
+        self.assertIn("unexpected member 'timing/clean.tsv'", out)
+
+    def test_bad_member_arguments_are_refused(self):
+        positional = ["j", "a", "z", self.RUN, "1", self.SHA, "success", "t"]
+        good = positional + ["--member", "timing/clean.tsv", "--require", "gate/gate_close.txt=GRAPH_GATE_PASS"]
+        self.assertEqual(run_verdict.parse_judge(good)[2], ["timing/clean.tsv"])
+        for flag, value in [("--member", "timing/clean.csv"), ("--member", "../cpu.tsv"), ("--member", "/cpu.txt"),
+                            ("--member", "Timing/clean.tsv"), ("--member", "timing/clean.tsv=x"),
+                            ("--require", "timing/clean.tsv=0.5"), ("--require", "gate/gate_close.txt"),
+                            ("--require", "gate/gate_close.txt="), ("--other", "cpu.txt")]:
+            with self.assertRaises(run_verdict.VerdictError, msg=f"{flag} {value}"):
+                run_verdict.parse_judge(positional + [flag, value])
+        with self.assertRaises(run_verdict.VerdictError):
+            run_verdict.parse_judge(positional + ["--member"])
+
+
+def folded_run(step):
+    """The command of a `run: >-` step, folded as YAML folds it (lines of one indentation joined by spaces)."""
+    lines = step.split("\n        run: >-\n", 1)[1].split("\n")
+    body = []
+    for line in lines:
+        if not line.startswith("          "):
+            break
+        body.append(line[10:])
+    return " ".join(body)
+
+
+def env_alternatives(step):
+    """{NAME: [value, ...]} of a step's env: each `${{ ... && 'A' || 'B' }}` gives A and B; `${{ x }}` a stand-in."""
+    env = {}
+    block = step.split("\n        env:\n", 1)[1].split("\n        run:", 1)[0]
+    for line in block.split("\n"):
+        name, value = line.strip().split(": ", 1)
+        choice = re.fullmatch(r"\$\{\{ .* && '([^']*)' \|\| '([^']*)' \}\}", value)
+        env[name] = list(choice.groups()) if choice else ["success"] if value.startswith("${{") else [value]
+    return env
+
+
+class JudgeArgumentsTest(unittest.TestCase):
+    """Every workflow's real `run_verdict.py judge` command goes through the verdict's own parser, and the draw record
+    it uploads holds only members that command allows and every member it requires. Run 49402546748 died in the
+    verdict job on `--member timing/clean.tsv`, an argument no test had ever parsed."""
+    SHELL = {"RUNNER_TEMP": "/home/runner/work/_temp", "GITHUB_RUN_ID": "49402546748", "GITHUB_RUN_ATTEMPT": "1",
+             "GITHUB_SHA": "1d52b9b5a011d0a359eb1887e72b0cb55b92b424"}
+
+    def commands(self, text):
+        """Each expansion of the workflow's judge command, as argv after `judge`."""
+        body = WorkflowTest.jobs(None, text)["verdict"]
+        steps = [s for s in re.split(r"\n      - ", body) if "gate/run_verdict.py judge" in s]
+        self.assertEqual(len(steps), 1)
+        command, env = folded_run("\n" + steps[0]), env_alternatives("\n" + steps[0])
+        names = sorted(env)
+        out = []
+        for values in itertools.product(*(env[n] for n in names)):
+            shell = dict(self.SHELL, **dict(zip(names, values)))
+            for value in shell.values():
+                self.assertIsNone(re.search(r"[\"'$\\`*?\[]", value), value)   # plain words only: no quoting to mimic
+            expanded = re.sub(r"\$([A-Z_]+)", lambda m: shell[m[1]], command)
+            argv = shlex.split(expanded)
+            self.assertEqual(argv[:4], ["python3", "-I", "gate/run_verdict.py", "judge"])
+            out.append(argv[4:])
+        return out
+
+    def record_members(self, text):
+        """The member names of the draw record the reference job uploads (paths below their common folder)."""
+        body = WorkflowTest.jobs(None, text)["reference"]
+        step = body[body.index("      - name: Draw record"):]
+        paths = re.findall(r"(?m)^            (results/\S+)$", step.split("\n          path: |\n", 1)[1].split("\n          if-", 1)[0])
+        root = os.path.commonpath([os.path.dirname(p) for p in paths])
+        return [os.path.relpath(p, root) for p in paths]
+
+    def test_every_judge_command_parses_and_matches_its_draw_record(self):
+        judged = {name for name in sorted(GATED) if "gate/run_verdict.py judge" in (WORKFLOWS / name).read_text()}
+        self.assertEqual(judged, {name for name, job in VERDICT_JOBS})
+        for name in sorted(judged):
+            text = (WORKFLOWS / name).read_text()
+            record = self.record_members(text)
+            for args in self.commands(text):
+                with self.subTest(workflow=name, args=args[8:]):
+                    _, requires, members = run_verdict.parse_judge(args)
+                    allowed = set(run_verdict.BASE_MEMBERS) | {"gate/gate_open.txt"} | {m for m, _ in requires} \
+                        | set(members)
+                    self.assertEqual(sorted(set(record) - allowed), [])
+                    self.assertEqual(sorted({m for m, _ in requires} - set(record)), [])
+
+    def test_the_g2_timing_records_are_judged_members(self):
+        text = (WORKFLOWS / "ref-g2-timing.yml").read_text()
+        (args,) = self.commands(text)
+        _, _, members = run_verdict.parse_judge(args)
+        for member in ("timing/clean.tsv", "timing/probed.tsv", "timing/outputs.tsv"):
+            self.assertIn(member, members)
+            self.assertIn(member, self.record_members(text))
+
+
+FAKE_CURL = r"""#!/usr/bin/env bash
+out=""; url=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2;;
+    --retry|--retry-delay|--proto|--proto-redir) shift 2;;
+    -*) shift;;
+    *) url="$1"; shift;;
+  esac
+done
+echo "$url" >> "$FAKE_LOG"
+case "$url" in
+  https://github.com/sam-cingulum/graphvar-matlab-reference/releases/download/graphvar-2.03a/GraphVar_2.03a.zip) how="$FAKE_MIRROR";;
+  https://www.nitrc.org/frs/download.php/24261/GraphVar_2.03a.zip) how="$FAKE_NITRC";;
+  *) echo "unexpected url $url" >&2; exit 99;;
+esac
+case "$how" in
+  html) cp "$FAKE_HTML" "$out";;
+  good) printf 'GOOD-ZIP' > "$out";;
+  fail) exit 22;;
+esac
+"""
+# Stand-in for sha256sum -c in the flow tests only (the real pinned bytes are not in this repository): the file
+# "matches" when it holds GOOD-ZIP. The bot-check test uses the real sha256sum.
+FAKE_SHA256SUM = r"""#!/usr/bin/env bash
+read -r want path
+[ "$(cat "$path")" = "GOOD-ZIP" ] && [ "$want" = "81d6a889aa8ec5a4c4604edfd98f2388d71cbba8cc93ce3ca982b3309894fb88" ]
+"""
+FAKE_UNZIP = r"""#!/usr/bin/env bash
+echo "unzip $*" >> "$FAKE_LOG"
+mkdir -p "$4/GraphVar_2.03a/src"
+"""
+# The shape of what NITRC served in run 49402546748 (an Anubis proof-of-work page, HTTP 200, text/html).
+BOT_CHECK = ("<!doctype html><html lang=\"en\"><head><title>Making sure you&#39;re not a bot!</title></head>"
+             "<body><h1>Making sure you&#39;re not a bot!</h1><p>Protected by Anubis</p></body></html>\n")
+MIRROR = "https://github.com/sam-cingulum/graphvar-matlab-reference/releases/download/graphvar-2.03a/GraphVar_2.03a.zip"
+NITRC = "https://www.nitrc.org/frs/download.php/24261/GraphVar_2.03a.zip"
+
+
+class FetchGraphvarTest(unittest.TestCase):
+    """tools/fetch_graphvar.sh: the mirror first, NITRC second, the pinned SHA-256 after either, and fail closed."""
+    SCRIPT = REPO / "tools" / "fetch_graphvar.sh"
+
+    def fetch(self, mirror, nitrc, fake_sha=True):
+        with scratch_dir() as tmp:
+            tmp = pathlib.Path(tmp)
+            bin_ = tmp / "bin"
+            bin_.mkdir()
+            fakes = {"curl": FAKE_CURL, "unzip": FAKE_UNZIP}
+            if fake_sha:
+                fakes["sha256sum"] = FAKE_SHA256SUM
+            for name, body in fakes.items():
+                (bin_ / name).write_text(body)
+                (bin_ / name).chmod(0o755)
+            (tmp / "page.html").write_text(BOT_CHECK)
+            log = tmp / "log.txt"
+            log.touch()
+            dest = tmp / "gv"
+            env = dict(os.environ, PATH=f"{bin_}:{os.environ['PATH']}", FAKE_LOG=str(log), FAKE_MIRROR=mirror,
+                       FAKE_NITRC=nitrc, FAKE_HTML=str(tmp / "page.html"))
+            run = subprocess.run(["bash", str(self.SCRIPT), str(dest)], capture_output=True, text=True, env=env)
+            calls = log.read_text().splitlines()
+            left = sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*")) if dest.exists() else []
+            return run, calls, left
+
+    def test_a_bot_check_page_from_every_source_is_refused(self):
+        run, calls, left = self.fetch("html", "html", fake_sha=False)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual(calls, [MIRROR, NITRC])           # no unzip
+        self.assertEqual(left, [])                          # the refused page is not left behind
+        self.assertIn(f"from {MIRROR}: refused", run.stderr)
+        self.assertIn(f"from {NITRC}: refused", run.stderr)
+        self.assertIn("no source gave GraphVar_2.03a.zip", run.stderr)
+
+    def test_failed_or_wrong_sources_fail_closed(self):
+        for mirror, nitrc in [("fail", "fail"), ("fail", "html"), ("html", "fail")]:
+            run, calls, left = self.fetch(mirror, nitrc)
+            self.assertNotEqual(run.returncode, 0, (mirror, nitrc))
+            self.assertEqual(calls, [MIRROR, NITRC], (mirror, nitrc))
+            self.assertEqual(left, [], (mirror, nitrc))
+
+    def test_the_mirror_is_tried_first_and_nitrc_only_after_it_is_refused(self):
+        run, calls, _ = self.fetch("good", "html")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(calls[:1], [MIRROR])
+        self.assertNotIn(NITRC, calls)
+        self.assertTrue(calls[1].startswith("unzip "))
+        for mirror in ("html", "fail"):
+            run, calls, _ = self.fetch(mirror, "good")
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(calls[:2], [MIRROR, NITRC])
+            self.assertIn(f"from {NITRC}: sha256 81d6a889", run.stdout)
+
+    def test_the_pin_and_sources_are_fixed_in_the_script(self):
+        text = self.SCRIPT.read_text()
+        self.assertEqual(re.findall(r'(?m)^want="([0-9a-f]{64})"$', text),
+                         ["81d6a889aa8ec5a4c4604edfd98f2388d71cbba8cc93ce3ca982b3309894fb88"])
+        self.assertEqual(re.findall(r'"(https://[^"]+)"', text), [MIRROR, NITRC])
+        self.assertIn("--proto '=https' --proto-redir '=https'", text)
+        self.assertNotIn("${GRAPHVAR", text)               # no environment override of where bytes come from
 
 
 class PairedWorkflowTest(unittest.TestCase):
