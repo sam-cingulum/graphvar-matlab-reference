@@ -7,7 +7,8 @@ usage:
   run_verdict.py judge JOBS.jsonl ARTIFACTS.jsonl ZIPS RUN ATTEMPT SHA REFERENCE_RESULT TITLE
                [--require MEMBER=FIRST_LINE]... [--member MEMBER]...
       judge the run; exit 0 only on PASS. Writes the summary to $GITHUB_STEP_SUMMARY. A record may hold only
-      cpu.txt, refused.txt, gate/gate_open.txt, the --require members and the --member members.
+      cpu.txt, refused.txt, gate/gate_open.txt, the --require members and the --member members. A member name is
+      lower-case words joined by "/", ending .txt or .tsv; a --require member must end .txt.
 
 Each draw uploads a record `draw-<os>-<draw>-a<attempt>`: cpu.txt plus refused.txt (a refused CPU), or cpu.txt plus
 the gate's and the battery's verdict files. The records are read only from archives fetched through the
@@ -40,6 +41,7 @@ MAX_ARCHIVE = 1 << 20
 MAX_MEMBER = 1 << 20
 BASE_MEMBERS = ("cpu.txt", "refused.txt")
 DEFAULT_REQUIRE = (("gate/gate_close.txt", "GRAPH_GATE_PASS"),)
+MEMBER_NAME = re.compile(r"[a-z0-9_]+(/[a-z0-9_]+)*\.(txt|tsv)")
 
 
 class VerdictError(Exception):
@@ -209,6 +211,28 @@ def judge(jobs_file, artifacts_file, zips, run, attempt, sha, reference_result, 
     return problems, "\n".join(out) + "\n"
 
 
+def parse_judge(args):
+    """The judge command's arguments (after "judge"): (the 8 positionals, requires, members), or VerdictError.
+    gate/tests/test_gate.py runs every workflow's real judge arguments through this, so a workflow cannot name a
+    member the verdict would refuse."""
+    require(len(args) >= 8 and (len(args) - 8) % 2 == 0, "judge takes 8 arguments, then flag/value pairs")
+    positional = args[:8]
+    _, _, _, run, attempt, sha, _, _ = positional
+    require(re.fullmatch("[1-9][0-9]*", run) and re.fullmatch("[1-9][0-9]*", attempt)
+            and re.fullmatch("[0-9a-f]{40}", sha), "run, attempt or sha malformed")
+    requires, members = [], []
+    for flag, value in zip(args[8::2], args[9::2]):
+        member, eq, text = value.partition("=")
+        require(MEMBER_NAME.fullmatch(member) is not None and
+                ((flag == "--require" and eq and text and member.endswith(".txt")) or (flag == "--member" and not eq)),
+                f"bad argument {flag} {value}")
+        if flag == "--require":
+            requires.append((member, text))
+        else:
+            members.append(member)
+    return positional, requires or list(DEFAULT_REQUIRE), members
+
+
 def main(argv):
     if argv[:1] == ["fetch-list"] and len(argv) == 4:
         _, artifacts_file, run, attempt = argv
@@ -219,21 +243,9 @@ def main(argv):
                     and isinstance(artifact.get("workflow_run"), dict) and artifact["workflow_run"].get("id") == int(run):
                 print(artifact["id"], name)
         return 0
-    if argv[:1] == ["judge"] and len(argv) >= 9 and (len(argv) - 9) % 2 == 0:
-        jobs_file, artifacts_file, zips, run, attempt, sha, reference_result, title = argv[1:9]
-        require(re.fullmatch("[1-9][0-9]*", run) and re.fullmatch("[1-9][0-9]*", attempt)
-                and re.fullmatch("[0-9a-f]{40}", sha), "run, attempt or sha malformed")
-        requires, members = [], []
-        for flag, value in zip(argv[9::2], argv[10::2]):
-            member, eq, text = value.partition("=")
-            require(re.fullmatch(r"[a-z0-9_]+(/[a-z0-9_]+)*\.txt", member) is not None and
-                    ((flag == "--require" and eq and text) or (flag == "--member" and not eq)),
-                    f"bad argument {flag} {value}")
-            if flag == "--require":
-                requires.append((member, text))
-            else:
-                members.append(member)
-        requires = requires or list(DEFAULT_REQUIRE)
+    if argv[:1] == ["judge"]:
+        (jobs_file, artifacts_file, zips, run, attempt, sha, reference_result, title), requires, members = \
+            parse_judge(argv[1:])
         problems, text = judge(jobs_file, artifacts_file, zips, run, attempt, sha, reference_result, title, requires,
                                members)
         print(text)
