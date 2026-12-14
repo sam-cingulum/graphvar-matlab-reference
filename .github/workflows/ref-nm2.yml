@@ -27,9 +27,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
       - name: Approved CPU only
-        run: mkdir -p results/nm2 && tools/cpu_gate.sh results/nm2/cpu.txt
+        run: mkdir -p results/nm2 && gate/cpu_guard.sh results/nm2/cpu.txt
       - name: Generate synthetic inputs
         run: python3 -I tools/gen_nm.py cases/nm && python3 -I tools/gen_nm2.py cases/nm
       - name: Record input hashes
@@ -39,19 +41,21 @@ jobs:
       - name: Fetch and verify BCT 2019-03-03 (never committed)
         run: tools/fetch_bct.sh "$RUNNER_TEMP/bct"
       - id: setup
-        uses: matlab-actions/setup-matlab@v3
+        name: Genuine MATLAB R2026b, gated (exact CPU, pinned binaries, ABI preflight, effective-MKL probe)
+        uses: ./gate/open
         with:
-          release: R2026b
           products: Statistics_and_Machine_Learning_Toolbox
-      - name: Record MathWorks binary provenance
-        run: |
-          set -euo pipefail
-          file="$(find /opt/hostedtoolcache/MATLAB -name libmwmathspec.so -type f -print -quit)"
-          sha256sum "$file" | tee -a results/nm2/cpu.txt
+          record: results/nm2/cpu.txt
+          out: results/nm2/gate
       - name: Null-model battery 2
-        uses: matlab-actions/run-command@v3
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
-          command: maxNumCompThreads(1); addpath('drivers'); ref_nm2(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/nm', 'results/nm2')
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_nm2(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/nm', 'results/nm2')
+      - name: Genuine MATLAB R2026b, gated (closing effective-MKL probe)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        uses: ./gate/close
+        with:
+          out: results/nm2/gate
       - name: Hash outputs
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
@@ -60,7 +64,7 @@ jobs:
           (cd results/nm2 && sha256sum nm2.jsonl) | tee results/nm2/outputs_sha256.txt
       - name: Upload
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: nm2-${{ matrix.os }}-${{ matrix.draw }}
           path: results/nm2
@@ -74,7 +78,9 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
       - name: CPU
         run: mkdir -p results/nm2 && (grep -m1 'model name' /proc/cpuinfo || true) | tee results/nm2/cpu.txt
       - name: Generate synthetic inputs
@@ -84,12 +90,12 @@ jobs:
       - name: Fetch and verify BCT 2019-03-03 (never committed)
         run: tools/fetch_bct.sh "$RUNNER_TEMP/bct"
       - id: setup
-        uses: matlab-actions/setup-matlab@v3
+        uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d
         with:
           release: ${{ matrix.release }}
           products: Statistics_and_Machine_Learning_Toolbox Bioinformatics_Toolbox
       - name: Null-model battery 2 (old release)
-        uses: matlab-actions/run-command@v3
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: maxNumCompThreads(1); addpath('drivers'); ref_nm2(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/nm', 'results/nm2')
       - name: Hash outputs
@@ -100,7 +106,7 @@ jobs:
           (cd results/nm2 && sha256sum nm2.jsonl) | tee results/nm2/outputs_sha256.txt
       - name: Upload
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: nm2-old-${{ matrix.release }}
           path: results/nm2

@@ -1,0 +1,30 @@
+name: Genuine MATLAB R2026b, gated (close)
+description: >-
+  Runs after a gated job's last battery step. A second MATLAB session launched like the battery's repeats the
+  effective-MKL probe and the warm-up; the job fails unless both sessions saw the same pinned mkl.so, one
+  thread, MKL_CBWR AUTO, the same dynamic flag, the same release/BLAS/LAPACK strings and equal warm-up words.
+inputs:
+  out:
+    description: The gate directory given to gate/open
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Re-check the pinned binaries after the battery
+      shell: bash
+      env:
+        GATE: ${{ github.action_path }}/..
+        GATE_OUT: ${{ inputs.out }}
+      run: |
+        set -euo pipefail
+        sha256sum -c --strict "$GATE_OUT/files.sha256" | tee -a "$GATE_OUT/binaries_after.txt"
+    - name: Effective-MKL probe in a MATLAB session launched like the battery's (closing)
+      uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+      with:
+        command: addpath(strtrim(fileread('${{ inputs.out }}/gate_dir.txt'))); graph_effective_gate('after', '${{ inputs.out }}')
+    - name: Judge both probes and the warm-up words against the pins file (CPM validator)
+      shell: bash
+      env:
+        GATE: ${{ github.action_path }}/..
+        GATE_OUT: ${{ inputs.out }}
+      run: python3 -I "$GATE/pins.py" close "$GATE_OUT"

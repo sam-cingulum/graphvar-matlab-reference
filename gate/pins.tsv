@@ -1,0 +1,40 @@
+# The ONE pins file of the graph harness: the only MATLAB build, MKL build and action bundles that a gated
+# workflow accepts. Every gated job refuses before its battery runs unless all of it holds. Tab-separated;
+# lines starting with # are comments. gate/pins.py is the only parser (MATLAB reads the version row only).
+#
+# The build: MATLAB R2026b Update 1, the build every graph reference battery and G1 ran on (26-28 Nov 2026)
+# and the CPM harness's certified build. setup-matlab@f9e43010 installs exactly that update with
+# release: R2026bU1; plain "R2026b" installs the latest update (Update 3 on 15 Dec 2026, which broke the CPM
+# mathspec pin). Updates 0 and 2 share MATLAB, libmwmathspec.so and mkl.so with Update 1: only libmwlapack.so
+# and libmwblas.so tell them apart, so all five files are enforced, not recorded.
+# Sources (lead, 15 Dec 2026): the inventory probe run 49362691526 (install-sha256.txt), identical on
+# ubuntu-22.04 and ubuntu-24.04, for all five files. Cross-checks: libmwmathspec.so in all 7 G1 jobs;
+# libmwlapack.so and libmwblas.so in graph eig-probe runs 45923194138 (5 jobs) and 45925859310 (7 jobs);
+# mkl.so size from CPM inventory run 46253901459, probed in process by CPM run 46316546091.
+#   version      MATLAB's version() text for that build (CPM V1431-V1433, graph reference MANIFESTs); checked
+#                in every gated MATLAB session, the battery's own sessions included
+#   mkl_version  MKL_Get_Version_String of that mkl.so (CPM gate B rulings, 29-30 Nov 2026)
+#   actions      the CPM harness pins (V1433 workflow); the graph runs of 26-28 Nov resolved the same
+#                setup-matlab, run-command and upload-artifact SHAs from their @v3/@v4 tags
+#
+# A new build means new values here AND in the vendored gate copies that carry their own constants
+# (gate/vendor/hash_loaded.py PIN_*, gate/vendor/check_effective_mkl.m version text): gate/pins.py check
+# refuses the job when they disagree. It is a new registered harness revision.
+#
+# kind	key	value	extra
+release	R2026bU1
+version	26.2.0.3433840 (R2026b) Update 1
+mkl_version	Version 2025.3-Product Build 20251007
+toolcache	/opt/hostedtoolcache/MATLAB
+file	bin/glnxa64/MATLAB	65c14851fcf1b43a0dc505567c110acd0c8bb68f8294678a1cef8ca25a244460	-
+file	bin/glnxa64/libmwmathspec.so	625bc659a790963d52dca039c66bcbde68c319caba37f89b85dd977c6a3be848	-
+file	bin/glnxa64/libmwlapack.so	8924853d749f3443c1f4f459c6059bd8d94b5befa317b30f95584e5c8a6c2120	-
+file	bin/glnxa64/libmwblas.so	54ad67e42605d349a6dbedf2dccf6b14a38f2feb2de69a41ae26681efa865881	-
+file	bin/glnxa64/mkl.so	afbb1eb0bf3423ab2b049f10047f1d89de097848ded1dd25db060baf81427d04	59532072
+action	actions/checkout	11bd71901bbe5b1630ceea73d27597364c9af683	-
+action	matlab-actions/setup-matlab	f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d	-
+action	matlab-actions/run-command	bfa857648f4895aa98a446fe41c85e0788421ed5	-
+action	actions/upload-artifact	ea165f8d65b6e75b540449e92b4886f43607fa02	-
+bundle	matlab-actions/setup-matlab	dist/setup/index.js	353b7e6f100697279efc400afb2e8c1ea8339b414e48343826af7a3aca374c90
+bundle	matlab-actions/run-command	dist/index.js	6d250ed80a4d93a1e8c23057f9b8285be8d4171ad33aecd28d85db218388a491
+bundle	matlab-actions/run-command	dist/bin/glnxa64/run-matlab-command	9450d17e364086ae75dce1fb2e324c969667d862109dfcdfe7fe4b9333f90afd

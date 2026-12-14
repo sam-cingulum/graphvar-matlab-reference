@@ -27,34 +27,39 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
       - name: Approved CPU only
-        run: mkdir -p results/p2d && tools/cpu_gate.sh results/p2d/cpu.txt
+        run: mkdir -p results/p2d && gate/cpu_guard.sh results/p2d/cpu.txt
       - name: Generate synthetic inputs
         run: python3 -I tools/gen_p2d.py cases/p2d
       - name: Record input hashes
         run: sha256sum cases/p2d/tn.json tools/gen_p2d.py drivers/ref_p2d.m | tee results/p2d/inputs_sha256.txt
       - id: setup
-        uses: matlab-actions/setup-matlab@v3
+        name: Genuine MATLAB R2026b, gated (exact CPU, pinned binaries, ABI preflight, effective-MKL probe)
+        uses: ./gate/open
         with:
-          release: R2026b
-      - name: Record MathWorks binary provenance
-        run: |
-          set -euo pipefail
-          file="$(find /opt/hostedtoolcache/MATLAB -name libmwmathspec.so -type f -print -quit)"
-          sha256sum "$file" | tee -a results/p2d/cpu.txt
+          record: results/p2d/cpu.txt
+          out: results/p2d/gate
       - name: MM7 transposed products
-        uses: matlab-actions/run-command@v3
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
-          command: maxNumCompThreads(1); addpath('drivers'); fprintf('%s\n', version('-blas')); ref_p2d('cases/p2d', 'results/p2d')
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); fprintf('%s\n', version('-blas')); ref_p2d('cases/p2d', 'results/p2d')
+      - name: Genuine MATLAB R2026b, gated (closing effective-MKL probe)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        uses: ./gate/close
+        with:
+          out: results/p2d/gate
       - name: Hash outputs
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: sha256sum results/p2d/tn.jsonl | tee results/p2d/outputs_sha256.txt
       - name: Upload
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: p2d-reference-${{ matrix.os }}-${{ matrix.draw }}
           path: |
             results/p2d/*.jsonl
             results/p2d/*.txt
+            results/p2d/gate/
