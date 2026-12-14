@@ -44,10 +44,10 @@ run-command and upload-artifact SHAs from their tags).
 
 ## Limits
 
-- The MKL and wrapper-target probes run in their own MATLAB sessions, one just before and one just after the battery.
-  They are launched like the battery's sessions and enforce the same pins, but they are not the battery's process. Only
-  the release check runs inside the battery's own sessions. The lead accepted this for **reference batteries** only
-  (15 Dec 2026).
+- In the gated reference workflows without paired runs, the MKL and wrapper-target probes run in their own MATLAB
+  sessions, one just before and one just after the battery. They are launched like the battery's sessions and enforce
+  the same pins, but they are not the battery's process. Only the release check runs inside the battery's own
+  sessions. The lead accepted this for **reference batteries** only (15 Dec 2026). Firstblinds use paired runs.
 
 ## Required for every firstblind (G2, job-v1, the stamp)
 
@@ -61,8 +61,39 @@ Ruled by the lead on 15 Dec 2026; a firstblind kit or workflow that skips any of
    `pair_gate.py` does. A difference refuses the job.
 3. Everything `gate/open` and `gate/close` enforce still applies, the backend rule `WRAPPER_TO_PROVIDER` included.
 
-This is not built yet. The G2 and job-v1 kits must build it, as a new registered harness revision, before their first
-dispatch.
+Items 1 and 2 are built as the shared pieces below ("Paired runs"), added 15 Dec 2026 and proved on the known G1 smoke
+battery by `ref-g1-paired.yml`. A G2 or job-v1 workflow uses them as that workflow does; until such a workflow exists,
+its kit is not ready to dispatch.
+
+## Paired runs: the battery's own process, clean and probed (`gate/session/`, `gate/pair_gate.py`)
+
+The graph harness's port of the CPM V1433 suite (sam-cingulum/cpm-matlab-reference-validation @ 8848110b:
+`run_v1433.m`, `run_v1433_clean.m`, `capture_entry.m`, `clean_entry.m`, `run_receipt.m`, `pair_gate.py`), for a battery
+of one or more steps, each step in its own MATLAB process as the ungated workflow ran it. A gated job runs, in order:
+
+1. `gate/open` (unchanged).
+2. `pair_gate.py begin-clean PAIR RUN GATE_OUT OS DRAW WATCHED...`: the start record (machine, job environment, pinned
+   MATLAB files, SHA-256 of everything under WATCHED, such as the kit, drivers, gate and BCT).
+3. The clean run: per step, `graph_session_clean(PAIR/clean, STEP, @() <battery call>)`. It records entry and exit
+   (`entry.tsv`, `session.json`, `receipt.tsv`) and runs the battery call; it never names the vendor folder, compiles,
+   warms up or probes.
+4. `pair_gate.py begin-probed PAIR RUN GATE_OUT SEALED`: the clean run's files go to `SEALED` at mode 000, outside the
+   checkout, and `RUN` is empty again, so the battery writes to the same path in both runs.
+5. The probed run: per step, `graph_session_probed(PAIR/probed, STEP, @() <same battery call>)`, in the battery's own
+   process: warm-up, CPM MKL probe and wrapper-target proof, the battery, the probes again, the warm-up again.
+6. `pair_gate.py reopen PAIR RUN SEALED` (always; it records whether the seal held), then `gate/close`.
+7. `pair_gate.py finish PAIR RUN GATE_OUT`, only if every earlier step passed. It refuses unless the seal held; both
+   start records describe one job on one machine; nothing watched or pinned changed; each session ran in its own
+   process, inside its own run, in the same step order in both runs; every session started 1/1/COMPATIBLE with one
+   thread and the same argv census; every session reports the pinned release and the gated MATLAB root; the clean
+   sessions show no probe (loaded, mapped, on the path or in tempdir) and the probed ones show both probes mapped;
+   each probed session's probes pass `pins.py`'s own judge (CPM validator, effective profile, `WRAPPER_TO_PROVIDER`)
+   with warm-up words equal before and after the battery and equal to `gate/open`'s; and the two runs' battery output
+   trees hold the same files with the same bytes. Then `PAIR/side_effects.txt` = `NO_OBSERVED_WORD_EFFECT`, last.
+
+`PAIR/pair_verdict.txt` says `PAIR_MATCH NO_OBSERVED_WORD_EFFECT` or why it refused. Neither file prints a battery word:
+only names, sizes and digests. The clean run's raw outputs stay out of the uploaded artifact (their digests are in
+`PAIR/clean_receipt.json`).
 - A new MATLAB or MKL build means new values in `pins.tsv` and in the two vendored files that carry their own constants
   (`vendor/hash_loaded.py` `PIN_*`, `vendor/check_effective_mkl.m`'s version text). `pins.py check` refuses the job until
   they agree. It is a new registered harness revision.
@@ -77,12 +108,19 @@ failed (smoke run 49371537555: 8 of 12 refused, 4 gate passes, run "failure"). N
   `refused.txt` (`REFUSED`, the draw, the guard's reason, run/attempt/sha) next to `cpu.txt`, and every later step is
   skipped. Any other guard exit fails the job.
 - **Every draw uploads a small record**, `draw-<os>-<draw>-a<attempt>`: `cpu.txt` plus `refused.txt`, or `cpu.txt` plus
-  `gate/gate_open.txt` and `gate/gate_close.txt`. The full results artifact `g1-<os>-<draw>` is unchanged.
-- **The `verdict` job decides the run.** It needs every draw, always runs, and reads this attempt's job results and
-  draw records through the repository's own run API (`actions: read`, no extra action). It fails if any approved-CPU
-  draw did not end `GRAPH_GATE_PASS` with job success, if any draw has neither a refusal record nor a gate pass (or
-  both), if any draw's job did not succeed, or if no draw landed on an approved CPU. It writes an OS x CPU coverage
-  table and a per-draw table to the step summary. Coverage is reported, not required.
+  `gate/gate_open.txt` and `gate/gate_close.txt` (and, in `ref-g1-paired.yml`, `pair/pair_verdict.txt`,
+  `pair/side_effects.txt` and `known_outputs.txt`). The full results artifact `g1-<os>-<draw>` is unchanged.
+- **The `verdict` job decides the run** (`gate/run_verdict.py`, shared by `ref-g1-gated.yml` and `ref-g1-paired.yml`).
+  It needs every draw and always runs. It reads this attempt's job results and the provider's artifact listing through
+  the repository's own run API (`actions: read`; its only action is the pinned checkout), fetches this attempt's
+  draw-record archives by id, and reads a record only after checking that the archive's bytes have the SHA-256 digest
+  the provider lists, that the artifact belongs to this run and commit and has not expired, and that the archive holds
+  only known members (regular files, stored or deflated, unencrypted, CRC checked). Until 15 Dec 2026 the archives
+  were unzipped unchecked. It fails if any archive check fails, if any approved-CPU draw did not end with every
+  required verdict (`GRAPH_GATE_PASS`; in the paired workflow also `NO_OBSERVED_WORD_EFFECT` and, for the smoke kit,
+  `KNOWN_OUTPUTS_MATCH`) and job success, if any draw has neither a refusal record nor an approved CPU (or both), if
+  any draw's job did not succeed, or if no draw landed on an approved CPU. It writes an OS x CPU coverage table and a
+  per-draw table to the step summary. Coverage is reported, not required.
 
 So a green G1 gated run means at least one approved draw passed the gate and nothing failed. The other gated
 workflows still fail refused draws (red run, read each job); the same change can be made to them as a new revision.
@@ -90,6 +128,8 @@ workflows still fail refused draws (red run, read each job); the same change can
 ## Which workflows are gated
 
 Gated (future runs): `ref-g1-gated.yml` (new: the G1 kit runner of `ref-g1.yml`, same steps, gated),
+`ref-g1-paired.yml` (new: the same G1 battery calls through paired clean/probed sessions; with `kit=smoke` its outputs
+must also equal the digests of the gated G1 smoke run 49371537555, four approved draws, two per CPU, all equal),
 `ref-phase1-gated.yml` and `ref-p103-gated.yml` (new: `ref-phase1.yml` and `ref-p103.yml`, same steps, gated, for
 step 0c; `ref-phase1-gated.yml` also adds `maxNumCompThreads(1)` to its three battery commands, which the original
 never set, so it measures under one thread like every other gated battery),
@@ -118,7 +158,8 @@ need `addpath(<gate dir>); graph_release_check(); rmpath(<gate dir>);` with the 
 
 `.github/workflows/gate-selftest.yml` runs `python3 -I gate/tests/test_gate.py` on every pull request, with no MATLAB.
 It covers the pins file, the vendored bytes and constants, CPU guard cases, binary-pin enforcement on a fake install,
-the probe verdicts, the G1 refusal step and run verdict on fixture draw records, `WRAPPER_TO_PROVIDER` on mock `libmwblas.so`/`libmwlapack.so` in MATLAB's recorded shape (built with
+the probe verdicts, the G1 refusal step, the run verdict on fixture draw-record archives (digest, run, member and
+CRC checks), the paired workflow's shape, the pair gate's full cycle and each refusal on fabricated session records, `WRAPPER_TO_PROVIDER` on mock `libmwblas.so`/`libmwlapack.so` in MATLAB's recorded shape (built with
 the CPM suite's fixtures, copied verbatim into `tests/wrapper_fixtures.py` and checked against the vendored suite), the
 CPM ABI preflight on fake `mkl.so` builds, and every workflow's shape. On ubuntu-24.04 it also runs the CPM
 wrapper-target suite itself (`vendor/test_wrapper_target.py`, byte for byte; it needs Python 3.12, and ubuntu-22.04 has

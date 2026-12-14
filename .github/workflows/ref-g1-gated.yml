@@ -134,8 +134,10 @@ jobs:
             results/g1/gate/gate_open.txt
             results/g1/gate/gate_close.txt
           if-no-files-found: error
-  # The run's verdict. It fails if any approved-CPU draw did not end GRAPH_GATE_PASS and success, if any draw has
-  # neither a refusal record nor a gate pass, or if no approved draw ran. Coverage (OS x CPU) is reported, not required.
+  # The run's verdict (gate/run_verdict.py, shared with ref-g1-paired.yml). It reads only draw-record archives fetched
+  # through this repository's own run API, each checked against the provider's SHA-256 digest before any record is
+  # read. It fails if any approved-CPU draw did not end GRAPH_GATE_PASS and success, if any draw has neither a refusal
+  # record nor an approved CPU, or if no approved draw ran. Coverage (OS x CPU) is reported, not required.
   verdict:
     needs: reference
     if: ${{ always() }}
@@ -145,7 +147,10 @@ jobs:
       contents: read
       actions: read
     steps:
-      - name: Fetch this attempt's draw results and draw records (this repository's own run API)
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch this attempt's jobs, artifact listing and draw-record archives (this repository's own run API)
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -153,122 +158,20 @@ jobs:
           ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -euo pipefail
-          mkdir -p verdict/records verdict/zips
+          v="$RUNNER_TEMP/verdict"
+          mkdir -p "$v/zips"
           gh api --paginate "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
-            --jq '.jobs[] | {name, conclusion} | tojson' > verdict/jobs.jsonl
-          gh api --paginate "repos/$REPO/actions/runs/$RUN/artifacts?per_page=100" \
-            --jq '.artifacts[] | select(.name | startswith("draw-")) | "\(.id) \(.name)"' > verdict/artifacts.txt
+            --jq '.jobs[] | {name, conclusion} | tojson' > "$v/jobs.jsonl"
+          gh api --paginate "repos/$REPO/actions/runs/$RUN/artifacts?per_page=100" --jq '.artifacts[] | tojson' > "$v/artifacts.jsonl"
+          python3 -I gate/run_verdict.py fetch-list "$v/artifacts.jsonl" "$RUN" "$ATTEMPT" > "$v/fetch.txt"
           while read -r id name; do
-            case "$name" in *"-a$ATTEMPT") ;; *) continue ;; esac
-            [[ "$id" =~ ^[0-9]+$ && "$name" =~ ^draw-[A-Za-z0-9.-]+-[0-9]+-a[0-9]+$ ]] || { echo "unexpected artifact: $id $name" >&2; exit 1; }
-            gh api "repos/$REPO/actions/artifacts/$id/zip" > "verdict/zips/$name.zip"
-            mkdir -p "verdict/records/$name"
-            unzip -q -o "verdict/zips/$name.zip" -d "verdict/records/$name"
-          done < verdict/artifacts.txt
-          cat verdict/jobs.jsonl
-          ls -R verdict/records
-      - name: Verdict
+            gh api "repos/$REPO/actions/artifacts/$id/zip" > "$v/zips/$name.zip"
+          done < "$v/fetch.txt"
+          cat "$v/jobs.jsonl" "$v/fetch.txt"
+      - name: Verdict (each archive's bytes checked against the provider's digest before its record is read)
         env:
           REFERENCE_RESULT: ${{ needs.reference.result }}
-          ATTEMPT: ${{ github.run_attempt }}
-        run: |
-          python3 -I - verdict/jobs.jsonl verdict/records "$REFERENCE_RESULT" "$ATTEMPT" <<'VERDICT'
-          import collections, json, os, pathlib, re, sys
-
-          jobs_file, records, reference_result, attempt = sys.argv[1:5]
-          root = pathlib.Path(records)
-          problems = []
-
-          draws = {}
-          for line in pathlib.Path(jobs_file).read_text().splitlines():
-              if not line.strip():
-                  continue
-              job = json.loads(line)
-              m = re.fullmatch(r"reference \((\S+), (\d+)\)", job.get("name") or "")
-              if not m:
-                  continue
-              key = (m.group(1), int(m.group(2)))
-              if key in draws:
-                  problems.append(f"two jobs for {key[0]} draw {key[1]}")
-              draws[key] = job.get("conclusion")
-          if not draws:
-              problems.append("no reference draws in this attempt")
-          if reference_result != "success":
-              problems.append(f"the reference draws ended '{reference_result}', not success")
-
-          known = {f"draw-{o}-{d}-a{attempt}" for o, d in draws}
-          for extra in sorted(p.name for p in root.iterdir() if p.is_dir()) if root.is_dir() else []:
-              if extra not in known:
-                  problems.append(f"draw record {extra} matches no draw of this attempt")
-
-          def first_line(path):
-              if not path.is_file():
-                  return None
-              lines = path.read_text(errors="replace").splitlines()
-              return lines[0].strip() if lines else ""
-
-          rows = []
-          approved = 0
-          for o, d in sorted(draws):
-              label, conclusion = f"{o} draw {d}", draws[(o, d)]
-              rec = root / f"draw-{o}-{d}-a{attempt}"
-              refusal = first_line(rec / "refused.txt")
-              close = first_line(rec / "gate" / "gate_close.txt")
-              cpu = None
-              if (rec / "cpu.txt").is_file():
-                  for line in (rec / "cpu.txt").read_text(errors="replace").splitlines():
-                      if line.startswith("CPU approved: "):
-                          cpu = line[len("CPU approved: "):].strip()
-              refused = refusal is not None and refusal.startswith("REFUSED\t")
-              passed = close == "GRAPH_GATE_PASS"
-              if refused and not (passed or cpu):
-                  fields = refusal.split("\t")
-                  why = fields[2] if len(fields) > 2 else "?"
-                  cpu, state = (why[len("CPU rejected: "):] if why.startswith("CPU rejected: ") else why), "refused"
-                  if conclusion != "success":
-                      problems.append(f"{label}: refused draw ended '{conclusion}', not success")
-              elif refused:
-                  state = "INCONSISTENT"
-                  problems.append(f"{label}: carries both a CPU refusal and an approval or gate record")
-              elif not (cpu or passed):
-                  state = "NO RECORD"
-                  problems.append(f"{label}: neither a refusal record nor a gate pass (job ended '{conclusion}')")
-              else:
-                  approved += 1
-                  state = "gate pass" if passed and conclusion == "success" else "FAILED"
-                  if not passed:
-                      problems.append(f"{label}: approved CPU but the gate did not close GRAPH_GATE_PASS ({close or 'no gate_close.txt'})")
-                  if conclusion != "success":
-                      problems.append(f"{label}: approved CPU but the job ended '{conclusion}', not success")
-              rows.append((o, d, cpu or "unknown", state, conclusion))
-          if draws and approved == 0:
-              problems.append("no draw landed on an approved CPU, so nothing was checked")
-
-          oses = sorted({r[0] for r in rows})
-          cpus = sorted({r[2] for r in rows})
-          cells = collections.defaultdict(collections.Counter)
-          for o, d, cpu, state, _ in rows:
-              cells[(o, cpu)][state] += 1
-          out = ["## G1 gated run verdict", "",
-                 f"**{'PASS' if not problems else 'FAIL'}**: {approved} approved-CPU draw(s) checked, "
-                 f"{sum(r[3] == 'refused' for r in rows)} refused, {len(rows)} draw(s) in attempt {attempt}.", "",
-                 "### Coverage (OS x CPU; reported, not required)", "",
-                 "| OS | " + " | ".join(cpus) + " |", "|---|" + "---|" * len(cpus)]
-          for o in oses:
-              out.append(f"| {o} | " + " | ".join(
-                  ", ".join(f"{n} {s}" for s, n in sorted(cells[(o, c)].items())) or "-" for c in cpus) + " |")
-          out += ["", "### Draws", "", "| OS | Draw | CPU | Result | Job |", "|---|---|---|---|---|"]
-          out += [f"| {o} | {d} | {cpu} | {state} | {conclusion} |" for o, d, cpu, state, conclusion in rows]
-          if problems:
-              out += ["", "### Why it failed", ""] + [f"- {p}" for p in problems]
-          text = "\n".join(out) + "\n"
-          print(text)
-          summary = os.environ.get("GITHUB_STEP_SUMMARY")
-          if summary:
-              with open(summary, "a") as fh:
-                  fh.write(text)
-          for p in problems:
-              print(f"::error title=G1 verdict::{p}")
-          print("RUN_VERDICT_PASS" if not problems else "RUN_VERDICT_FAIL")
-          sys.exit(1 if problems else 0)
-          VERDICT
+        run: >-
+          python3 -I gate/run_verdict.py judge "$RUNNER_TEMP/verdict/jobs.jsonl" "$RUNNER_TEMP/verdict/artifacts.jsonl"
+          "$RUNNER_TEMP/verdict/zips" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$REFERENCE_RESULT" "G1 gated"
+          --require gate/gate_close.txt=GRAPH_GATE_PASS

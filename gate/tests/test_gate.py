@@ -10,16 +10,19 @@ pin every action by SHA, historical ones are byte-identical to the harness at fa
 """
 import hashlib
 import importlib.util
+import io
 import json
 import mmap
 import os
 import pathlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 sys.dont_write_bytecode = True
 GATE = pathlib.Path(__file__).resolve().parents[1]
@@ -35,6 +38,7 @@ def load(name, path):
 
 
 pins = load("graph_gate_pins", GATE / "pins.py")
+pair_gate = load("graph_gate_pair_gate", GATE / "pair_gate.py")
 PINS = pins.read_pins()
 # The CPM wrapper-target suite's fixtures (copied verbatim into wrapper_fixtures.py, which says why): its Build
 # (wrapper_target.c with a stub mex.h and a test main) and its mock wrappers in MATLAB's recorded shape. The suite's
@@ -43,12 +47,12 @@ wtt = load("graph_gate_wrapper_fixtures", GATE / "tests" / "wrapper_fixtures.py"
 WRAPPERS = {"libmwblas.so": ["dgemm_", "ddot_"], "libmwlapack.so": ["dgeqrf_", "dpotrf_"]}
 
 # Workflows that future runs use: they must call gate/open and gate/close.
-GATED = {"ref-g1-gated.yml", "ref-phase1-gated.yml", "ref-p103-gated.yml", "ref-nm.yml", "ref-nm2.yml", "ref-nm3.yml", "ref-nm4.yml", "ref-nm5.yml",
+GATED = {"ref-g1-gated.yml", "ref-g1-paired.yml", "ref-phase1-gated.yml", "ref-p103-gated.yml", "ref-nm.yml", "ref-nm2.yml", "ref-nm3.yml", "ref-nm4.yml", "ref-nm5.yml",
          "ref-nm-rank.yml", "ref-p2.yml", "ref-p2b.yml", "ref-p2c.yml", "ref-p2d.yml"}
 # Jobs inside gated workflows that are deliberately not on R2026b (evidence on old releases, no CPU gate).
 UNGATED_JOBS = {("ref-nm2.yml", "old")}
 # Jobs that never run MATLAB: they judge the run from the gated draws' records (no gate of their own).
-VERDICT_JOBS = {("ref-g1-gated.yml", "verdict")}
+VERDICT_JOBS = {("ref-g1-gated.yml", "verdict"), ("ref-g1-paired.yml", "verdict")}
 # Byte-identical to harness main fa2b8471 (28 Nov 2026): these back recorded runs (G1 is scored) and stay as
 # they were. A change here is a new workflow file, never an edit.
 HISTORICAL = {
@@ -668,6 +672,9 @@ def run_block(text, marker):
     return "\n".join(lines).rstrip() + "\n"
 
 
+VERDICT_WORKFLOWS = {name: (WORKFLOWS / name).read_text() for name in ("ref-g1-gated.yml", "ref-g1-paired.yml")}
+
+
 class G1VerdictTest(unittest.TestCase):
     """ref-g1-gated.yml: a refused CPU ends its draw as success with a refusal record, and the `verdict` job, not the
     colour of single draws, says whether the run passed."""
@@ -697,11 +704,25 @@ class G1VerdictTest(unittest.TestCase):
             self.assertIn(f"            results/g1/{path}\n", record)
 
     def test_verdict_job_needs_every_draw_and_always_runs(self):
-        body = "\n" + WorkflowTest.jobs(None, self.TEXT)["verdict"]
-        self.assertIn("\n    needs: reference\n", body)
-        self.assertIn("\n    if: ${{ always() }}\n", body)
-        self.assertIn("\n    permissions:\n      contents: read\n      actions: read\n", body)
-        self.assertNotIn("uses:", body)
+        for name, text in VERDICT_WORKFLOWS.items():
+            body = "\n" + WorkflowTest.jobs(None, text)["verdict"]
+            self.assertIn("\n    needs: reference\n", body, name)
+            self.assertIn("\n    if: ${{ always() }}\n", body, name)
+            self.assertIn("\n    permissions:\n      contents: read\n      actions: read\n", body, name)
+            # The only action is the pinned checkout (for gate/run_verdict.py); no download action, no MATLAB.
+            self.assertEqual(WorkflowTest.USES.findall(body), ["actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683"])
+            self.assertNotIn("download-artifact", body, name)
+            fetch = run_block(text, "      - name: Fetch this attempt's jobs")
+            self.assertIn('python3 -I gate/run_verdict.py fetch-list "$v/artifacts.jsonl" "$RUN" "$ATTEMPT"', fetch)
+            self.assertIn('gh api "repos/$REPO/actions/artifacts/$id/zip" > "$v/zips/$name.zip"', fetch)
+            self.assertNotIn("unzip", fetch)
+            judge = body[body.index("      - name: Verdict"):]
+            self.assertIn("python3 -I gate/run_verdict.py judge", judge)
+            self.assertIn('"$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$REFERENCE_RESULT"', judge)
+            self.assertIn("--require gate/gate_close.txt=GRAPH_GATE_PASS", judge)
+        paired = VERDICT_WORKFLOWS["ref-g1-paired.yml"]
+        self.assertIn("--require pair/side_effects.txt=NO_OBSERVED_WORD_EFFECT", paired)
+        self.assertIn("'--require known_outputs.txt=KNOWN_OUTPUTS_MATCH'", paired)
 
     # The CPU step itself, run against the real cpu_guard.sh with a fake lscpu.
     def cpu_step(self, tmp, model, guard=None):
@@ -746,42 +767,66 @@ class G1VerdictTest(unittest.TestCase):
             self.assertEqual(out, "")
             self.assertFalse((res / "refused.txt").exists())
 
-    # The verdict script, run on draw records shaped like the uploaded ones.
-    def verdict(self, draws, reference_result="success", attempt="1", extra=()):
+    # gate/run_verdict.py, run on draw-record archives shaped like the uploaded ones, with a provider listing.
+    RUN, SHA = "4242", "a" * 40
+
+    def verdict(self, draws, reference_result="success", attempt="1", extra=(), tamper=None, requires=None):
         with scratch_dir() as tmp:
             tmp = pathlib.Path(tmp)
-            records = tmp / "records"
-            records.mkdir()
+            zips = tmp / "zips"
+            zips.mkdir()
             jobs = [{"name": "verdict", "conclusion": None}]
-            for os_, d, conclusion, kind in draws:
-                jobs.append({"name": f"reference ({os_}, {d})", "conclusion": conclusion})
-                rec = records / f"draw-{os_}-{d}-a{attempt}"
-                model = {"pass": "AMD EPYC 7763 64-Core Processor"}.get(kind, "AMD EPYC 9V45 96-Core Processor")
-                if kind == "none":
-                    continue
-                rec.mkdir()
-                if kind in ("refused", "both"):
-                    (rec / "cpu.txt").write_text("Model name: Intel(R) Xeon(R) 6975P-C\n")
-                    (rec / "refused.txt").write_text(
-                        f"REFUSED\t{os_} draw {d}\tCPU rejected: Intel(R) Xeon(R) 6975P-C\trun=7 attempt=1 sha=abc\n")
-                if kind in ("pass", "gatefail", "approved_nogate", "both"):
-                    with (rec / "cpu.txt").open("a") as fh:
-                        fh.write(f"Model name: {model}\nCPU approved: {model}\n")
-                if kind in ("pass", "gatefail", "both"):
-                    (rec / "gate").mkdir()
-                    (rec / "gate" / "gate_open.txt").write_text("GRAPH_GATE_OPEN_OK\n")
-                    (rec / "gate" / "gate_close.txt").write_text(
-                        "GRAPH_GATE_PASS\n" if kind != "gatefail" else "GRAPH_GATE_FAIL\nwarmup words differ\n")
-            for name in extra:
-                (records / name).mkdir()
+            listing = []
+            names = [(f"draw-{o}-{d}-a{attempt}", (o, d, c, k)) for o, d, c, k in draws] + [(n, None) for n in extra]
+            for number, (name, draw) in enumerate(names, 1):
+                members = {}
+                if draw is not None:
+                    os_, d, conclusion, kind = draw
+                    jobs.append({"name": f"reference ({os_}, {d})", "conclusion": conclusion})
+                    if kind == "none":
+                        continue
+                    model = {"pass": "AMD EPYC 7763 64-Core Processor"}.get(kind, "AMD EPYC 9V45 96-Core Processor")
+                    cpu = ""
+                    if kind in ("refused", "both"):
+                        cpu += "Model name: Intel(R) Xeon(R) 6975P-C\n"
+                        members["refused.txt"] = (f"REFUSED\t{os_} draw {d}\tCPU rejected: Intel(R) Xeon(R) 6975P-C\t"
+                                                  "run=7 attempt=1 sha=abc\n")
+                    if kind in ("pass", "gatefail", "approved_nogate", "both"):
+                        cpu += f"Model name: {model}\nCPU approved: {model}\n"
+                    members["cpu.txt"] = cpu
+                    if kind in ("pass", "gatefail", "both"):
+                        members["gate/gate_open.txt"] = "GRAPH_GATE_OPEN_OK\n"
+                        members["gate/gate_close.txt"] = ("GRAPH_GATE_PASS\n" if kind != "gatefail"
+                                                          else "GRAPH_GATE_FAIL\nwarmup words differ\n")
+                        members["pair/side_effects.txt"] = "NO_OBSERVED_WORD_EFFECT\n"
+                else:
+                    members["cpu.txt"] = "Model name: AMD EPYC 7763 64-Core Processor\n"
+                artifact = {"id": number, "name": name, "expired": False,
+                            "workflow_run": {"id": int(self.RUN), "head_sha": self.SHA}}
+                if tamper:
+                    tamper(name, members, artifact)
+                buffer = io.BytesIO()
+                with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+                    for member, text in members.items():
+                        archive.writestr(member, text)
+                raw = artifact.pop("raw", None) or buffer.getvalue()
+                artifact.setdefault("digest", "sha256:" + hashlib.sha256(raw).hexdigest())
+                if name.endswith(f"-a{attempt}"):     # the workflow fetches only this attempt's records
+                    (zips / f"{name}.zip").write_bytes(raw)
+                listing.append(artifact)
             (tmp / "jobs.jsonl").write_text("".join(json.dumps(j) + "\n" for j in jobs))
+            (tmp / "artifacts.jsonl").write_text("".join(json.dumps(a) + "\n" for a in listing))
             summary = tmp / "summary.md"
-            script = run_block(self.TEXT, "      - name: Verdict\n")
-            self.assertTrue(script.startswith("python3 -I - verdict/jobs.jsonl"))
-            body = script.split("<<'VERDICT'\n", 1)[1].rsplit("VERDICT\n", 1)[0]
-            run = subprocess.run([sys.executable, "-I", "-", str(tmp / "jobs.jsonl"), str(records), reference_result,
-                                  attempt], input=body, capture_output=True, text=True,
-                                 env=dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)))
+            flags = []
+            for member, text in requires or [("gate/gate_close.txt", "GRAPH_GATE_PASS")]:
+                flags += ["--require", f"{member}={text}"]
+            run = subprocess.run([sys.executable, "-I", str(GATE / "run_verdict.py"), "judge", str(tmp / "jobs.jsonl"),
+                                  str(tmp / "artifacts.jsonl"), str(zips), self.RUN, attempt, self.SHA,
+                                  reference_result, "G1 gated", *flags, "--member", "pair/side_effects.txt"],
+                                 capture_output=True, text=True, env=dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)))
+            fetch = subprocess.run([sys.executable, "-I", str(GATE / "run_verdict.py"), "fetch-list",
+                                    str(tmp / "artifacts.jsonl"), self.RUN, attempt], capture_output=True, text=True)
+            self.last_fetch = fetch.stdout
             return run.returncode, run.stdout, summary.read_text() if summary.exists() else ""
 
     SMOKE = [("ubuntu-22.04", 1, "success", "refused"), ("ubuntu-22.04", 2, "success", "pass"),
@@ -793,8 +838,8 @@ class G1VerdictTest(unittest.TestCase):
         self.assertIn("RUN_VERDICT_PASS", out)
         self.assertIn("**PASS**: 2 approved-CPU draw(s) checked, 2 refused, 4 draw(s) in attempt 1.", summary)
         self.assertIn("| OS | AMD EPYC 7763 64-Core Processor | Intel(R) Xeon(R) 6975P-C |", summary)
-        self.assertIn("| ubuntu-22.04 | 1 gate pass | 1 refused |", summary)
-        self.assertIn("| ubuntu-24.04 | 1 gate pass | 1 refused |", summary)
+        self.assertIn("| ubuntu-22.04 | 1 pass | 1 refused |", summary)
+        self.assertIn("| ubuntu-24.04 | 1 pass | 1 refused |", summary)
 
     def test_every_failure_the_lead_named_fails_the_run(self):
         cases = {
@@ -819,9 +864,303 @@ class G1VerdictTest(unittest.TestCase):
             self.assertEqual(code, 1, result)
 
     def test_records_of_another_attempt_are_not_counted(self):
-        code, out, _ = self.verdict(self.SMOKE, attempt="2", extra=("draw-ubuntu-22.04-2-a1",))
+        code, out, _ = self.verdict(self.SMOKE, attempt="2", extra=("draw-ubuntu-22.04-5-a2",))
         self.assertEqual(code, 1)
         self.assertIn("matches no draw of this attempt", out)
+        code, out, _ = self.verdict(self.SMOKE, attempt="2", extra=("draw-ubuntu-22.04-2-a1",))
+        self.assertEqual(code, 0, out)           # an earlier attempt's record is listed but never read
+        self.assertNotIn("draw-ubuntu-22.04-2-a1", self.last_fetch)
+
+    def test_fetch_list_names_only_this_attempts_draw_records(self):
+        self.verdict(self.SMOKE)
+        self.assertEqual(sorted(line.split()[1] for line in self.last_fetch.splitlines()),
+                         sorted(f"draw-{o}-{d}-a1" for o, d, _, _ in self.SMOKE))
+
+    def test_archive_checks_fail_the_run(self):
+        """Nit 4 of the job-v1 review, here too: an archive is read only if its bytes have the provider's digest,
+        it belongs to this run and commit, and it holds only known members."""
+        target = "draw-ubuntu-22.04-2-a1"
+
+        def only(change):
+            return lambda name, members, artifact: change(members, artifact) if name == target else None
+
+        def set_raw(members, artifact):
+            artifact["raw"] = b"not a zip archive at all"
+        cases = {
+            "archive bytes differ from the provider digest": only(lambda m, a: a.update(digest="sha256:" + "0" * 64)),
+            "provider digest": only(lambda m, a: a.update(digest="md5:" + "0" * 32)),
+            "not an artifact of this run and commit": only(lambda m, a: a.update(workflow_run={"id": 1, "head_sha": self.SHA})),
+            "unexpected member": only(lambda m, a: m.update({"gate/extra.txt": "x"})),
+            "unexpected member '../cpu.txt'": only(lambda m, a: m.update({"../cpu.txt": "x"})),
+            "no readable draw record": only(set_raw),
+        }
+        for why, tamper in cases.items():
+            code, out, _ = self.verdict(self.SMOKE, tamper=tamper)
+            self.assertEqual(code, 1, why)
+            self.assertIn(why, out, why)
+        code, out, _ = self.verdict(self.SMOKE, tamper=only(lambda m, a: a.update(expired=True)))
+        self.assertEqual(code, 1)
+        self.assertIn("provider digest", out)
+
+    def test_a_required_pair_verdict_must_be_there(self):
+        requires = [("gate/gate_close.txt", "GRAPH_GATE_PASS"), ("pair/side_effects.txt", "NO_OBSERVED_WORD_EFFECT")]
+        code, out, _ = self.verdict(self.SMOKE, requires=requires)
+        self.assertEqual(code, 0, out)
+        code, out, _ = self.verdict(self.SMOKE, requires=requires,
+                                    tamper=lambda n, m, a: m.pop("pair/side_effects.txt", None))
+        self.assertEqual(code, 1)
+        self.assertIn("pair/side_effects.txt is 'missing'", out)
+
+
+class PairedWorkflowTest(unittest.TestCase):
+    """ref-g1-paired.yml: the G1 battery calls of ref-g1-gated.yml, each run clean and then probed, with the pair
+    gate's steps in the CPM order (begin-clean, clean, begin-probed, probed, reopen, finish)."""
+    TEXT = (WORKFLOWS / "ref-g1-paired.yml").read_text()
+    APPROVED = "steps.cpu.outputs.approved == 'true'"
+
+    def steps(self):
+        body = WorkflowTest.jobs(None, self.TEXT)["reference"]
+        return re.split(r"\n      - ", body.split("\n    steps:\n", 1)[1])
+
+    def index(self, prefix):
+        found = [i for i, step in enumerate(self.steps()) if prefix in step.split("\n", 2)[0] + step.split("\n", 2)[1]]
+        self.assertEqual(len(found), 1, prefix)
+        return found[0]
+
+    def battery_calls(self, text):
+        calls = []
+        for command in re.findall(r"\n          command: ([^\n]+)", text):
+            m = re.fullmatch(re.escape(RELEASE_CHECK) + r"maxNumCompThreads\(1\); addpath\('drivers'\); (.+)", command)
+            if m:
+                calls.append(m.group(1))
+        return calls
+
+    def test_each_battery_call_is_g1s_and_runs_clean_then_probed(self):
+        g1 = self.battery_calls((WORKFLOWS / "ref-g1-gated.yml").read_text())
+        self.assertEqual(len(g1), 3)
+        commands = re.findall(r"\n          command: ([^\n]+)", self.TEXT)
+        self.assertEqual(len(commands), 6)
+        prefix = RELEASE_CHECK + "maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); "
+        steps = ("construct", "g1measures", "gemm")
+        for role, half in (("clean", commands[:3]), ("probed", commands[3:])):
+            for command, step, call in zip(half, steps, g1):
+                self.assertEqual(command, f"{prefix}graph_session_{role}('results/session/pair/{role}', '{step}', "
+                                          f"@() {call})")
+
+    def test_pair_steps_are_in_the_cpm_order(self):
+        steps = self.steps()
+        order = [self.index(p) for p in ("id: setup", "id: begin_clean", "Clean run: construction",
+                                         "Clean run: matrix multiply", "id: begin_probed", "Probed run: construction",
+                                         "Probed run: matrix multiply", "Pair: reopen", "closing effective-MKL",
+                                         "Pair: verdict", "name: Digest", "Known outputs", "name: Upload",
+                                         "name: Draw record")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("pair_gate.py begin-clean results/session/pair results/g1 results/session/gate", steps[order[1]])
+        self.assertIn('pair_gate.py begin-probed results/session/pair results/g1 results/session/gate "$RUNNER_TEMP/', steps[order[4]])
+        self.assertIn("pair_gate.py reopen results/session/pair results/g1", steps[order[7]])
+        self.assertIn("pair_gate.py finish results/session/pair results/g1 results/session/gate", steps[order[9]])
+
+    def test_conditions(self):
+        steps = self.steps()
+        for i, step in enumerate(steps):
+            cond = re.search(r"\n        if: \$\{\{ (.*) \}\}\n", "\n" + step)
+            head = step.split("\n", 1)[0]
+            if i == 0 or head == "id: cpu":
+                continue
+            self.assertTrue(cond, head)
+            if head.startswith("name: Draw record"):
+                self.assertEqual(cond.group(1), "always() && steps.cpu.outputs.approved != ''")
+                continue
+            self.assertIn(self.APPROVED, cond.group(1), head)
+            self.assertNotIn("always()", cond.group(1), head)
+            if any(k in step for k in ("pair_gate.py finish", "pair_gate.py begin", "graph_session_", "name: Digest",
+                                       "Known outputs")):
+                # Only if every earlier step passed (no status function, so success() is implied).
+                self.assertNotIn("cancelled()", cond.group(1), head)
+        reopen = steps[self.index("Pair: reopen")]
+        self.assertIn("(steps.begin_probed.outcome == 'success' || steps.begin_probed.outcome == 'failure')", reopen)
+
+    def test_known_outputs_are_the_g1_smoke_digests_and_the_record_carries_every_verdict(self):
+        known = run_block(self.TEXT, "      - name: Known outputs")
+        self.assertEqual(re.findall(r"'([0-9a-f]{64})  ([a-z]+\.jsonl?)'", known), [
+            ("bc2488ee6189cd01301edfeff59e41421ffa7187574c7730e4c5f3780e3dc16a", "construct.json"),
+            ("fb15a4debe36dfc3c63ff656890f421463fd59f88fc5d3af48bb21ba78cea9c7", "gemm.jsonl"),
+            ("f29d0f8d3ec6999457140c2325acaaca65c60f29c7c386a62dcb54a1ac4a4046", "measures.json")])
+        record = self.steps()[self.index("name: Draw record")]
+        for path in ("cpu.txt", "refused.txt", "known_outputs.txt", "gate/gate_open.txt", "gate/gate_close.txt",
+                     "pair/pair_verdict.txt", "pair/side_effects.txt"):
+            self.assertIn(f"            results/session/{path}\n", record)
+        upload = self.steps()[self.index("name: Upload")]
+        self.assertIn("!results/session/pair/clean_run/", upload)
+
+    def test_the_session_files_keep_the_clean_run_free_of_probes(self):
+        clean = (GATE / "session" / "graph_session_clean.m").read_text()
+        entry = (GATE / "session" / "graph_session_entry.m").read_text()
+        receipt = (GATE / "session" / "graph_session_receipt.m").read_text()
+        code = lambda text: "\n".join(line.split("%", 1)[0] for line in text.splitlines())
+        for name, text in (("clean", clean), ("entry", entry), ("receipt", receipt)):
+            for word in ("vendor", "mex(", "mkl_probe(", "wrapper_target(", "effective_warmup(", "addpath"):
+                self.assertNotIn(word, code(text), f"{name}: {word}")
+        probed = code((GATE / "session" / "graph_session_probed.m").read_text())
+        order = [probed.index(k) for k in ("graph_session_entry(", "effective_warmup(fullfile(folder,'warmup_before",
+                                           "mkl_probe(matlabroot,fullfile(folder,'mkl_before", "battery();",
+                                           "mkl_probe(matlabroot,fullfile(folder,'mkl_after",
+                                           "effective_warmup(fullfile(folder,'warmup_after", "graph_session_receipt(")]
+        self.assertEqual(order, sorted(order))
+        self.assertEqual(probed.count("battery();"), 1)
+        self.assertEqual(code(clean).count("battery();"), 1)
+
+
+class PairGateTest(unittest.TestCase):
+    """gate/pair_gate.py on fabricated session records (no MATLAB): the full cycle, and each refusal."""
+    HZ = os.sysconf("SC_CLK_TCK")
+
+    def setUp(self):
+        self.tmp = scratch_dir()
+        self.addCleanup(self.tmp.cleanup)
+        base = pathlib.Path(self.tmp.name).resolve()
+        self.base = base
+        self.root = base / "toolcache" / "2026.2.999" / "x64"
+        for rel in pins.REQUIRED_FILES:
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / rel).write_bytes(rel.encode())
+        self.gate_out = base / "gate"
+        self.gate_out.mkdir()
+        (self.gate_out / "matlab_root.txt").write_text(f"{self.root}\n")
+        (self.gate_out / "warmup_before.bin").write_bytes(b"\x01" * pins.WARMUP_BYTES)
+        self.kit = base / "kit"
+        self.kit.mkdir()
+        (self.kit / "matrices.json").write_text("{}")
+        self.pair, self.run, self.sealed = base / "pair", base / "g1", base / "temp" / "sealed"
+        self.clock = iter(["100.00", "200.00"])
+        patches = {"lscpu": lambda: "Architecture: x86_64\nModel name: AMD EPYC 7763 64-Core Processor\nCPU MHz: 1\n",
+                   "matlab_root": lambda gate_out: self.root, "uptime": lambda: next(self.clock),
+                   "probe_folders": lambda: [], "judge_probes": self.fake_judge}
+        for name, value in patches.items():
+            original = getattr(pair_gate, name)
+            setattr(pair_gate, name, value)
+            self.addCleanup(setattr, pair_gate, name, original)
+        self.judged = []
+
+    def fake_judge(self, folder, judged, gate_out, pins_):
+        judged.mkdir(parents=True)
+        self.judged.append(folder.name)
+        return "stub judge\n"
+
+    def session(self, role, step, start, outputs, mapped=None, loaded=()):
+        folder = self.pair / role / step
+        folder.mkdir()
+        hexed = lambda v: v.encode().hex()
+        flags = "".join(f"flag\t{f}\t{1 if f == '-batch' else 0}\n" for f in pair_gate.CENSUS_FLAGS)
+        (folder / "entry.tsv").write_text(
+            f"entry\tv1\nrole\t{role}\nstep\t{step}\ncmdline\tOK\nargc\t3\n{flags}other\t1\n"
+            + "".join(f"initial\t{k}\t{hexed(v)}\n" for k, v in pair_gate.JOB_ENV.items())
+            + "".join(f"current\t{k}\t{hexed('' if k == 'MKL_NUM_THREADS' else v)}\n" for k, v in pair_gate.JOB_ENV.items())
+            + "threads\t1\nentry_end\n")
+        stat_line = f"{start + 7} (MATLAB) S " + " ".join(["0"] * 18) + f" {start} 0 0"
+        if mapped is None:
+            mapped = ["mkl_probe.mexa64", "wrapper_target.mexa64"] if role == "probed" else []
+        probe = (1, 1) if role == "probed" else (0, 0)
+        (folder / "receipt.tsv").write_text(
+            f"receipt\tv1\nrole\t{role}\nstat\t{stat_line}\nrelease\t{PINS['version']}\ncmdline\tOK\nargc\t3\n{flags}"
+            f"other\t1\nprobe_dirs\t{probe[0]}\nprobe_on_path\t{probe[1]}\ngate_probe_dirs\t1\n"
+            + "".join(f"loaded_m\t{n}\n" for n in ("ref_phase1", *loaded))
+            + "".join(f"mapped_mex\t{n}\n" for n in mapped) + "receipt_end\n")
+        session = {"role": role, "step": step, "release": PINS["version"], "blas": "b", "lapack": "l",
+                   "matlabroot": str(self.root), "maxNumCompThreads": 1, "run_id": "7", "run_attempt": "1",
+                   "commit": "abc", "job": "reference"}
+        if role == "probed":
+            session.update(provider=str(self.root / "bin/glnxa64/mkl.so"), dynamic="1")
+            for name in ("warmup_before.bin", "warmup_after.bin", "mkl_before.tsv", "mkl_after.tsv",
+                         "wrapper_before.tsv", "wrapper_after.tsv"):
+                (folder / name).write_text("x")
+        (folder / "session.json").write_text(json.dumps(session) + "\n")
+        for rel, data in outputs.items():
+            (self.run / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.run / rel).write_bytes(data)
+
+    OUT = {"construct": {"construct.jsonl": b"{}\n", "blobs/c1.bin": b"\0" * 16},
+           "gemm": {"gemm.jsonl": b"[1]\n"}}
+
+    def cycle(self, probed_out=None, clean_extra=None, probed_mapped=None, open_seal=False, touch=False,
+              probed_start=20001):
+        pair_gate.begin_clean(self.pair, self.run, self.gate_out, "ubuntu-24.04", "3", str(self.kit))
+        self.session("clean", "construct", 10001, self.OUT["construct"], **(clean_extra or {}))
+        self.session("clean", "gemm", 10002, self.OUT["gemm"])
+        pair_gate.begin_probed(self.pair, self.run, self.gate_out, self.sealed)
+        self.assertEqual(stat.S_IMODE(self.sealed.lstat().st_mode), 0)
+        self.assertEqual(list(self.run.iterdir()), [])
+        self.session("probed", "construct", probed_start, (probed_out or self.OUT)["construct"], mapped=probed_mapped)
+        self.session("probed", "gemm", probed_start + 1, (probed_out or self.OUT)["gemm"])
+        if open_seal:
+            self.sealed.chmod(0o700)
+        if touch:
+            (self.kit / "matrices.json").write_text("{ }")
+        pair_gate.reopen(self.pair, self.run, self.sealed)
+        return pair_gate.finish(self.pair, self.run, self.gate_out)
+
+    def refused(self, why, **kw):
+        with self.assertRaises(pair_gate.GateError) as caught:
+            self.cycle(**kw)
+        self.assertIn(why, str(caught.exception))
+        self.assertFalse((self.pair / "side_effects.txt").exists())
+
+    def test_a_matching_pair_passes(self):
+        text = self.cycle()
+        self.assertTrue(text.startswith(pair_gate.PAIR_OK + "\nsteps\tconstruct gemm\nfiles\t3\n"), text)
+        self.assertEqual((self.pair / "side_effects.txt").read_text(), "NO_OBSERVED_WORD_EFFECT\n")
+        receipt = json.loads((self.pair / "clean_receipt.json").read_text())
+        self.assertEqual(receipt["steps"], ["construct", "gemm"])
+        self.assertEqual(sorted(receipt["results_sha256"]), ["blobs/c1.bin", "construct.jsonl", "gemm.jsonl"])
+        self.assertEqual(sorted(self.judged), ["construct", "gemm"])
+        self.assertEqual((self.pair / "seal.txt").read_text(), "SEALED\n")
+
+    def test_a_different_word_is_refused(self):
+        changed = {"construct": {"construct.jsonl": b"{}\n", "blobs/c1.bin": b"\0" * 15 + b"\1"}, "gemm": self.OUT["gemm"]}
+        self.refused("WORD_EFFECT_OBSERVED: blobs/c1.bin differs", probed_out=changed)
+
+    def test_a_file_in_one_run_only_is_refused(self):
+        extra = {"construct": dict(self.OUT["construct"], **{"extra.txt": b"t"}), "gemm": self.OUT["gemm"]}
+        self.refused("WORD_EFFECT_OBSERVED: files in one run only: ['extra.txt']", probed_out=extra)
+
+    def test_a_probe_in_the_clean_run_is_refused(self):
+        self.refused("clean/construct: probe trace ['mkl_probe.mexa64']", clean_extra={"mapped": ["mkl_probe.mexa64"]})
+        self.setUp()
+        self.refused("clean/construct: probe trace ['effective_warmup']", clean_extra={"loaded": ("effective_warmup",)})
+
+    def test_probes_missing_from_the_probed_process_are_refused(self):
+        self.refused("probed/construct: the probes were not in the battery's process", probed_mapped=["mkl_probe.mexa64"])
+
+    def test_an_opened_seal_is_refused(self):
+        self.refused("seal was opened", open_seal=True)
+
+    def test_a_changed_input_is_refused(self):
+        self.refused("a watched file changed", touch=True)
+
+    def test_a_probed_session_before_its_run_began_is_refused(self):
+        self.refused("did not start inside its own run", probed_start=10003)
+
+    def test_begin_probed_refuses_an_incomplete_clean_run(self):
+        pair_gate.begin_clean(self.pair, self.run, self.gate_out, "ubuntu-24.04", "3", str(self.kit))
+        self.session("clean", "construct", 10001, self.OUT["construct"])
+        (self.pair / "clean" / "construct" / "receipt.tsv").unlink()
+        with self.assertRaises(pair_gate.GateError) as caught:
+            pair_gate.begin_probed(self.pair, self.run, self.gate_out, self.sealed)
+        self.assertIn("missing ['receipt.tsv']", str(caught.exception))
+        self.assertFalse(self.sealed.exists())
+
+    def test_begin_clean_refuses_an_existing_run_folder(self):
+        self.run.mkdir()
+        with self.assertRaises(pair_gate.GateError):
+            pair_gate.begin_clean(self.pair, self.run, self.gate_out, "ubuntu-24.04", "3", str(self.kit))
+
+    def test_the_command_line_records_a_refusal(self):
+        self.pair.mkdir()
+        run = subprocess.run([sys.executable, "-I", str(GATE / "pair_gate.py"), "finish", str(self.pair), str(self.run),
+                              str(self.gate_out)], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("PAIR_REFUSED", run.stderr)
+        self.assertTrue((self.pair / "pair_verdict.txt").read_text().startswith("PAIR_REFUSED: "))
 
 
 if __name__ == "__main__":
