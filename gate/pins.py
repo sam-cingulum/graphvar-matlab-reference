@@ -8,14 +8,19 @@ usage:
   pins.py files-sha256 MATLAB_ROOT   sha256sum -c lines for every pinned MATLAB file under MATLAB_ROOT
   pins.py files-size MATLAB_ROOT     "SIZE  PATH" lines for every pinned file that carries a size
   pins.py bundles-sha256 ACTIONS_DIR sha256sum -c lines for every pinned action bundle under ACTIONS_DIR
-  pins.py open OUT                   judge OUT/mkl_before.tsv (the opening in-MATLAB probe) on its own
+  pins.py open OUT                   judge OUT/mkl_before.tsv and OUT/wrapper_before.tsv (the opening in-MATLAB
+                                     probes) on their own
   pins.py close OUT                  judge the opening and closing probes together and the two warm-up files
 
 The open and close verdicts use the vendored CPM validator (vendor/hash_loaded.py, byte for byte) with the pin
 taken from this file: structural() for the probe records, post_run() for the files on disk after MATLAB exits,
 verdict_texts() for the effective profile (thread getters 1, MKL_CBWR_Get BRANCH and ALL = AUTO 2, dynamic flag
-unchanged). The opening probe is judged alone (staged as both phases) so a wrong build or profile stops the
-job before its battery runs.
+unchanged). Then the backend rule WRAPPER_TO_PROVIDER (Sam's CPM rule of 30 Nov 2026, as the CPM V1433
+verify_effective.py enforces it): the global dgemm_/ddot_/dgeqrf_/dpotrf_ are MATLAB's libmwblas.so and
+libmwlapack.so, and the vendored CPM wrapper-target reader (vendor/wrapper_target.py, byte for byte) proves from
+wrapper_<phase>.tsv that each of the four wrappers dispatches into the qualified mkl.so, with equal chains in both
+phases; the wrapper files are the pinned bytes and the files the records name. The opening probes are judged
+alone (staged as both phases) so a wrong build, profile or wrapper target stops the job before its battery runs.
 """
 import hashlib
 import importlib.util
@@ -38,6 +43,11 @@ REQUIRED_ACTIONS = ("actions/checkout", "matlab-actions/setup-matlab", "matlab-a
                     "actions/upload-artifact")
 GATED_ENV = {"MKL_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_CBWR": "COMPATIBLE"}
 WARMUP_BYTES = 42085 * 8  # effective_warmup.m writes exactly 42085 binary64 words
+# Backend rule WRAPPER_TO_PROVIDER (Sam's CPM rule of 30 Nov 2026, the CPM V1433 verify_effective.py backend()):
+# each global BLAS/LAPACK entry point is MATLAB's own wrapper, and the CPM wrapper-target reader proves that the
+# wrapper dispatches into the qualified mkl.so, in both gate sessions, with equal chains.
+BACKEND_RULE = "WRAPPER_TO_PROVIDER"
+WRAPPER_OF = {"dgemm_": "libmwblas.so", "ddot_": "libmwblas.so", "dgeqrf_": "libmwlapack.so", "dpotrf_": "libmwlapack.so"}
 OPEN_OK = "GRAPH_GATE_OPEN_OK"
 CLOSE_OK = "GRAPH_GATE_PASS"
 REFUSED = "GRAPH_GATE_REFUSED"
@@ -95,11 +105,19 @@ def mkl_pin(pins):
     return {"provider": "bin/glnxa64/mkl.so", "sha256": sha, "size": size, "version": pins["mkl_version"]}
 
 
-def load_validator(vendor=VENDOR):
-    spec = importlib.util.spec_from_file_location("graph_gate_hash_loaded", pathlib.Path(vendor) / "hash_loaded.py")
+def load_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def load_validator(vendor=VENDOR):
+    return load_module("graph_gate_hash_loaded", pathlib.Path(vendor) / "hash_loaded.py")
+
+
+def load_wrapper_reader(vendor=VENDOR):
+    return load_module("graph_gate_wrapper_target", pathlib.Path(vendor) / "wrapper_target.py")
 
 
 def vendored_problems(pins, vendor=VENDOR):
@@ -130,6 +148,8 @@ def vendored_problems(pins, vendor=VENDOR):
         problems.append(f"vendor/hash_loaded.py MATLAB_ROOT {module.MATLAB_ROOT} differs from pins.tsv toolcache")
     if f"'{pins['mkl_version']}'" not in (vendor / "check_effective_mkl.m").read_text():
         problems.append("vendor/check_effective_mkl.m does not require the pinned mkl_version")
+    if load_wrapper_reader(vendor).ENTRY != WRAPPER_OF:
+        problems.append("vendor/wrapper_target.py entry points differ from the gate's WRAPPER_OF")
     return problems
 
 
@@ -143,28 +163,107 @@ def env_problems(environ=None):
     return problems
 
 
+def matlab_root(out, pins):
+    """The canonical MATLAB root that enforce_pins.sh found and wrote to OUT/matlab_root.txt."""
+    text = (out / "matlab_root.txt").read_text()
+    require(text.endswith("\n") and text.count("\n") == 1 and "\r" not in text, "matlab_root.txt malformed")
+    root = pathlib.PurePosixPath(text[:-1])
+    require(root.is_absolute() and str(root) == text[:-1] and pathlib.PurePosixPath(pins["toolcache"]) in root.parents,
+            f"MATLAB root {text[:-1]!r} is not under the pinned toolcache")
+    return root
+
+
+def file_record(path):
+    """(path, device, inode, size, sha256) of a file, refused if it changes while it is hashed (CPM file_record)."""
+    with open(path, "rb") as handle:
+        first = os.fstat(handle.fileno())
+        digest = hashlib.sha256()
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+        last = os.fstat(handle.fileno())
+    require((first.st_dev, first.st_ino, first.st_size) == (last.st_dev, last.st_ino, last.st_size)
+            and os.stat(path).st_ino == first.st_ino, f"{path} changed while hashing")
+    return str(path), str(first.st_dev), str(first.st_ino), str(first.st_size), digest.hexdigest()
+
+
+def backend_owner_problems(evidence, root, module):
+    """WRAPPER_TO_PROVIDER, ownership half: in each phase the provider handle's dgemm_/ddot_/dgeqrf_/dpotrf_ are
+    executable code of the qualified provider, and the global ones are MATLAB's wrapper (libmwblas.so,
+    libmwlapack.so under the MATLAB root), as in the CPM verify_effective.py backend()."""
+    problems = []
+    for phase in ("before", "after"):
+        owners = evidence[phase]["owners"]
+        for name, library in WRAPPER_OF.items():
+            owner, perms = owners["provider", name]
+            if owner != evidence["provider"] or not module.EXECUTABLE.fullmatch(perms):
+                problems.append(f"{phase}: provider-handle {name} owned by {owner} ({perms})")
+            owner, perms = owners["global", name]
+            if owner != str(root / "bin" / "glnxa64" / library) or not module.EXECUTABLE.fullmatch(perms):
+                problems.append(f"{phase}: global {name} owned by {owner} ({perms}), not MATLAB's {library}")
+    return problems
+
+
+def wrapper_proof(out, records, root, evidence, pins, vendor, scratch_parent):
+    """WRAPPER_TO_PROVIDER, dispatch half: the CPM wrapper-target reader (vendor/wrapper_target.py, byte for byte)
+    on the given (mkl record, wrapper record) pair of each phase must prove that all four wrappers reach the
+    qualified provider (same path, device:inode, size and in-process SHA-256 as the CPM validator found), with
+    equal chains in both phases. The wrapper files the records name must be the files on disk, and those files
+    must be the pinned bytes. Returns the reader's verdict line."""
+    reader = load_wrapper_reader(vendor)
+    with tempfile.TemporaryDirectory(prefix="graph-gate-wrapper-", dir=scratch_parent) as scratch:
+        scratch = pathlib.Path(scratch)
+        for (mkl, wrapper), phase in zip(records, ("before", "after")):
+            shutil.copyfile(out / mkl, scratch / f"mkl_{phase}.tsv")
+            shutil.copyfile(out / wrapper, scratch / f"wrapper_{phase}.tsv")
+        verdict = reader.compute(scratch, str(root))
+    dev, inode, size = evidence["before"]["identity"]
+    head = f"{reader.PROVEN} | {evidence['provider']} {dev}:{inode} size={size} sha256={evidence['digest']} | "
+    require(verdict.startswith(head), f"backend rule {BACKEND_RULE}: {verdict.strip()[:400]}")
+    on_disk = {}
+    for library in sorted(set(WRAPPER_OF.values())):
+        relative = f"bin/glnxa64/{library}"
+        path, dev, inode, size, digest = file_record(pathlib.Path(str(root)) / relative)
+        require(digest == pins["files"][relative][0], f"{library} on disk is not the pinned bytes")
+        on_disk[path] = (dev, inode, size)
+    for _, wrapper in records:
+        for row in (out / wrapper).read_text().splitlines():
+            row = row.split("\t")
+            if row[0] == "wrapper":
+                require(len(row) == 6 and row[2] in on_disk and tuple(row[3:6]) == on_disk[row[2]],
+                        f"{wrapper}: wrapper {row[1]} identity differs from the file on disk")
+    return verdict
+
+
 def judge(out, phases, pins, vendor=VENDOR, environ=None):
-    """Validate probe phases with the vendored validator and the pins-file pin. Returns the report text."""
+    """Validate probe phases with the vendored validator and the pins-file pin, then the backend rule
+    WRAPPER_TO_PROVIDER with the vendored wrapper-target reader. phases: (mkl record, wrapper record) for the
+    before and after phase. Returns the report text and the wrapper-target verdict line."""
     environ = os.environ if environ is None else environ
     module = load_validator(vendor)
-    root = pathlib.PurePosixPath(pins["toolcache"])
-    with tempfile.TemporaryDirectory(prefix="graph-gate-", dir=environ.get("RUNNER_TEMP") or None) as scratch:
+    base = pathlib.PurePosixPath(pins["toolcache"])
+    root = matlab_root(out, pins)
+    scratch_parent = environ.get("RUNNER_TEMP") or None
+    with tempfile.TemporaryDirectory(prefix="graph-gate-", dir=scratch_parent) as scratch:
         scratch = pathlib.Path(scratch)
-        for source, name in zip(phases, module.PHASES):
+        for (source, _), name in zip(phases, module.PHASES):
             shutil.copyfile(out / source, scratch / name)
-        evidence = module.structural(scratch, root, mkl_pin(pins))
-        listing = module.post_run(evidence, str(root))
+        evidence = module.structural(scratch, base, mkl_pin(pins))
+        listing = module.post_run(evidence, str(base))
     backend, profile = module.verdict_texts(evidence, environ.get("MKL_CBWR"))
-    (out / ("loaded_library_hashes_" + phases[-1].removeprefix("mkl_"))).write_text(listing)
+    (out / ("loaded_library_hashes_" + phases[-1][0].removeprefix("mkl_"))).write_text(listing)
     require(profile == module.PROFILE_MATCH + "\n", "effective profile: " + profile.rstrip("\n"))
+    problems = backend_owner_problems(evidence, root, module)
+    require(not problems, f"backend rule {BACKEND_RULE}: " + "; ".join(problems))
+    wrappers = wrapper_proof(out, phases, root, evidence, pins, vendor, scratch_parent)
     values = evidence["after"]["values"]
     return (f"provider\t{evidence['provider']}\t{evidence['digest']}\t{evidence['before']['identity'][2]}\n"
             f"profile\t{profile.rstrip()}\n"
             f"dynamic\t{values[module.DYNAMIC_QUERY]}\n"
             f"version\t{values[module.VERSION_QUERY]}\n"
-            # Record only: which object owns dgemm_/ddot_/dgeqrf_/dpotrf_. MATLAB's own wrapper libraries
-            # (libmwblas, libmwlapack) own the global names; the CPM wrapper-to-provider proof is not ported.
-            f"backend_record\t{backend.rstrip()}\n")
+            f"backend_rule\t{BACKEND_RULE}\n"
+            f"wrapper_target\t{wrappers.rstrip()}\n"
+            # Record only: the CPM validator's OWNS_ALL verdict, which MATLAB's wrappers are expected to fail.
+            f"backend_record\t{backend.rstrip()}\n"), wrappers
 
 
 def session_problems(out):
@@ -182,7 +281,9 @@ def session_problems(out):
 
 
 def run_open(out, pins, vendor=VENDOR, environ=None):
-    text = judge(out, ("mkl_before.tsv", "mkl_before.tsv"), pins, vendor, environ)
+    before = ("mkl_before.tsv", "wrapper_before.tsv")
+    text, wrappers = judge(out, (before, before), pins, vendor, environ)
+    (out / "wrapper_target_open.txt").write_text(wrappers)
     size = (out / "warmup_before.bin").stat().st_size
     require(size == WARMUP_BYTES, f"warmup_before.bin has {size} bytes, expected {WARMUP_BYTES}")
     return OPEN_OK + "\n" + text
@@ -194,7 +295,9 @@ def run_close(out, pins, vendor=VENDOR, environ=None):
             "warm-up words differ between the opening and closing MATLAB sessions")
     problems = session_problems(out)
     require(not problems, "; ".join(problems))
-    text = judge(out, ("mkl_before.tsv", "mkl_after.tsv"), pins, vendor, environ)
+    text, wrappers = judge(out, (("mkl_before.tsv", "wrapper_before.tsv"), ("mkl_after.tsv", "wrapper_after.tsv")),
+                           pins, vendor, environ)
+    (out / "wrapper_target.txt").write_text(wrappers)
     return CLOSE_OK + "\n" + text + f"warmup\t{hashlib.sha256(before).hexdigest()}\t{len(before)}\n"
 
 

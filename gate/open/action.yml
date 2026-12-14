@@ -4,7 +4,8 @@ description: >-
   before any battery runs unless the CPU is exactly an AMD EPYC 7763 or 9V45, the installed MATLAB, its
   BLAS/LAPACK wrappers, its mkl.so and the action bundles are the bytes pinned in gate/pins.tsv, MKL loaded by
   a non-MATLAB process answers the pinned getters correctly (CPM ABI preflight), and a MATLAB session launched
-  like the battery's reports one thread and MKL_CBWR AUTO from the pinned mkl.so (CPM effective-MKL probe).
+  like the battery's reports one thread and MKL_CBWR AUTO from the pinned mkl.so (CPM effective-MKL probe) and
+  shows MATLAB's BLAS/LAPACK wrappers dispatching into it (CPM wrapper-target proof, rule WRAPPER_TO_PROVIDER).
 inputs:
   record:
     description: Provenance file to append CPU and binary hashes to (the workflow's cpu.txt)
@@ -47,6 +48,13 @@ runs:
         GATE_RECORD: ${{ inputs.record }}
         GATE_OUT: ${{ inputs.out }}
       run: '"$GATE/enforce_pins.sh" "$GATE_RECORD" "$GATE_OUT"'
+    - name: Static record of MATLAB's BLAS/LAPACK wrapper libraries (CPM wrapper_static.sh, record only)
+      shell: bash
+      env:
+        GATE: ${{ github.action_path }}/..
+        GATE_OUT: ${{ inputs.out }}
+      # readelf/objdump only, before MATLAB starts; no verdict reads wrapper-static.txt and it never fails the job.
+      run: timeout 300 bash "$GATE/vendor/wrapper_static.sh" "$(cat "$GATE_OUT/matlab_root.txt")" "$GATE_OUT" || echo "wrapper_static.sh did not finish (record only)"
     - name: No-MATLAB ABI preflight of the pinned mkl.so (CPM preflight.sh, byte for byte)
       shell: bash
       env:
@@ -61,7 +69,7 @@ runs:
       uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
       with:
         command: addpath(strtrim(fileread('${{ inputs.out }}/gate_dir.txt'))); graph_effective_gate('before', '${{ inputs.out }}')
-    - name: Judge the opening probe against the pins file (CPM validator)
+    - name: Judge the opening probes against the pins file (CPM validator and wrapper-target reader)
       shell: bash
       env:
         GATE: ${{ github.action_path }}/..

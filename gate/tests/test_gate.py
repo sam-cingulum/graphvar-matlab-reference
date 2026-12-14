@@ -1,7 +1,9 @@
 """Self-test of the graph harness gate, without MATLAB.  python3 -I gate/tests/test_gate.py -v
 
 Covers the pins file, the vendored CPM gate files and their agreement with the pins file, the exact-model CPU
-guard, the binary-pin enforcement on a fake MATLAB install, the opening/closing verdicts and the CPM ABI
+guard, the binary-pin enforcement on a fake MATLAB install, the opening/closing verdicts (effective profile and
+backend rule WRAPPER_TO_PROVIDER, with mock libmwblas/libmwlapack wrappers in MATLAB's recorded shape built by the
+vendored CPM wrapper-target fixtures) and the CPM ABI
 preflight on a fake mkl.so (these need cc, and a filesystem whose stat and /proc/self/maps device numbers agree:
 ext4 or tmpfs, as on a hosted runner, not btrfs), and the shape of every workflow: gated ones call the gate and
 pin every action by SHA, historical ones are byte-identical to the harness at fa2b847.
@@ -34,9 +36,13 @@ def load(name, path):
 
 pins = load("graph_gate_pins", GATE / "pins.py")
 PINS = pins.read_pins()
+# The CPM wrapper-target suite, vendored byte for byte: its Build (wrapper_target.c with a stub mex.h and a test
+# main) and its mock wrappers in MATLAB's recorded shape. Its own tests run as a separate self-test step.
+wtt = load("graph_gate_vendored_wrapper_tests", GATE / "vendor" / "test_wrapper_target.py")
+WRAPPERS = {"libmwblas.so": ["dgemm_", "ddot_"], "libmwlapack.so": ["dgeqrf_", "dpotrf_"]}
 
 # Workflows that future runs use: they must call gate/open and gate/close.
-GATED = {"ref-g1-gated.yml", "ref-nm.yml", "ref-nm2.yml", "ref-nm3.yml", "ref-nm4.yml", "ref-nm5.yml",
+GATED = {"ref-g1-gated.yml", "ref-phase1-gated.yml", "ref-p103-gated.yml", "ref-nm.yml", "ref-nm2.yml", "ref-nm3.yml", "ref-nm4.yml", "ref-nm5.yml",
          "ref-nm-rank.yml", "ref-p2.yml", "ref-p2b.yml", "ref-p2c.yml", "ref-p2d.yml"}
 # Jobs inside gated workflows that are deliberately not on R2026b (evidence on old releases, no CPU gate).
 UNGATED_JOBS = {("ref-nm2.yml", "old")}
@@ -334,6 +340,10 @@ class ProbeTestBase(unittest.TestCase):
         files = {rel: ("0" * 64, None) for rel in pins.REQUIRED_FILES}
         data = self.provider.read_bytes()
         files["bin/glnxa64/mkl.so"] = (hashlib.sha256(data).hexdigest(), len(data))
+        for library in WRAPPERS:
+            path = self.root / "bin" / "glnxa64" / library
+            if path.exists() and "wrapper_sha256" not in overrides:
+                files[f"bin/glnxa64/{library}"] = (sha(path), None)
         path = self.base / "pins.tsv"
         write_pins(path, self.toolcache, files, overrides.get("mkl_version"))
         result = pins.read_pins(path)
@@ -354,18 +364,46 @@ class VerdictTest(ProbeTestBase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.out = self.base / "gate"
         self.out.mkdir()
+        (self.out / "matlab_root.txt").write_text(f"{self.root}\n")
         # Genuine MATLAB R2026b's mkl.so reports AUTO whatever the job's MKL_CBWR label; the fake reads it back.
         self.label = {"MKL_CBWR": "COMPATIBLE", "RUNNER_TEMP": str(self.base)}
+        # The vendored wrapper_target.c, built as the CPM suite builds it, and MATLAB's two wrapper libraries in
+        # the recorded shape (mov GOT(<name>vector)(%rip),%rax; jmp *(%rax)), filled from the fake mkl.so.
+        self.wt_dir = self.base / "wrapper-target"
+        self.wt_dir.mkdir()
+        self.wt = wtt.Build(self.wt_dir, GATE / "vendor")
+        self.install_wrappers()
 
-    def probe(self, phase, threads="1", cbwr="AUTO"):
+    def wrapper(self, library):
+        return self.root / "bin" / "glnxa64" / library
+
+    def install_wrappers(self, target=None, only=None):
+        """Build libmwblas.so and libmwlapack.so (or only one of them) dispatching into target (default the
+        qualified provider's path)."""
+        target = target or self.provider
+        for library, names in WRAPPERS.items():
+            if only in (None, library):
+                self.wt.lib(self.wrapper(library), wtt.real_wrapper(names, fill=wtt.fill_each(target, names)), "-O0")
+
+    def probe(self, phase, threads="1", cbwr="AUTO", globals_from_wrappers=True):
+        """The CPM probe and the CPM wrapper-target probe for one phase. In MATLAB both run in one process that
+        has the wrappers loaded globally; here the wrappers are preloaded into the MKL probe's process so the
+        global names resolve to them, and the wrapper-target test main loads them itself."""
         scratch = self.base / f"probe-{phase}"
         scratch.mkdir()
         env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "MKL_NUM_THREADS": threads, "OMP_NUM_THREADS": threads,
                "MKL_CBWR": cbwr}
+        libraries = [str(self.wrapper(library)) for library in WRAPPERS]
+        if globals_from_wrappers:
+            env["LD_PRELOAD"] = ":".join(libraries)
         run = subprocess.run([str(self.binary), str(self.root), str(self.provider), str(scratch / "a.tsv"),
                               str(scratch / "b.tsv")], env=env, capture_output=True, text=True)
         self.assertEqual(run.returncode, 0, run.stderr)
         shutil.copy(scratch / "a.tsv", self.out / f"mkl_{phase}.tsv")
+        run = subprocess.run([str(self.wt_dir / "probe"), str(self.root), str(self.provider), "0", *libraries],
+                             env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        (self.out / f"wrapper_{phase}.tsv").write_text(run.stdout)
 
     def session(self, phase, **changes):
         record = {"phase": phase, "release": PINS["version"], "blas": "Intel(R) oneAPI Math Kernel Library",
@@ -382,9 +420,59 @@ class VerdictTest(ProbeTestBase):
         text = pins.run_open(self.out, p, environ=self.label)
         self.assertTrue(text.startswith(pins.OPEN_OK + "\n"), text)
         self.assertIn("profile\tEFFECTIVE_PROFILE_MATCH", text)
+        self.assertIn("backend_rule\tWRAPPER_TO_PROVIDER\n", text)
+        self.assertIn(f"wrapper_target\tWRAPPER_TARGETS_PROVIDER | {self.provider} ", text)
+        self.assertTrue((self.out / "wrapper_target_open.txt").read_text().startswith("WRAPPER_TARGETS_PROVIDER | "))
         self.probe("after"); self.session("after")
         text = pins.run_close(self.out, p, environ=self.label)
         self.assertTrue(text.startswith(pins.CLOSE_OK + "\n"), text)
+        verdict = (self.out / "wrapper_target.txt").read_text()
+        self.assertTrue(verdict.startswith(f"WRAPPER_TARGETS_PROVIDER | {self.provider} "), verdict)
+        for name in ("dgemm_", "ddot_", "dgeqrf_", "dpotrf_"):
+            self.assertIn(f"{name}={name} (export", verdict)
+
+    def test_a_wrapper_that_dispatches_elsewhere_is_refused_before_the_battery(self):
+        self.compile_provider(GOOD_MKL)
+        decoy = self.wt.lib(self.root / "bin" / "glnxa64" / "libother_blas.so", wtt.OTHER, "-O0")
+        self.install_wrappers(target=decoy, only="libmwlapack.so")
+        p = self.pins_for_provider()
+        self.probe("before"); self.session("before")
+        with self.assertRaisesRegex(ValueError, "backend rule WRAPPER_TO_PROVIDER: WRAPPER_TARGET_UNPROVEN"):
+            pins.run_open(self.out, p, environ=self.label)
+
+    def test_global_names_that_are_not_matlabs_wrappers_are_refused(self):
+        self.compile_provider(GOOD_MKL)
+        p = self.pins_for_provider()
+        self.probe("before", globals_from_wrappers=False); self.session("before")
+        with self.assertRaisesRegex(ValueError, "global dgemm_ owned by unresolved"):
+            pins.run_open(self.out, p, environ=self.label)
+
+    def test_wrapper_bytes_that_are_not_pinned_are_refused(self):
+        self.compile_provider(GOOD_MKL)
+        p = self.pins_for_provider(wrapper_sha256=True)
+        self.probe("before"); self.session("before")
+        with self.assertRaisesRegex(ValueError, "libmwblas.so on disk is not the pinned bytes"):
+            pins.run_open(self.out, p, environ=self.label)
+
+    def test_close_refuses_a_wrapper_replaced_after_the_opening_probe(self):
+        self.compile_provider(GOOD_MKL)
+        p = self.pins_for_provider()
+        self.probe("before"); self.session("before")
+        pins.run_open(self.out, p, environ=self.label)
+        self.wrapper("libmwblas.so").unlink()
+        self.install_wrappers(only="libmwblas.so")  # same bytes, another inode
+        self.probe("after"); self.session("after")
+        with self.assertRaisesRegex(ValueError, "wrapper"):
+            pins.run_close(self.out, p, environ=self.label)
+
+    def test_close_refuses_when_the_closing_wrapper_record_is_missing(self):
+        self.compile_provider(GOOD_MKL)
+        p = self.pins_for_provider()
+        self.probe("before"); self.session("before")
+        self.probe("after"); self.session("after")
+        (self.out / "wrapper_after.tsv").unlink()
+        with self.assertRaises(OSError):
+            pins.run_close(self.out, p, environ=self.label)
 
     def test_two_threads_are_refused(self):
         self.compile_provider(GOOD_MKL)

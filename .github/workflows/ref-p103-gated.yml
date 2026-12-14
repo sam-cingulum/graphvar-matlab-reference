@@ -1,0 +1,75 @@
+name: P1-03 reference (weighted paths, efficiency, rich club, betweenness, primitives), gated build
+on: workflow_dispatch
+permissions:
+  contents: read
+env:
+  MKL_CBWR: COMPATIBLE
+  MKL_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+jobs:
+  reference:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+        draw: [1, 2, 3]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Approved CPU only
+        run: mkdir -p results/p103 && gate/cpu_guard.sh results/p103/cpu.txt
+      - name: Generate synthetic inputs
+        run: python3 -I tools/gen_p103.py cases/p103
+      - name: Record input hashes
+        run: sha256sum cases/phase1/*.json cases/p103/*.json tools/gen_p103.py drivers/ref_phase1.m | tee results/p103/inputs_sha256.txt
+      - name: Fetch and verify BCT 2019-03-03 (never committed)
+        run: tools/fetch_bct.sh "$RUNNER_TEMP/bct"
+      - id: setup
+        name: Genuine MATLAB R2026b, gated (exact CPU, pinned binaries, ABI preflight, effective-MKL probe, wrapper targets)
+        uses: ./gate/open
+        with:
+          products: Statistics_and_Machine_Learning_Toolbox
+          record: results/p103/cpu.txt
+          out: results/p103/gate
+      - name: Primitives
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_phase1(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), 'cases/p103', 'results/p103', 'p103prim')
+      - name: Measures P1-03
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_phase1(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), 'cases/p103', 'results/p103', 'p103measures')
+      - name: Phase-1 replay under one computational thread
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); b = fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'); mkdir('results/p103/phase1_1thread'); ref_phase1(b, 'cases/phase1', 'results/p103/phase1_1thread', 'prim'); ref_phase1(b, 'cases/phase1', 'results/p103/phase1_1thread', 'construct'); ref_phase1(b, 'cases/phase1', 'results/p103/phase1_1thread', 'measures')
+      - name: Genuine MATLAB R2026b, gated (closing effective-MKL probe and wrapper targets)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        uses: ./gate/close
+        with:
+          out: results/p103/gate
+      - name: Digest
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          for p in prim measures; do
+            [ -f results/p103/$p.jsonl ] && python3 tools/digest_blobs.py results/p103/$p.jsonl results/p103/blobs results/p103/$p.json
+          done
+          rm -rf results/p103/blobs
+          for p in prim construct measures1; do
+            [ -f results/p103/phase1_1thread/$p.jsonl ] && python3 tools/digest_blobs.py results/p103/phase1_1thread/$p.jsonl results/p103/phase1_1thread/blobs results/p103/phase1_1thread/$p.json
+          done
+          rm -rf results/p103/phase1_1thread/blobs
+      - name: Upload
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: p103-reference-gated-${{ matrix.os }}-${{ matrix.draw }}
+          path: |
+            results/p103/*.json
+            results/p103/*.txt
+            results/p103/gate/
+            results/p103/phase1_1thread/*.json
