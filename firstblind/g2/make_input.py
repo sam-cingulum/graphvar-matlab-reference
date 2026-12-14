@@ -18,23 +18,34 @@ The seed is a required argument and nothing here defaults it. The G2 timing smok
 
 Usage: python3 -I -B make_input.py --seed N --profile smoke --out DIR
 
-Writes, for each atlas n in (379, 268), four kit folders under DIR/n<n>/, one per kind of step, so each step's
-cost can be timed on its own:
+Writes, for each atlas n in (379, 268), kit folders under DIR/n<n>/, one per kind of step, so each step's cost
+can be timed on its own:
   base/  matrices.json   {name: {"size": [r, c], "hex": [...]}}: per subject fc-<n>-s<k> (correlation, diagonal
                          1), pv-<n>-s<k> (synthetic p-values, diagonal 0), sc-<n>-s<k> (non-negative count matrix),
-                         the Python-side graphs g-/w-<n>-s1 used by cmeasures, and the refusal inputs.
+                         the Python-side graphs g-/w-<n>-s1, and the refusal inputs.
          construct.json  [{"case", "matrix", "type", "value", "mode", "neg_rule", "mask", "pvalues"[, "rank"]}]
                          (the G1 kit schema; ref_phase1 mode 'construct'): the full construction cross.
-         cmeasures.json  [{"case", "graph": {"matrix": name}, "measures": ["M76"] | ["M77"]}] ('p2cmeasures').
          nm.json         {"graphs", "calls", "rng"} (drivers/ref_nm.m's schema).
          nm4.json        {"sum3", "graphs", "sw", "swpa", "shuffle"} (drivers/ref_nm4.m's schema).
   mb/    binary measures; mw/ weighted measures on sparse graphs; mwd/ weighted measures on the unthresholded
          ('none') graph. Each holds matrices.json and construct.json with exactly the matrices and constructions
          its cases use (same case ids as base/), and measures.json:
          [{"case", "graph": {"construct": id}, "measures": [...]}] (ref_phase1 mode 'g1measures').
+  cm/    M76 and M77 (ref_phase1 mode 'p2cmeasures', run on cm/p2c), in the tree ref-p2c.yml gives that mode:
+         sibling folders phase1/, p103/ and p2c/ (run 49406141318 showed the mode reading
+         <p2c>/../p103/../phase1/matrices.json, which the old kit did not have). As tools/gen_p2c.py documents it,
+         {"matrix": name} resolves in p103/matrices.json. Contents:
+           phase1/matrices.json, phase1/construct.json  the two graphs and one ordinary construction of one of them
+                                                        (never an empty file: no empty-input shape is introduced)
+           p103/matrices.json                           the two graphs g-/w-<n>-s1
+           p2c/matrices.json                            the two graphs (ref-p2c puts its P2-02 graphs here)
+           p2c/cmeasures.json                           [{"case", "graph": {"matrix": name}, "measures": ["M76"]|["M77"]}]
+  expect.json  {"<step>/<file>": {case: "RETURNED" | "ANY"}} for every case-record file in STEP_FILES: what each
+         case must do. Drivers never read it; firstblind/g2-timing/outcomes.py does. "ANY" only for the deliberate
+         refusal inputs (NaN, Inf, a short mask, a value of 1.5), whose outcome is GraphVar's to decide.
 and DIR/MANIFEST.txt: "<sha256>  <path>" for every file above, sorted by path.
 
-The graphs in nm.json, nm4.json and cmeasures.json are thresholded here, in Python (top fraction of pairs by |r|,
+The graphs in nm.json, nm4.json and cm/ are thresholded here, in Python (top fraction of pairs by |r|,
 ties broken by position). They are NOT GraphVar constructions: they only give the randomisers and M76/M77 graphs of
 the right size and density, which is all a timing smoke needs. Whether G2 itself can feed construction outputs to
 the null-model modes is a question for the spec side (G2-DESIGN section 8, Q1).
@@ -71,6 +82,11 @@ BINARY_GRAPHS = [("proportional", "0.1"), ("proportional", "0.2"), ("significanc
 WEIGHTED_GRAPHS = [("proportional", "0.1"), ("proportional", "0.3"), ("absolute", "0.25"), ("none", None)]
 # Densities whose cut gets a planted tie group (numerator, denominator).
 TIE_DENSITIES = ((5, 100), (10, 100), (20, 100), (30, 100))
+# The case-record files each step writes into results/g2t/n<n>/<step>/ (the names the drivers wrote in run
+# 49406141318 and, for p2cmeasures, in ref-p2c.yml). Every case in them is judged against expect.json.
+STEP_FILES = (("c", "construct.jsonl"), ("mb", "construct.jsonl"), ("mb", "measures.jsonl"),
+              ("mw", "construct.jsonl"), ("mw", "measures.jsonl"), ("mwd", "construct.jsonl"),
+              ("mwd", "measures.jsonl"), ("cm", "measures.jsonl"))
 
 
 class Profile:
@@ -313,7 +329,7 @@ def atlas_kit(seed, profile, n):
     atlas = Atlas(seed, n)
     calls = stream(seed, "calls", n)
     call_seed = lambda: 1 + calls.below((1 << 31) - 1)
-    matrices, construct, cmeasures = {}, [], []
+    matrices, construct, cmeasures, refusals = {}, [], [], set()
     fc = {}
     for k in range(1, profile.subjects + 1):
         W = plant_fc(seed, atlas, k, correlation(time_series(seed, atlas, k)))
@@ -322,13 +338,15 @@ def atlas_kit(seed, profile, n):
         matrices[f"pv-{n}-s{k}"] = mat(pvalues(seed, n, k), n)
         matrices[f"sc-{n}-s{k}"] = mat(counts(seed, n, k), n)
 
-    def con(matrix, typ, value, mode, neg, rank=None, mask=None, k=None):
+    def con(matrix, typ, value, mode, neg, rank=None, mask=None, k=None, refusal=False):
         rec = {"case": f"g2t-{n}-construct-{len(construct) + 1:04d}", "matrix": matrix, "type": typ, "value": value,
                "mode": mode, "neg_rule": neg, "mask": mask,
                "pvalues": f"pv-{n}-s{k}" if typ == "significance" and k is not None else None}
         if rank is not None:
             rec["rank"] = rank
         construct.append(rec)
+        if refusal:
+            refusals.add(rec["case"])
         return rec["case"]
 
     ids = {}
@@ -368,10 +386,10 @@ def atlas_kit(seed, profile, n):
     bad = list(fc[1])
     setp(bad, n, 0, 1, float("inf"))
     matrices[f"fc-{n}-inf"] = mat(bad, n)
-    con(f"fc-{n}-nan", "proportional", "0.1", "weighted", "keep", k=1)
-    con(f"fc-{n}-inf", "absolute", "0.25", "binary", "keep", k=1)
-    con(f"fc-{n}-s1", "proportional", "0.1", "weighted", "keep", mask=atlas.mask[:-1], k=1)
-    con(f"fc-{n}-s1", "proportional", "1.5", "weighted", "keep", k=1)
+    con(f"fc-{n}-nan", "proportional", "0.1", "weighted", "keep", k=1, refusal=True)
+    con(f"fc-{n}-inf", "absolute", "0.25", "binary", "keep", k=1, refusal=True)
+    con(f"fc-{n}-s1", "proportional", "0.1", "weighted", "keep", mask=atlas.mask[:-1], k=1, refusal=True)
+    con(f"fc-{n}-s1", "proportional", "1.5", "weighted", "keep", k=1, refusal=True)
 
     # Python-side graphs (not GraphVar constructions) for the randomisers and M76/M77.
     graphs = {kind: top_fraction(fc[1], n, 10, 100, kind) for kind in ("bin", "wei", "sig")}
@@ -415,10 +433,25 @@ def atlas_kit(seed, profile, n):
         "swpa": [],
         "shuffle": [{"case": f"g2t-{n}-shuffle-fc-{n}-s1", "n": n, "R": [hx(v) for v in fc[1]], "seed": call_seed()}],
     }
-    kit = {"base": {"matrices.json": matrices, "construct.json": construct, "cmeasures.json": cmeasures,
-                    "nm.json": nm, "nm4.json": nm4}}
+    kit = {"base": {"matrices.json": matrices, "construct.json": construct, "nm.json": nm, "nm4.json": nm4}}
     for name in ("mb", "mw", "mwd"):
         kit[name] = subset(matrices, construct, folders[name])
+    # M76/M77 in ref-p2c.yml's tree (see the module docstring). phase1/construct.json holds one ordinary
+    # construction so that no file of the tree is empty; cmeasures.json does not use it.
+    cm_graphs = {names["bin"]: matrices[names["bin"]], names["wei"]: matrices[names["wei"]]}
+    kit["cm/phase1"] = {"matrices.json": cm_graphs, "construct.json": [
+        {"case": f"g2t-{n}-cm-phase1-0001", "matrix": names["wei"], "type": "proportional", "value": "0.1",
+         "mode": "weighted", "neg_rule": "keep", "mask": None, "pvalues": None}]}
+    kit["cm/p103"] = {"matrices.json": cm_graphs}
+    kit["cm/p2c"] = {"matrices.json": cm_graphs, "cmeasures.json": cmeasures}
+    # What every case of every case-record file must do (outcomes.py judges the outputs against it).
+    cases = {"c/construct.jsonl": [c["case"] for c in construct], "cm/measures.jsonl": [c["case"] for c in cmeasures]}
+    for name in ("mb", "mw", "mwd"):
+        cases[f"{name}/construct.jsonl"] = [c["case"] for c in kit[name]["construct.json"]]
+        cases[f"{name}/measures.jsonl"] = [c["case"] for c in kit[name]["measures.json"]]
+    assert sorted(cases) == sorted(f"{s}/{f}" for s, f in STEP_FILES)
+    kit[""] = {"expect.json": {key: {c: "ANY" if c in refusals else "RETURNED" for c in cases[key]}
+                               for key in sorted(cases)}}
     return kit
 
 
@@ -430,13 +463,13 @@ def write_kit(seed, profile_name, out):
     lines = []
     for n in ATLASES:
         for sub, files in atlas_kit(seed, profile, n).items():
-            folder = os.path.join(out, f"n{n}", sub)
-            os.makedirs(folder)
+            folder = os.path.join(out, f"n{n}", sub) if sub else os.path.join(out, f"n{n}")
+            os.makedirs(folder, exist_ok=not sub)
             for name, obj in files.items():
                 data = json.dumps(obj, separators=(",", ":"), allow_nan=False).encode()
                 with open(os.path.join(folder, name), "wb") as f:
                     f.write(data)
-                lines.append(f"{hashlib.sha256(data).hexdigest()}  n{n}/{sub}/{name}")
+                lines.append(f"{hashlib.sha256(data).hexdigest()}  n{n}/{sub + '/' if sub else ''}{name}")
     with open(os.path.join(out, "MANIFEST.txt"), "w") as f:
         f.write("\n".join(sorted(lines, key=lambda l: l.split("  ")[1])) + "\n")
 

@@ -774,7 +774,7 @@ class G1VerdictTest(unittest.TestCase):
     RUN, SHA = "4242", "a" * 40
 
     def verdict(self, draws, reference_result="success", attempt="1", extra=(), tamper=None, requires=None,
-                member_flags=("pair/side_effects.txt",)):
+                member_flags=("pair/side_effects.txt",), outcomes=None):
         with scratch_dir() as tmp:
             tmp = pathlib.Path(tmp)
             zips = tmp / "zips"
@@ -827,7 +827,8 @@ class G1VerdictTest(unittest.TestCase):
             run = subprocess.run([sys.executable, "-I", str(GATE / "run_verdict.py"), "judge", str(tmp / "jobs.jsonl"),
                                   str(tmp / "artifacts.jsonl"), str(zips), self.RUN, attempt, self.SHA,
                                   reference_result, "G1 gated", *flags,
-                                  *[arg for member in member_flags for arg in ("--member", member)]],
+                                  *[arg for member in member_flags for arg in ("--member", member)],
+                                  *(["--outcomes", outcomes] if outcomes else [])],
                                  capture_output=True, text=True, env=dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)))
             fetch = subprocess.run([sys.executable, "-I", str(GATE / "run_verdict.py"), "fetch-list",
                                     str(tmp / "artifacts.jsonl"), self.RUN, attempt], capture_output=True, text=True)
@@ -938,14 +939,92 @@ class G1VerdictTest(unittest.TestCase):
         positional = ["j", "a", "z", self.RUN, "1", self.SHA, "success", "t"]
         good = positional + ["--member", "timing/clean.tsv", "--require", "gate/gate_close.txt=GRAPH_GATE_PASS"]
         self.assertEqual(run_verdict.parse_judge(good)[2], ["timing/clean.tsv"])
+        self.assertIsNone(run_verdict.parse_judge(good)[3])
+        self.assertEqual(run_verdict.parse_judge(good + ["--outcomes", "timing/outcomes.tsv"])[3], "timing/outcomes.tsv")
         for flag, value in [("--member", "timing/clean.csv"), ("--member", "../cpu.tsv"), ("--member", "/cpu.txt"),
                             ("--member", "Timing/clean.tsv"), ("--member", "timing/clean.tsv=x"),
                             ("--require", "timing/clean.tsv=0.5"), ("--require", "gate/gate_close.txt"),
-                            ("--require", "gate/gate_close.txt="), ("--other", "cpu.txt")]:
+                            ("--require", "gate/gate_close.txt="), ("--other", "cpu.txt"),
+                            ("--outcomes", "timing/outcomes.txt"), ("--outcomes", "timing/outcomes.tsv=x"),
+                            ("--outcomes", "../outcomes.tsv")]:
             with self.assertRaises(run_verdict.VerdictError, msg=f"{flag} {value}"):
                 run_verdict.parse_judge(positional + [flag, value])
         with self.assertRaises(run_verdict.VerdictError):
             run_verdict.parse_judge(positional + ["--member"])
+        with self.assertRaises(run_verdict.VerdictError):       # one outcome table, not two
+            run_verdict.parse_judge(positional + ["--outcomes", "a.tsv", "--outcomes", "b.tsv"])
+
+    # The case-outcome table firstblind/g2-timing/outcomes.py writes (run 49406141318: ~170-byte refusals were
+    # timed as measures because nothing judged what the records said).
+    HEADER = "atlas\tstep\tfile\tcase\texpect\toutcome\twords\tidentifier\tmessage\n"
+    GOOD_ROWS = ("268\tc\tconstruct.jsonl\tg2t-268-construct-0001\tRETURNED\tRETURNED\t71824\t\t\n"
+                 "268\tc\tconstruct.jsonl\tg2t-268-construct-0130\tANY\tREFUSED\t0\tGraphVar:nan\tNaN input\n"
+                 "379\tmb\tmeasures.jsonl\tg2t-379-measure-0001\tRETURNED\tRETURNED\t14023\t\t\n")
+
+    def with_outcomes(self, rows):
+        def tamper(name, members, artifact):
+            if "gate/gate_close.txt" in members:
+                members["timing/outcomes.tsv"] = rows if rows is None else self.HEADER + rows
+                if rows is None:
+                    del members["timing/outcomes.tsv"]
+        return tamper
+
+    def test_case_outcomes_pass_when_every_case_does_what_the_kit_expects(self):
+        code, out, summary = self.verdict(self.SMOKE, tamper=self.with_outcomes(self.GOOD_ROWS),
+                                          outcomes="timing/outcomes.tsv")
+        self.assertEqual(code, 0, out)
+        self.assertIn("### Case outcomes (2 approved draw(s) with an outcome table)", summary)
+        self.assertIn("| 268 | c | construct.jsonl | 2 | 2 | 0 | 0 | 0 | 0 | 0 |", summary)
+        self.assertIn("| 379 | mb | measures.jsonl | 2 | 0 | 0 | 0 | 0 | 0 | 0 |", summary)
+        self.assertIn("| 268 | c | construct.jsonl | GraphVar:nan | NaN input | 2 |", summary)
+
+    def test_a_refused_or_missing_case_that_must_return_fails_the_run(self):
+        refused = "379\tmb\tmeasures.jsonl\tg2t-379-measure-0002\tRETURNED\tREFUSED\t0\tGraphVar:id\tunknown M34\n"
+        cases = {
+            "REFUSED GraphVar:id: unknown M34": refused,
+            "EMPTY": "379\tmb\tmeasures.jsonl\tg2t-379-measure-0002\tRETURNED\tEMPTY\t0\t\t\n",
+            "MISSING: no file": "268\tcm\tmeasures.jsonl\tg2t-268-cmeasure-0001\tRETURNED\tMISSING\t0\t\tno file\n",
+            "UNEXPECTED": "268\tcm\tmeasures.jsonl\tg2t-268-cm-phase1-0001\t-\tUNEXPECTED\t9\t\t\n",
+            "DUPLICATE": "268\tc\tconstruct.jsonl\tg2t-268-construct-0001\tRETURNED\tDUPLICATE\t1\t\t\n",
+            "UNREADABLE": "268\tc\tconstruct.jsonl\t-\t-\tUNREADABLE\t0\t\tnot JSON\n",
+            "MISSING (ANY)": "268\tc\tconstruct.jsonl\tg2t-268-construct-0129\tANY\tMISSING\t0\t\tno record\n",
+        }
+        for why, row in cases.items():
+            code, out, summary = self.verdict(self.SMOKE, tamper=self.with_outcomes(self.GOOD_ROWS + row),
+                                              outcomes="timing/outcomes.tsv")
+            self.assertEqual(code, 1, why)
+            self.assertIn("did not do what the kit expects in timing/outcomes.tsv", out, why)
+            self.assertIn(why.split(" (")[0], out, why)
+            self.assertIn("FAILED", summary, why)
+        _, _, summary = self.verdict(self.SMOKE, tamper=self.with_outcomes(self.GOOD_ROWS + refused),
+                                     outcomes="timing/outcomes.tsv")
+        self.assertIn("| 379 | mb | measures.jsonl | GraphVar:id | unknown M34 | 2 |", summary)
+
+    def test_a_missing_or_malformed_outcome_table_fails_the_run(self):
+        cases = {
+            "timing/outcomes.tsv is missing": None,
+            "has no cases": "",
+            "6 fields, not 9": "268\tc\tconstruct.jsonl\tx\tRETURNED\tRETURNED\n",
+            "malformed expect, outcome or words": "268\tc\tconstruct.jsonl\tx\tRETURNED\tFINE\t1\t\t\n",
+            "malformed names": "268\tc/../x\tconstruct.jsonl\tx\tRETURNED\tRETURNED\t1\t\t\n",
+        }
+        for why, rows in cases.items():
+            code, out, _ = self.verdict(self.SMOKE, tamper=self.with_outcomes(rows), outcomes="timing/outcomes.tsv")
+            self.assertEqual(code, 1, why)
+            self.assertIn(why, out, why)
+        def no_header(name, members, artifact):
+            if "gate/gate_close.txt" in members:
+                members["timing/outcomes.tsv"] = self.GOOD_ROWS
+        code, out, _ = self.verdict(self.SMOKE, tamper=no_header, outcomes="timing/outcomes.tsv")
+        self.assertEqual(code, 1)
+        self.assertIn("has no outcome header", out)
+        # Not named with --outcomes, the table is an unexpected member, and nothing is judged without the flag.
+        code, out, _ = self.verdict(self.SMOKE, tamper=self.with_outcomes(self.GOOD_ROWS))
+        self.assertEqual(code, 1)
+        self.assertIn("unexpected member 'timing/outcomes.tsv'", out)
+        code, out, summary = self.verdict(self.SMOKE)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("Case outcomes", summary)
 
 
 def folded_run(step):
@@ -1011,19 +1090,33 @@ class JudgeArgumentsTest(unittest.TestCase):
             record = self.record_members(text)
             for args in self.commands(text):
                 with self.subTest(workflow=name, args=args[8:]):
-                    _, requires, members = run_verdict.parse_judge(args)
+                    _, requires, members, outcomes = run_verdict.parse_judge(args)
                     allowed = set(run_verdict.BASE_MEMBERS) | {"gate/gate_open.txt"} | {m for m, _ in requires} \
-                        | set(members)
+                        | set(members) | ({outcomes} if outcomes else set())
                     self.assertEqual(sorted(set(record) - allowed), [])
                     self.assertEqual(sorted({m for m, _ in requires} - set(record)), [])
+                    if outcomes:
+                        self.assertIn(outcomes, record)
 
     def test_the_g2_timing_records_are_judged_members(self):
         text = (WORKFLOWS / "ref-g2-timing.yml").read_text()
         (args,) = self.commands(text)
-        _, _, members = run_verdict.parse_judge(args)
+        _, _, members, outcomes = run_verdict.parse_judge(args)
         for member in ("timing/clean.tsv", "timing/probed.tsv", "timing/outputs.tsv"):
             self.assertIn(member, members)
             self.assertIn(member, self.record_members(text))
+        # Each case's outcome is judged, and the small case-record files of every step are in the record.
+        self.assertEqual(outcomes, "timing/outcomes.tsv")
+        self.assertIn(outcomes, self.record_members(text))
+        sys.path.insert(0, str(REPO / "firstblind" / "g2"))
+        try:
+            import make_input
+        finally:
+            sys.path.pop(0)
+        small = sorted(f"outputs/n{n}/{step}/{name.rsplit('.', 1)[0]}.txt"
+                       for n in (268, 379) for step, name in make_input.STEP_FILES)
+        self.assertEqual(sorted(m for m in members if m.startswith("outputs/")), small)
+        self.assertEqual(sorted(m for m in self.record_members(text) if m.startswith("outputs/")), small)
 
 
 FAKE_CURL = r"""#!/usr/bin/env bash

@@ -13,6 +13,9 @@ name: "G2 TIMING SMOKE (not a firstblind, not scored): paired clean/probed sessi
 # slowest), each with its own timeout, so one slow family cannot hide the others' numbers. A clean step that fails or
 # times out does not stop the clean run's later steps (their times are still wanted); the probed run then does not
 # start and the pair verdict fails, which the run verdict reports.
+# A time only counts if the call returned words: g2_step.m fails a step whose ref_phase1 call returned nothing, and
+# the run verdict judges every case's outcome (RETURNED, REFUSED, ...) read from its own record against the kit's
+# expect.json (--outcomes). The small case-record files themselves are in each draw record.
 on:
   workflow_dispatch:
 permissions:
@@ -114,8 +117,9 @@ jobs:
           (cd "$kit" && sha256sum -c --quiet MANIFEST.txt)
           echo "G2T_KIT=$kit" >> "$GITHUB_ENV"
           sha256sum firstblind/g2-timing/SEED firstblind/g2-timing/MANIFEST.txt firstblind/g2-timing/g2_step.m \
-            firstblind/g2/make_input.py drivers/ref_phase1.m drivers/ref_nm.m drivers/ref_nm4.m | tee results/session/inputs_sha256.txt
-      - name: Fetch and verify GraphVar 2.03a from NITRC (never committed)
+            firstblind/g2-timing/outcomes.py firstblind/g2/make_input.py drivers/ref_phase1.m drivers/ref_nm.m drivers/ref_nm4.m \
+            | tee results/session/inputs_sha256.txt
+      - name: Fetch and verify GraphVar 2.03a (this repository's mirror, then NITRC; pinned sha256; never committed)
         if: ${{ steps.cpu.outputs.approved == 'true' }}
         run: tools/fetch_graphvar.sh "$RUNNER_TEMP/gv"
       - name: Fetch and verify BCT 2019-03-03 (never committed)
@@ -319,7 +323,10 @@ jobs:
         # Runs only if every earlier step passed; side_effects.txt is the last thing it writes.
         if: ${{ steps.cpu.outputs.approved == 'true' }}
         run: python3 -I gate/pair_gate.py finish results/session/pair results/g2t results/session/gate
-      - name: Output sizes and digests per file (information only; the battery outputs are not uploaded)
+      # Each case's outcome (RETURNED, REFUSED, ...) from its own record, judged against the kit's expect.json by the
+      # run verdict (--outcomes), plus the small case-record files themselves (firstblind/g2-timing/outcomes.py).
+      # Run 49406141318 timed ~170-byte refusals as measures because only output sizes were kept.
+      - name: Case outcomes, small case records, output sizes and digests (the large battery outputs are not uploaded)
         if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
         run: |
           mkdir -p results/session/timing
@@ -332,6 +339,7 @@ jobs:
           fi
           cat results/session/timing/clean.tsv results/session/timing/probed.tsv
           awk -F'\t' '{s += $1} END {printf "output bytes %d in %d files\n", s, NR}' results/session/timing/outputs.tsv
+          python3 -I -B firstblind/g2-timing/outcomes.py "$G2T_KIT" results/g2t results/session
       - name: Upload (gate, pair and timing records; not the battery outputs)
         if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome != 'skipped' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -342,6 +350,7 @@ jobs:
             results/session/gate/
             results/session/pair/
             results/session/timing/
+            results/session/outputs/
             !results/session/pair/clean_run/
       - name: Draw record (the CPU refusal, or the gate's and the pair gate's verdicts, and the timing records)
         if: ${{ always() && steps.cpu.outputs.approved != '' }}
@@ -358,6 +367,23 @@ jobs:
             results/session/timing/clean.tsv
             results/session/timing/probed.tsv
             results/session/timing/outputs.tsv
+            results/session/timing/outcomes.tsv
+            results/session/outputs/n268/c/construct.txt
+            results/session/outputs/n268/mb/construct.txt
+            results/session/outputs/n268/mb/measures.txt
+            results/session/outputs/n268/mw/construct.txt
+            results/session/outputs/n268/mw/measures.txt
+            results/session/outputs/n268/mwd/construct.txt
+            results/session/outputs/n268/mwd/measures.txt
+            results/session/outputs/n268/cm/measures.txt
+            results/session/outputs/n379/c/construct.txt
+            results/session/outputs/n379/mb/construct.txt
+            results/session/outputs/n379/mb/measures.txt
+            results/session/outputs/n379/mw/construct.txt
+            results/session/outputs/n379/mw/measures.txt
+            results/session/outputs/n379/mwd/construct.txt
+            results/session/outputs/n379/mwd/measures.txt
+            results/session/outputs/n379/cm/measures.txt
           if-no-files-found: error
   # The run's verdict (gate/run_verdict.py, shared with ref-g1-paired.yml): every approved draw must close the gate
   # GRAPH_GATE_PASS and pass the pair gate. Archives are checked against the provider's SHA-256 digest before any
@@ -401,3 +427,12 @@ jobs:
           "G2 timing smoke (not scored)" --require gate/gate_close.txt=GRAPH_GATE_PASS
           --require pair/side_effects.txt=NO_OBSERVED_WORD_EFFECT --member pair/pair_verdict.txt
           --member timing/clean.tsv --member timing/probed.tsv --member timing/outputs.tsv
+          --outcomes timing/outcomes.tsv
+          --member outputs/n268/c/construct.txt --member outputs/n268/mb/construct.txt
+          --member outputs/n268/mb/measures.txt --member outputs/n268/mw/construct.txt
+          --member outputs/n268/mw/measures.txt --member outputs/n268/mwd/construct.txt
+          --member outputs/n268/mwd/measures.txt --member outputs/n268/cm/measures.txt
+          --member outputs/n379/c/construct.txt --member outputs/n379/mb/construct.txt
+          --member outputs/n379/mb/measures.txt --member outputs/n379/mw/construct.txt
+          --member outputs/n379/mw/measures.txt --member outputs/n379/mwd/construct.txt
+          --member outputs/n379/mwd/measures.txt --member outputs/n379/cm/measures.txt

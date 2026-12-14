@@ -121,6 +121,11 @@ failed (smoke run 49371537555: 8 of 12 refused, 4 gate passes, run "failure"). N
   `KNOWN_OUTPUTS_MATCH`) and job success, if any draw has neither a refusal record nor an approved CPU (or both), if
   any draw's job did not succeed, or if no draw landed on an approved CPU. It writes an OS x CPU coverage table and a
   per-draw table to the step summary. Coverage is reported, not required.
+- **`--outcomes MEMBER` (since #7, used by `ref-g2-timing.yml`)** judges a case-outcome table each approved draw must
+  carry (`firstblind/g2-timing/outcomes.py`: one line per case, its outcome read from the case record itself). The
+  draw fails if the table is missing or malformed, or if a case is MISSING, UNEXPECTED, DUPLICATE or UNREADABLE, or
+  did not return where the kit expects it to. The summary counts outcomes per atlas, step and file and lists every
+  distinct refusal. Run 49406141318 had timed ~170-byte refusals as measures because only output sizes were kept.
 
 So a green G1 gated run means at least one approved draw passed the gate and nothing failed. The other gated
 workflows still fail refused draws (red run, read each job); the same change can be made to them as a new revision.

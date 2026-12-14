@@ -27,11 +27,16 @@ ALLOWED_MATH = {"sqrt", "ldexp"}  # sqrt is correctly rounded by IEEE-754; ldexp
 f64 = lambda h: struct.unpack(">d", bytes.fromhex(h))[0]
 # MANIFEST.txt of make_input.py --seed 101 --profile smoke (test seed 101 only).
 GOLDEN_101 = """\
-51de78b32ef3a1c890d2d561b32e55fde765b3e0be1359d5810fea9e2c8886c7  n268/base/cmeasures.json
 abeb88a5891901d8fac69895f9dc4098796820bcaa3d432e3d5b41dad6c2ac45  n268/base/construct.json
 7f35fd7aa6a42af3081efbbc308ad20c770ef355e24325428bf15eac5e935b87  n268/base/matrices.json
 5e57247b0ae8c70e87f619fdf57cf7f3992d6e20e6ddb0b349a3bd98f40315bb  n268/base/nm.json
 7d4b50181707769db2384659b13c7611e8b9a4f39ff3a1dfec839f22e554d30a  n268/base/nm4.json
+0ed9e5cd3049d7d51309bc5a08c97da30612396725030038d1f3ca32005ed274  n268/cm/p103/matrices.json
+51de78b32ef3a1c890d2d561b32e55fde765b3e0be1359d5810fea9e2c8886c7  n268/cm/p2c/cmeasures.json
+0ed9e5cd3049d7d51309bc5a08c97da30612396725030038d1f3ca32005ed274  n268/cm/p2c/matrices.json
+17bc615653307f6c700d1caf81320097a8eb7ae1e11b0c756214295c093c1268  n268/cm/phase1/construct.json
+0ed9e5cd3049d7d51309bc5a08c97da30612396725030038d1f3ca32005ed274  n268/cm/phase1/matrices.json
+3eaa8df0582208fa52558cf91057000a3ca4916b6b96fad5fac14bebc8f022db  n268/expect.json
 96eb9a7a0573341e34f22a55907c82e68af9975ecebff22bad6cb385e57e5e5e  n268/mb/construct.json
 2550b99a2ffd30f2df16bc2586c2fdd2f6336defc76b0c653edb7270fbd99986  n268/mb/matrices.json
 8095a18c2e34e487a9c068506c15bd40260fd43fca88032a41d9df4540e7eb54  n268/mb/measures.json
@@ -41,11 +46,16 @@ abeb88a5891901d8fac69895f9dc4098796820bcaa3d432e3d5b41dad6c2ac45  n268/base/cons
 e166da85f8c554808a5e80ed944074c86da9a24bb6a15f6e03bc4b2bbb5fadf2  n268/mwd/construct.json
 4670cc8acc37486f1b7c8a1a360116eb2c26444f7795ee380e0c2206c73101eb  n268/mwd/matrices.json
 3fd52e632728b87d5b1a345baa2643e3861bdc67da1c87fd47fc95683fe1454c  n268/mwd/measures.json
-35738d03e427a023a7534c4cbfa65c814e1b23728bc4dea9f7d4e5df298d406c  n379/base/cmeasures.json
 0c2e55db5bb72585692b9ff5f0504ac7f60bf6efa0d04c1cf5202d657db3e9ea  n379/base/construct.json
 59f570b3028bb68c6eb9cddc1d2fed5f633324de9ad2f69eaa46c0564a738a13  n379/base/matrices.json
 af2b9d2e54101df371a9f63643a4a900d6563134f240d258866e830b2a1cea9c  n379/base/nm.json
 b99370805264bb2316243e4122b68c32bf3c9aab0355eab9b0a391b09c2b47a8  n379/base/nm4.json
+bd9c72b17013f3f7c22f69de83960ca3815e05026b9f1537f02afd41a31eb894  n379/cm/p103/matrices.json
+35738d03e427a023a7534c4cbfa65c814e1b23728bc4dea9f7d4e5df298d406c  n379/cm/p2c/cmeasures.json
+bd9c72b17013f3f7c22f69de83960ca3815e05026b9f1537f02afd41a31eb894  n379/cm/p2c/matrices.json
+cf73a7180ff36b0c9fb357d5bd2af59ce7823255fbbf37d275dc3e744a58d724  n379/cm/phase1/construct.json
+bd9c72b17013f3f7c22f69de83960ca3815e05026b9f1537f02afd41a31eb894  n379/cm/phase1/matrices.json
+8b3987c79d0410e72939499a049aaf04769aeb65ef82133683219975c13985da  n379/expect.json
 15d74b1b2b7adc3ce4f305819685e0a7235f65f8c1a3fb4abfa840c8fb59c426  n379/mb/construct.json
 d0d08f09efd25a925bad0b9908e36faf0c93f3990fa3403b34aa8522f8e5ee9d  n379/mb/matrices.json
 754cfd3ce8cd31d52a2ac333962ce66d9c5c64f8317624642089d9c82224cf4f  n379/mb/measures.json
@@ -96,7 +106,7 @@ class Kit(unittest.TestCase):
             self.assertEqual(self.a[path], b[path], path)
             self.assertEqual(hashlib.sha256(self.a[path]).hexdigest(), hashlib.sha256(b[path]).hexdigest())
         manifest = self.a["MANIFEST.txt"].decode().splitlines()
-        self.assertEqual(len(manifest), 28)  # per atlas: base/ 5 files, mb/ mw/ mwd/ 3 each
+        self.assertEqual(len(manifest), 38)  # per atlas: base/ 4, mb/ mw/ mwd/ 3 each, cm/ 5, expect.json
         for line in manifest:  # the manifest names every case file with its true sha256
             digest, path = line.split("  ")
             self.assertEqual(hashlib.sha256(self.a[path]).hexdigest(), digest)
@@ -251,8 +261,36 @@ class Kit(unittest.TestCase):
                 seen += [m["case"] for m in fx]
             self.assertEqual(len(seen), len(set(seen)))
             self.assertEqual(len(seen), 9)                                          # 4 binary, 4 sparse, 1 dense
-            for m in self.load(n, "cmeasures.json"):
-                self.assertIn(m["graph"]["matrix"], mx)
+            # cm/: ref-p2c.yml's tree. {"matrix": k} resolves in p103/; every file is non-empty; the graphs are base/'s.
+            cm = self.load(n, "cmeasures.json", "cm/p2c")
+            self.assertEqual([(m["case"], m["measures"]) for m in cm],
+                             [(f"g2t-{n}-cmeasure-0001", ["M76"]), (f"g2t-{n}-cmeasure-0002", ["M77"])])
+            graphs = {f"g-{n}-s1", f"w-{n}-s1"}
+            for folder in ("cm/phase1", "cm/p103", "cm/p2c"):
+                fm = self.load(n, "matrices.json", folder)
+                self.assertEqual(set(fm), graphs, folder)
+                for k in graphs:
+                    self.assertEqual(fm[k], mx[k])
+            for m in cm:
+                self.assertIn(m["graph"]["matrix"], self.load(n, "matrices.json", "cm/p103"))
+            (p1,) = self.load(n, "construct.json", "cm/phase1")
+            self.assertEqual(set(p1), keys)
+            self.assertIn(p1["matrix"], self.load(n, "matrices.json", "cm/phase1"))
+            # expect.json: every case of every case-record file, RETURNED except the four deliberate refusal inputs.
+            expect = json.loads(self.a[f"n{n}/expect.json"])
+            self.assertEqual(sorted(expect), sorted(f"{st}/{f}" for st, f in mi.STEP_FILES))
+            self.assertEqual(list(expect["c/construct.jsonl"]), [c["case"] for c in cons])
+            self.assertEqual(list(expect["cm/measures.jsonl"]), [m["case"] for m in cm])
+            for folder in ("mb", "mw", "mwd"):
+                self.assertEqual(list(expect[f"{folder}/construct.jsonl"]),
+                                 [c["case"] for c in self.load(n, "construct.json", folder)])
+                self.assertEqual(list(expect[f"{folder}/measures.jsonl"]),
+                                 [m["case"] for m in self.load(n, "measures.json", folder)])
+            anys = sorted(c for key in expect for c, e in expect[key].items() if e == "ANY")
+            self.assertEqual(anys, sorted(c["case"] for c in cons if c["matrix"].endswith(("-nan", "-inf"))
+                                          or (c["mask"] is not None and len(c["mask"]) != n) or c["value"] == "1.5"))
+            self.assertEqual(len(anys), 4)
+            self.assertTrue(all(e in ("RETURNED", "ANY") for key in expect for e in expect[key].values()))
             nm, nm4 = self.load(n, "nm.json"), self.load(n, "nm4.json")
             self.assertEqual(set(nm), {"graphs", "calls", "rng"})
             self.assertEqual(set(nm4), {"sum3", "graphs", "sw", "swpa", "shuffle"})

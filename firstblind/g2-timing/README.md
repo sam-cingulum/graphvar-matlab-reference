@@ -7,7 +7,17 @@ to score or tune G2.
 - `SEED`: the smoke's seed (drawn at random for it). It is not G2's seed, which is chosen at G2's freeze.
 - `MANIFEST.txt`: sha256 of every case file `firstblind/g2/make_input.py --seed $(cat SEED) --profile smoke` writes.
   The workflow regenerates the kit and requires these exact bytes.
-- `g2_step.m`: one step = one family on one atlas, timed per driver call (seconds, peak memory VmHWM).
+- `g2_step.m`: one step = one family on one atlas, timed per driver call (seconds, peak memory VmHWM). After every
+  call of the step has been timed, each `ref_phase1` call's case records are read; a call that returned no words
+  (no file, no record, or every record refused or empty) fails that step only (`G2T:nothing_returned`), so the
+  later steps still time.
+- `outcomes.py`: after the run, names every case RETURNED, REFUSED, EMPTY, MISSING, ... from its own record, against
+  the kit's `n<n>/expect.json` (RETURNED, or ANY for the four deliberate refusal inputs), into `timing/outcomes.tsv`,
+  and copies the small case-record files into the draw record (`outputs/n<n>/<step>/<file>.txt`). The run verdict
+  judges the table (`gate/run_verdict.py --outcomes`). Run 49406141318 timed ~170-byte refusals as measures; that
+  can no longer pass.
+- M76/M77 (`cm`) run in ref-p2c.yml's tree, `n<n>/cm/{phase1,p103,p2c}`: run 49406141318 showed `p2cmeasures`
+  reading `<folder>/../p103/../phase1/matrices.json`, which the old kit did not have.
 - Workflow: `.github/workflows/ref-g2-timing.yml` (dispatch only), gated and paired exactly as a G2 shard will be.
 
 Per atlas (n = 268 and 379): 130 constructions, 9 measure cases (338 measure calls: subject 1 on every graph

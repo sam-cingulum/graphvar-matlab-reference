@@ -10,7 +10,8 @@ function g2_step(role, step)
 %     mb   ref_phase1 'construct' then 'g1measures' on mb/  (binary measures)
 %     mw   ref_phase1 'construct' then 'g1measures' on mw/  (weighted measures, sparse graphs)
 %     mwd  ref_phase1 'construct' then 'g1measures' on mwd/ (weighted measures, the unthresholded graph)
-%     cm   ref_phase1 'p2cmeasures' on base/               (M76 binary, M77 weighted)
+%     cm   ref_phase1 'p2cmeasures' on cm/p2c/             (M76 binary, M77 weighted; cm/ is ref-p2c.yml's tree:
+%                                                          phase1/, p103/ and p2c/ side by side)
 %     nm   ref_nm on base/nm.json                          (randomisers, small-world propensity, smallworldness)
 %     nm4  ref_nm4 on base/nm4.json                        (sum/mean over dim 3, smallworldness, random_shuffle)
 %   The measures steps run their own constructions first, into the same output folder, so they work whether
@@ -20,6 +21,15 @@ function g2_step(role, step)
 %   Timing goes to results/session/timing/<role>.tsv and to the log, one line per call:
 %     G2T <role> <step> <call> <seconds> <VmHWM kB>
 %   It is outside the compared outputs, because times differ between runs.
+%
+%   A time only counts if the call returned words. After every call of the step has run and been timed, each
+%   ref_phase1 call's case-record file is read (graphvar-spec P0: "error" null or {identifier, message},
+%   "outputs"), and the log gets one line per call:
+%     G2R <role> <step> <call> <file> <records> <returned>
+%   A record RETURNED when its "error" is empty and its "outputs" is a non-empty object, the same rule as
+%   firstblind/g2-timing/outcomes.py. If any such call returned nothing (no file, no record, or every record
+%   refused or empty), the step fails with G2T:nothing_returned. Only the step fails: the workflow still runs the
+%   later steps, so their times are still measured. Run 49406141318 timed refusals of ~170 bytes as measures.
 kit = getenv('G2T_KIT');
 assert(~isempty(kit) && isfolder(kit), 'G2T:kit', 'G2T_KIT is not a folder');
 assert(any(strcmp(role, {'clean', 'probed'})), 'G2T:role', 'role must be clean or probed');
@@ -36,16 +46,16 @@ if ~isfolder(o)
 end
 switch family
     case 'c'
-        calls = {'construct', @() ref_phase1(bct, fullfile(k, 'base'), o, 'construct')};
+        calls = {'construct', @() ref_phase1(bct, fullfile(k, 'base'), o, 'construct'), 'construct.jsonl'};
     case {'mb', 'mw', 'mwd'}
-        calls = {'construct', @() ref_phase1(bct, fullfile(k, family), o, 'construct'); ...
-                 'g1measures', @() ref_phase1(bct, fullfile(k, family), o, 'g1measures')};
+        calls = {'construct', @() ref_phase1(bct, fullfile(k, family), o, 'construct'), 'construct.jsonl'; ...
+                 'g1measures', @() ref_phase1(bct, fullfile(k, family), o, 'g1measures'), 'measures.jsonl'};
     case 'cm'
-        calls = {'p2cmeasures', @() ref_phase1(bct, fullfile(k, 'base'), o, 'p2cmeasures')};
+        calls = {'p2cmeasures', @() ref_phase1(bct, fullfile(k, 'cm', 'p2c'), o, 'p2cmeasures'), 'measures.jsonl'};
     case 'nm'
-        calls = {'ref_nm', @() ref_nm(bct, gv, fullfile(k, 'base'), o)};
+        calls = {'ref_nm', @() ref_nm(bct, gv, fullfile(k, 'base'), o), ''};
     case 'nm4'
-        calls = {'ref_nm4', @() ref_nm4(bct, gv, fullfile(k, 'base'), o)};
+        calls = {'ref_nm4', @() ref_nm4(bct, gv, fullfile(k, 'base'), o), ''};
 end
 timing = fullfile('results', 'session', 'timing');
 if ~isfolder(timing)
@@ -60,6 +70,42 @@ for i = 1:size(calls, 1)
     fprintf(fid, '%s\n', line);
     fclose(fid);
     fprintf('%s\n', line);
+end
+nothing = {};
+for i = 1:size(calls, 1)
+    if isempty(calls{i, 3})
+        continue;
+    end
+    [records, returned] = count_returned(fullfile(o, calls{i, 3}));
+    fprintf('G2R\t%s\t%s\t%s\t%s\t%d\t%d\n', role, step, calls{i, 1}, calls{i, 3}, records, returned);
+    if returned == 0
+        nothing{end + 1} = sprintf('%s (%d records)', calls{i, 1}, records); %#ok<AGROW>
+    end
+end
+if ~isempty(nothing)
+    error('G2T:nothing_returned', 'step %s: no case returned words from %s', step, strjoin(nothing, ', '));
+end
+end
+
+function [records, returned] = count_returned(file)
+% Case records in FILE (one JSON object a line) and how many RETURNED: "error" empty (null, [] or "") and "outputs" a
+% non-empty object. A line that is not JSON raises, which fails the step.
+records = 0;
+returned = 0;
+if ~isfile(file)
+    return;
+end
+lines = splitlines(string(fileread(file)));
+for i = 1:numel(lines)
+    if strlength(strtrim(lines(i))) == 0
+        continue;
+    end
+    records = records + 1;
+    r = jsondecode(lines(i));
+    if isstruct(r) && isscalar(r) && isfield(r, 'error') && isempty(r.error) && isfield(r, 'outputs') ...
+            && isstruct(r.outputs) && ~isempty(fieldnames(r.outputs))
+        returned = returned + 1;
+    end
 end
 end
 

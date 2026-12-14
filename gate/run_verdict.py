@@ -5,10 +5,17 @@ usage:
       print "ID NAME" for each draw record of this attempt in the provider's artifact listing (one JSON object a
       line, as `gh api .../artifacts --jq '.artifacts[] | tojson'` writes it), for the workflow to fetch by id
   run_verdict.py judge JOBS.jsonl ARTIFACTS.jsonl ZIPS RUN ATTEMPT SHA REFERENCE_RESULT TITLE
-               [--require MEMBER=FIRST_LINE]... [--member MEMBER]...
+               [--require MEMBER=FIRST_LINE]... [--member MEMBER]... [--outcomes MEMBER]
       judge the run; exit 0 only on PASS. Writes the summary to $GITHUB_STEP_SUMMARY. A record may hold only
-      cpu.txt, refused.txt, gate/gate_open.txt, the --require members and the --member members. A member name is
-      lower-case words joined by "/", ending .txt or .tsv; a --require member must end .txt.
+      cpu.txt, refused.txt, gate/gate_open.txt, the --require members, the --member members and the --outcomes
+      member. A member name is lower-case words joined by "/", ending .txt or .tsv; a --require member must end .txt
+      and the --outcomes member .tsv.
+
+--outcomes names a case-outcome table every approved-CPU draw must carry (firstblind/g2-timing/outcomes.py writes
+it: a header, then one line per case: atlas, step, file, case, expect, outcome, words, identifier, message). The
+draw FAILS if the table is missing or malformed, or if any case's outcome is MISSING, UNEXPECTED, DUPLICATE or
+UNREADABLE, or is not RETURNED where the kit expects RETURNED. The summary counts the outcomes per atlas, step and
+file over all approved draws and lists the distinct refusals, so no refused case can pass as a timing.
 
 Each draw uploads a record `draw-<os>-<draw>-a<attempt>`: cpu.txt plus refused.txt (a refused CPU), or cpu.txt plus
 the gate's and the battery's verdict files. The records are read only from archives fetched through the
@@ -42,6 +49,9 @@ MAX_MEMBER = 1 << 20
 BASE_MEMBERS = ("cpu.txt", "refused.txt")
 DEFAULT_REQUIRE = (("gate/gate_close.txt", "GRAPH_GATE_PASS"),)
 MEMBER_NAME = re.compile(r"[a-z0-9_]+(/[a-z0-9_]+)*\.(txt|tsv)")
+OUTCOME_HEADER = "atlas\tstep\tfile\tcase\texpect\toutcome\twords\tidentifier\tmessage"
+OUTCOMES = ("RETURNED", "REFUSED", "EMPTY", "UNREADABLE", "MISSING", "UNEXPECTED", "DUPLICATE")
+OUTCOME_FIELD = re.compile(r"[A-Za-z0-9_.:-]+")
 
 
 class VerdictError(Exception):
@@ -112,7 +122,55 @@ def first_line(data):
     return lines[0].strip() if lines else ""
 
 
-def judge(jobs_file, artifacts_file, zips, run, attempt, sha, reference_result, title, requires, members=()):
+def read_outcomes(data):
+    """(rows, bad): each row (atlas, step, file, case, expect, outcome, identifier, message) of a case-outcome table,
+    and why each failing row fails. VerdictError if the table itself is malformed."""
+    require(data is not None, "is missing")
+    lines = data.decode("utf-8", errors="replace").splitlines()
+    require(lines and lines[0] == OUTCOME_HEADER, "has no outcome header")
+    require(len(lines) > 1, "has no cases")
+    rows, bad = [], []
+    for number, line in enumerate(lines[1:], 2):
+        fields = line.split("\t")
+        require(len(fields) == 9, f"line {number}: {len(fields)} fields, not 9")
+        atlas, step, file, case, expect, outcome, words, identifier, message = fields
+        require(all(OUTCOME_FIELD.fullmatch(f) for f in (atlas, step, file)) and case.strip() == case != "",
+                f"line {number}: malformed names")
+        require(expect in ("RETURNED", "ANY", "-") and outcome in OUTCOMES and re.fullmatch("[0-9]+", words),
+                f"line {number}: malformed expect, outcome or words")
+        rows.append((atlas, step, file, case, expect, outcome, identifier, message))
+        if outcome in ("MISSING", "UNEXPECTED", "DUPLICATE", "UNREADABLE") or (expect == "RETURNED" and outcome != "RETURNED"):
+            why = f"{outcome}" + (f" {identifier}" if identifier else "") + (f": {message[:120]}" if message else "")
+            bad.append(f"n{atlas} {step}/{file} {case} {why}")
+    return rows, bad
+
+
+def outcome_summary(tables):
+    """Markdown: outcome counts per (atlas, step, file) over all approved draws, then the distinct refusals."""
+    counts = collections.defaultdict(collections.Counter)
+    refusals = collections.Counter()
+    for rows in tables:
+        for atlas, step, file, case, expect, outcome, identifier, message in rows:
+            counts[(atlas, step, file)][outcome] += 1
+            if outcome == "REFUSED":
+                refusals[(atlas, step, file, identifier, message[:160])] += 1
+    out = ["", f"### Case outcomes ({len(tables)} approved draw(s) with an outcome table)", "",
+           "| Atlas | Step | File | " + " | ".join(OUTCOMES) + " |", "|---|---|---|" + "---|" * len(OUTCOMES)]
+    for key in sorted(counts):
+        out.append("| " + " | ".join(key) + " | " + " | ".join(str(counts[key][o]) for o in OUTCOMES) + " |")
+    if refusals:
+        out += ["", "Refusals (case records whose `error` is set), by identifier and message:", "",
+                "| Atlas | Step | File | Identifier | Message | Cases |", "|---|---|---|---|---|---|"]
+        for (atlas, step, file, identifier, message), n in sorted(refusals.items())[:40]:
+            cell = lambda t: (t or "-").replace("|", "\\|")
+            out.append(f"| {atlas} | {step} | {file} | {cell(identifier)} | {cell(message)} | {n} |")
+        if len(refusals) > 40:
+            out.append(f"| ... | | | {len(refusals) - 40} more | | |")
+    return out
+
+
+def judge(jobs_file, artifacts_file, zips, run, attempt, sha, reference_result, title, requires, members=(),
+          outcomes=None):
     problems = []
     draws = {}
     for job in jsonl(jobs_file):
@@ -128,7 +186,8 @@ def judge(jobs_file, artifacts_file, zips, run, attempt, sha, reference_result, 
     if reference_result != "success":
         problems.append(f"the reference draws ended '{reference_result}', not success")
 
-    allowed = set(BASE_MEMBERS) | {member for member, _ in requires} | {"gate/gate_open.txt"} | set(members)
+    allowed = set(BASE_MEMBERS) | {member for member, _ in requires} | {"gate/gate_open.txt"} | set(members) \
+        | ({outcomes} if outcomes else set())
     records = {}
     try:
         listed = this_attempt(jsonl(artifacts_file), run, attempt, sha)
@@ -149,7 +208,7 @@ def judge(jobs_file, artifacts_file, zips, run, attempt, sha, reference_result, 
         if name.removesuffix(".zip") not in listed:
             problems.append(f"fetched archive {name} is not a listed draw record of this attempt")
 
-    rows, approved = [], 0
+    rows, approved, tables = [], 0, []
     for o, d in sorted(draws):
         label, conclusion = f"{o} draw {d}", draws[(o, d)]
         name = f"draw-{o}-{d}-a{attempt}"
@@ -181,6 +240,15 @@ def judge(jobs_file, artifacts_file, zips, run, attempt, sha, reference_result, 
             approved += 1
             failed = [f"{member} is {verdicts[member] or 'missing'!r}, not {text!r}"
                       for member, text in requires if verdicts[member] != text]
+            if outcomes:
+                try:
+                    table, bad = read_outcomes(record.get(outcomes))
+                    tables.append(table)
+                    if bad:
+                        failed.append(f"{len(bad)} case(s) did not do what the kit expects in {outcomes}, e.g. "
+                                      + "; ".join(bad[:3]))
+                except VerdictError as exc:
+                    failed.append(f"{outcomes} {exc}")
             state = "pass" if not failed and conclusion == "success" else "FAILED"
             for why in failed:
                 problems.append(f"{label}: approved CPU but {why}")
@@ -206,13 +274,16 @@ def judge(jobs_file, artifacts_file, zips, run, attempt, sha, reference_result, 
             ", ".join(f"{n} {s}" for s, n in sorted(cells[(o, c)].items())) or "-" for c in cpus) + " |")
     out += ["", "### Draws", "", "| OS | Draw | CPU | Result | Job |", "|---|---|---|---|---|"]
     out += [f"| {o} | {d} | {cpu} | {state} | {conclusion} |" for o, d, cpu, state, conclusion in rows]
+    if outcomes:
+        out += outcome_summary(tables)
     if problems:
         out += ["", "### Why it failed", ""] + [f"- {p}" for p in problems]
     return problems, "\n".join(out) + "\n"
 
 
 def parse_judge(args):
-    """The judge command's arguments (after "judge"): (the 8 positionals, requires, members), or VerdictError.
+    """The judge command's arguments (after "judge"): (the 8 positionals, requires, members, outcomes member or
+    None), or VerdictError.
     gate/tests/test_gate.py runs every workflow's real judge arguments through this, so a workflow cannot name a
     member the verdict would refuse."""
     require(len(args) >= 8 and (len(args) - 8) % 2 == 0, "judge takes 8 arguments, then flag/value pairs")
@@ -220,17 +291,20 @@ def parse_judge(args):
     _, _, _, run, attempt, sha, _, _ = positional
     require(re.fullmatch("[1-9][0-9]*", run) and re.fullmatch("[1-9][0-9]*", attempt)
             and re.fullmatch("[0-9a-f]{40}", sha), "run, attempt or sha malformed")
-    requires, members = [], []
+    requires, members, outcomes = [], [], None
     for flag, value in zip(args[8::2], args[9::2]):
         member, eq, text = value.partition("=")
         require(MEMBER_NAME.fullmatch(member) is not None and
-                ((flag == "--require" and eq and text and member.endswith(".txt")) or (flag == "--member" and not eq)),
+                ((flag == "--require" and eq and text and member.endswith(".txt")) or (flag == "--member" and not eq)
+                 or (flag == "--outcomes" and not eq and member.endswith(".tsv") and outcomes is None)),
                 f"bad argument {flag} {value}")
         if flag == "--require":
             requires.append((member, text))
+        elif flag == "--outcomes":
+            outcomes = member
         else:
             members.append(member)
-    return positional, requires or list(DEFAULT_REQUIRE), members
+    return positional, requires or list(DEFAULT_REQUIRE), members, outcomes
 
 
 def main(argv):
@@ -244,10 +318,10 @@ def main(argv):
                 print(artifact["id"], name)
         return 0
     if argv[:1] == ["judge"]:
-        (jobs_file, artifacts_file, zips, run, attempt, sha, reference_result, title), requires, members = \
+        (jobs_file, artifacts_file, zips, run, attempt, sha, reference_result, title), requires, members, outcomes = \
             parse_judge(argv[1:])
         problems, text = judge(jobs_file, artifacts_file, zips, run, attempt, sha, reference_result, title, requires,
-                               members)
+                               members, outcomes)
         print(text)
         summary = os.environ.get("GITHUB_STEP_SUMMARY")
         if summary:
