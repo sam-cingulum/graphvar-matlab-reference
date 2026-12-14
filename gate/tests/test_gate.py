@@ -36,9 +36,10 @@ def load(name, path):
 
 pins = load("graph_gate_pins", GATE / "pins.py")
 PINS = pins.read_pins()
-# The CPM wrapper-target suite, vendored byte for byte: its Build (wrapper_target.c with a stub mex.h and a test
-# main) and its mock wrappers in MATLAB's recorded shape. Its own tests run as a separate self-test step.
-wtt = load("graph_gate_vendored_wrapper_tests", GATE / "vendor" / "test_wrapper_target.py")
+# The CPM wrapper-target suite's fixtures (copied verbatim into wrapper_fixtures.py, which says why): its Build
+# (wrapper_target.c with a stub mex.h and a test main) and its mock wrappers in MATLAB's recorded shape. The suite's
+# own tests run as a separate self-test step.
+wtt = load("graph_gate_wrapper_fixtures", GATE / "tests" / "wrapper_fixtures.py")
 WRAPPERS = {"libmwblas.so": ["dgemm_", "ddot_"], "libmwlapack.so": ["dgeqrf_", "dpotrf_"]}
 
 # Workflows that future runs use: they must call gate/open and gate/close.
@@ -180,6 +181,16 @@ class VendoredTest(unittest.TestCase):
         other = dict(PINS, mkl_version="Version 2026.0-Product Build 20260101")
         problems = pins.vendored_problems(other)
         self.assertTrue(any("check_effective_mkl.m" in p for p in problems))
+
+    def test_copied_wrapper_fixtures_are_verbatim(self):
+        copied = (GATE / "tests" / "wrapper_fixtures.py").read_text().split("import subprocess\n\n", 1)[1]
+        copied = copied.replace("def __init__(self, base, source_dir, cflags=()):",
+                                "def __init__(self, base, source_dir=HERE, cflags=()):")
+        vendored = (GATE / "vendor" / "test_wrapper_target.py").read_text()
+        blocks = [block.strip("\n") for block in copied.split("\n\n") if block.strip()]
+        self.assertGreaterEqual(len(blocks), 8)
+        for block in blocks:
+            self.assertIn(block, vendored)
 
     def test_job_environment(self):
         good = {"MKL_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_CBWR": "COMPATIBLE"}
@@ -459,8 +470,10 @@ class VerdictTest(ProbeTestBase):
         p = self.pins_for_provider()
         self.probe("before"); self.session("before")
         pins.run_open(self.out, p, environ=self.label)
-        self.wrapper("libmwblas.so").unlink()
-        self.install_wrappers(only="libmwblas.so")  # same bytes, another inode
+        # Same bytes at the same path, another inode (the old file is kept, so its inode cannot be reused).
+        self.wrapper("libmwblas.so").rename(self.base / "libmwblas.so.replaced")
+        self.install_wrappers(only="libmwblas.so")
+        self.assertEqual(sha(self.wrapper("libmwblas.so")), sha(self.base / "libmwblas.so.replaced"))
         self.probe("after"); self.session("after")
         with self.assertRaisesRegex(ValueError, "wrapper"):
             pins.run_close(self.out, p, environ=self.label)

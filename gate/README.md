@@ -99,7 +99,9 @@ need `addpath(<gate dir>); graph_release_check(); rmpath(<gate dir>);` with the 
 `.github/workflows/gate-selftest.yml` runs `python3 -I gate/tests/test_gate.py` on every pull request, with no MATLAB.
 It covers the pins file, the vendored bytes and constants, CPU guard cases, binary-pin enforcement on a fake install,
 the probe verdicts, `WRAPPER_TO_PROVIDER` on mock `libmwblas.so`/`libmwlapack.so` in MATLAB's recorded shape (built with
-the vendored CPM fixtures), the CPM ABI preflight on fake `mkl.so` builds, and every workflow's shape. It also runs the
-CPM wrapper-target suite itself (`vendor/test_wrapper_target.py`, byte for byte) against the vendored reader and C. The
+the CPM suite's fixtures, copied verbatim into `tests/wrapper_fixtures.py` and checked against the vendored suite), the
+CPM ABI preflight on fake `mkl.so` builds, and every workflow's shape. On ubuntu-24.04 it also runs the CPM
+wrapper-target suite itself (`vendor/test_wrapper_target.py`, byte for byte; it needs Python 3.12, and ubuntu-22.04 has
+3.10) against the vendored reader and C. The
 probe and wrapper tests need a filesystem where `stat` and `/proc/self/maps` agree on device numbers (ext4 or tmpfs),
 so the gate's skip on btrfs and the CPM suite fails there; both run on the hosted runners.
