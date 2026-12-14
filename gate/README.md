@@ -67,6 +67,26 @@ dispatch.
   (`vendor/hash_loaded.py` `PIN_*`, `vendor/check_effective_mkl.m`'s version text). `pins.py check` refuses the job until
   they agree. It is a new registered harness revision.
 
+## Reading a run: refused draws and the run verdict (`ref-g1-gated.yml`)
+
+Hosted runners land on many CPUs, so the G1 gated workflow runs 12 draws (6 per Ubuntu image) and only those on an
+approved CPU do any work. Until 15 Dec 2026 a refused draw failed its job, so every run was red whether or not a gate
+failed (smoke run 49371537555: 8 of 12 refused, 4 gate passes, run "failure"). Now:
+
+- **A refused draw ends as success.** The `Approved CPU only` step treats `cpu_guard.sh` exit 86 as a refusal. It writes
+  `refused.txt` (`REFUSED`, the draw, the guard's reason, run/attempt/sha) next to `cpu.txt`, and every later step is
+  skipped. Any other guard exit fails the job.
+- **Every draw uploads a small record**, `draw-<os>-<draw>-a<attempt>`: `cpu.txt` plus `refused.txt`, or `cpu.txt` plus
+  `gate/gate_open.txt` and `gate/gate_close.txt`. The full results artifact `g1-<os>-<draw>` is unchanged.
+- **The `verdict` job decides the run.** It needs every draw, always runs, and reads this attempt's job results and
+  draw records through the repository's own run API (`actions: read`, no extra action). It fails if any approved-CPU
+  draw did not end `GRAPH_GATE_PASS` with job success, if any draw has neither a refusal record nor a gate pass (or
+  both), if any draw's job did not succeed, or if no draw landed on an approved CPU. It writes an OS x CPU coverage
+  table and a per-draw table to the step summary. Coverage is reported, not required.
+
+So a green G1 gated run means at least one approved draw passed the gate and nothing failed. The other gated
+workflows still fail refused draws (red run, read each job); the same change can be made to them as a new revision.
+
 ## Which workflows are gated
 
 Gated (future runs): `ref-g1-gated.yml` (new: the G1 kit runner of `ref-g1.yml`, same steps, gated),
@@ -98,7 +118,7 @@ need `addpath(<gate dir>); graph_release_check(); rmpath(<gate dir>);` with the 
 
 `.github/workflows/gate-selftest.yml` runs `python3 -I gate/tests/test_gate.py` on every pull request, with no MATLAB.
 It covers the pins file, the vendored bytes and constants, CPU guard cases, binary-pin enforcement on a fake install,
-the probe verdicts, `WRAPPER_TO_PROVIDER` on mock `libmwblas.so`/`libmwlapack.so` in MATLAB's recorded shape (built with
+the probe verdicts, the G1 refusal step and run verdict on fixture draw records, `WRAPPER_TO_PROVIDER` on mock `libmwblas.so`/`libmwlapack.so` in MATLAB's recorded shape (built with
 the CPM suite's fixtures, copied verbatim into `tests/wrapper_fixtures.py` and checked against the vendored suite), the
 CPM ABI preflight on fake `mkl.so` builds, and every workflow's shape. On ubuntu-24.04 it also runs the CPM
 wrapper-target suite itself (`vendor/test_wrapper_target.py`, byte for byte; it needs Python 3.12, and ubuntu-22.04 has

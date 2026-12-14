@@ -37,47 +37,73 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Approved CPU only
-        run: mkdir -p results/g1 && gate/cpu_guard.sh results/g1/cpu.txt
+      # A refused CPU (cpu_guard.sh exit 86) ends the draw early: the refusal is recorded (cpu.txt + refused.txt, uploaded
+      # as the draw record), every later step is skipped, and the job ends success. Any other guard failure fails the job.
+      # The run's verdict is the `verdict` job, never the colour of a single draw.
+      - id: cpu
+        name: Approved CPU only
+        env:
+          DRAW: ${{ matrix.os }} draw ${{ matrix.draw }}
+        run: |
+          set -uo pipefail
+          mkdir -p results/g1
+          rc=0
+          gate/cpu_guard.sh results/g1/cpu.txt 2> "$RUNNER_TEMP/cpu_guard_stderr.txt" || rc=$?
+          cat "$RUNNER_TEMP/cpu_guard_stderr.txt" >&2
+          if [ "$rc" = 0 ]; then
+            echo "approved=true" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" = 86 ]; then
+            printf 'REFUSED\t%s\t%s\trun=%s attempt=%s sha=%s\n' "$DRAW" "$(head -n 1 "$RUNNER_TEMP/cpu_guard_stderr.txt")" \
+              "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" | tee results/g1/refused.txt
+            echo "approved=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=CPU refused::$DRAW: $(head -n 1 "$RUNNER_TEMP/cpu_guard_stderr.txt"); draw recorded and skipped"
+          else
+            echo "cpu_guard.sh failed with exit $rc, which is not a refusal" >&2
+            exit "$rc"
+          fi
       - name: Build the smoke kit
-        if: ${{ inputs.kit == 'smoke' }}
+        if: ${{ steps.cpu.outputs.approved == 'true' && inputs.kit == 'smoke' }}
         run: python3 -I tools/gen_p103.py cases/p103 && python3 -I tools/gen_p2.py cases/p2 && python3 -I tools/gen_g1_smoke.py cases/g1smoke
       - name: Check the kit and record input hashes
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
         run: |
           set -euo pipefail
           for f in matrices.json construct.json measures.json; do test -f "$KIT/$f"; done
           echo "kit=$KIT" | tee results/g1/inputs_sha256.txt
           sha256sum "$KIT"/*.json drivers/ref_phase1.m drivers/ref_p2.m tools/digest_blobs.py | tee -a results/g1/inputs_sha256.txt
       - name: Fetch and verify BCT 2019-03-03 (never committed)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
         run: tools/fetch_bct.sh "$RUNNER_TEMP/bct"
       - id: setup
         name: Genuine MATLAB R2026b, gated (exact CPU, pinned binaries, ABI preflight, effective-MKL probe)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
         uses: ./gate/open
         with:
           products: Statistics_and_Machine_Learning_Toolbox
           record: results/g1/cpu.txt
           out: results/g1/gate
       - name: Construction
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_phase1(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), getenv('KIT'), 'results/g1', 'construct')
       - name: Measures (BCT comparisons off)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_phase1(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), getenv('KIT'), 'results/g1', 'g1measures')
       - name: Matrix multiply and powers
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && hashFiles(format('{0}/gemm.json', env.KIT)) != '' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && hashFiles(format('{0}/gemm.json', env.KIT)) != '' }}
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p2(getenv('KIT'), 'results/g1')
       - name: Genuine MATLAB R2026b, gated (closing effective-MKL probe)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
         uses: ./gate/close
         with:
           out: results/g1/gate
       - name: Digest
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
         run: |
           set -euo pipefail
           for p in construct measures; do
@@ -88,7 +114,7 @@ jobs:
           rm -rf results/g1/blobs results/g1/construct.jsonl results/g1/measures.jsonl
           (cd results/g1 && sha256sum $(ls *.json *.jsonl 2>/dev/null)) | tee results/g1/outputs_sha256.txt
       - name: Upload
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: g1-${{ matrix.os }}-${{ matrix.draw }}
@@ -97,3 +123,152 @@ jobs:
             results/g1/*.jsonl
             results/g1/*.txt
             results/g1/gate/
+      - name: Draw record (the CPU refusal, or the gate's opening and closing verdicts)
+        if: ${{ always() && steps.cpu.outputs.approved != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: draw-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}
+          path: |
+            results/g1/cpu.txt
+            results/g1/refused.txt
+            results/g1/gate/gate_open.txt
+            results/g1/gate/gate_close.txt
+          if-no-files-found: error
+  # The run's verdict. It fails if any approved-CPU draw did not end GRAPH_GATE_PASS and success, if any draw has
+  # neither a refusal record nor a gate pass, or if no approved draw ran. Coverage (OS x CPU) is reported, not required.
+  verdict:
+    needs: reference
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Fetch this attempt's draw results and draw records (this repository's own run API)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          mkdir -p verdict/records verdict/zips
+          gh api --paginate "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | {name, conclusion} | tojson' > verdict/jobs.jsonl
+          gh api --paginate "repos/$REPO/actions/runs/$RUN/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.name | startswith("draw-")) | "\(.id) \(.name)"' > verdict/artifacts.txt
+          while read -r id name; do
+            case "$name" in *"-a$ATTEMPT") ;; *) continue ;; esac
+            [[ "$id" =~ ^[0-9]+$ && "$name" =~ ^draw-[A-Za-z0-9.-]+-[0-9]+-a[0-9]+$ ]] || { echo "unexpected artifact: $id $name" >&2; exit 1; }
+            gh api "repos/$REPO/actions/artifacts/$id/zip" > "verdict/zips/$name.zip"
+            mkdir -p "verdict/records/$name"
+            unzip -q -o "verdict/zips/$name.zip" -d "verdict/records/$name"
+          done < verdict/artifacts.txt
+          cat verdict/jobs.jsonl
+          ls -R verdict/records
+      - name: Verdict
+        env:
+          REFERENCE_RESULT: ${{ needs.reference.result }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          python3 -I - verdict/jobs.jsonl verdict/records "$REFERENCE_RESULT" "$ATTEMPT" <<'VERDICT'
+          import collections, json, os, pathlib, re, sys
+
+          jobs_file, records, reference_result, attempt = sys.argv[1:5]
+          root = pathlib.Path(records)
+          problems = []
+
+          draws = {}
+          for line in pathlib.Path(jobs_file).read_text().splitlines():
+              if not line.strip():
+                  continue
+              job = json.loads(line)
+              m = re.fullmatch(r"reference \((\S+), (\d+)\)", job.get("name") or "")
+              if not m:
+                  continue
+              key = (m.group(1), int(m.group(2)))
+              if key in draws:
+                  problems.append(f"two jobs for {key[0]} draw {key[1]}")
+              draws[key] = job.get("conclusion")
+          if not draws:
+              problems.append("no reference draws in this attempt")
+          if reference_result != "success":
+              problems.append(f"the reference draws ended '{reference_result}', not success")
+
+          known = {f"draw-{o}-{d}-a{attempt}" for o, d in draws}
+          for extra in sorted(p.name for p in root.iterdir() if p.is_dir()) if root.is_dir() else []:
+              if extra not in known:
+                  problems.append(f"draw record {extra} matches no draw of this attempt")
+
+          def first_line(path):
+              if not path.is_file():
+                  return None
+              lines = path.read_text(errors="replace").splitlines()
+              return lines[0].strip() if lines else ""
+
+          rows = []
+          approved = 0
+          for o, d in sorted(draws):
+              label, conclusion = f"{o} draw {d}", draws[(o, d)]
+              rec = root / f"draw-{o}-{d}-a{attempt}"
+              refusal = first_line(rec / "refused.txt")
+              close = first_line(rec / "gate" / "gate_close.txt")
+              cpu = None
+              if (rec / "cpu.txt").is_file():
+                  for line in (rec / "cpu.txt").read_text(errors="replace").splitlines():
+                      if line.startswith("CPU approved: "):
+                          cpu = line[len("CPU approved: "):].strip()
+              refused = refusal is not None and refusal.startswith("REFUSED\t")
+              passed = close == "GRAPH_GATE_PASS"
+              if refused and not (passed or cpu):
+                  fields = refusal.split("\t")
+                  why = fields[2] if len(fields) > 2 else "?"
+                  cpu, state = (why[len("CPU rejected: "):] if why.startswith("CPU rejected: ") else why), "refused"
+                  if conclusion != "success":
+                      problems.append(f"{label}: refused draw ended '{conclusion}', not success")
+              elif refused:
+                  state = "INCONSISTENT"
+                  problems.append(f"{label}: carries both a CPU refusal and an approval or gate record")
+              elif not (cpu or passed):
+                  state = "NO RECORD"
+                  problems.append(f"{label}: neither a refusal record nor a gate pass (job ended '{conclusion}')")
+              else:
+                  approved += 1
+                  state = "gate pass" if passed and conclusion == "success" else "FAILED"
+                  if not passed:
+                      problems.append(f"{label}: approved CPU but the gate did not close GRAPH_GATE_PASS ({close or 'no gate_close.txt'})")
+                  if conclusion != "success":
+                      problems.append(f"{label}: approved CPU but the job ended '{conclusion}', not success")
+              rows.append((o, d, cpu or "unknown", state, conclusion))
+          if draws and approved == 0:
+              problems.append("no draw landed on an approved CPU, so nothing was checked")
+
+          oses = sorted({r[0] for r in rows})
+          cpus = sorted({r[2] for r in rows})
+          cells = collections.defaultdict(collections.Counter)
+          for o, d, cpu, state, _ in rows:
+              cells[(o, cpu)][state] += 1
+          out = ["## G1 gated run verdict", "",
+                 f"**{'PASS' if not problems else 'FAIL'}**: {approved} approved-CPU draw(s) checked, "
+                 f"{sum(r[3] == 'refused' for r in rows)} refused, {len(rows)} draw(s) in attempt {attempt}.", "",
+                 "### Coverage (OS x CPU; reported, not required)", "",
+                 "| OS | " + " | ".join(cpus) + " |", "|---|" + "---|" * len(cpus)]
+          for o in oses:
+              out.append(f"| {o} | " + " | ".join(
+                  ", ".join(f"{n} {s}" for s, n in sorted(cells[(o, c)].items())) or "-" for c in cpus) + " |")
+          out += ["", "### Draws", "", "| OS | Draw | CPU | Result | Job |", "|---|---|---|---|---|"]
+          out += [f"| {o} | {d} | {cpu} | {state} | {conclusion} |" for o, d, cpu, state, conclusion in rows]
+          if problems:
+              out += ["", "### Why it failed", ""] + [f"- {p}" for p in problems]
+          text = "\n".join(out) + "\n"
+          print(text)
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a") as fh:
+                  fh.write(text)
+          for p in problems:
+              print(f"::error title=G1 verdict::{p}")
+          print("RUN_VERDICT_PASS" if not problems else "RUN_VERDICT_FAIL")
+          sys.exit(1 if problems else 0)
+          VERDICT
