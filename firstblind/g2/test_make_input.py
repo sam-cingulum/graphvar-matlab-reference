@@ -36,7 +36,7 @@ ab1104f0dce5fa9beeb0fabc2819a86deadc1af445b4b1e733a7d3cda236e778  n268/cm/p2c/cm
 fd0f927f331a109bb00ad7c5a41f57cc9c67b9ff5cce668ed62d0f5da284476c  n268/cm/p2c/matrices.json
 aef7ecbe4a5f6cf14e75d7e478d781d4797c50bb198c038f7b66c52e7247864e  n268/cm/phase1/construct.json
 fd0f927f331a109bb00ad7c5a41f57cc9c67b9ff5cce668ed62d0f5da284476c  n268/cm/phase1/matrices.json
-3eaa8df0582208fa52558cf91057000a3ca4916b6b96fad5fac14bebc8f022db  n268/expect.json
+27328744e42d155b40c389287ca210a4aafcfbb1854d616cc3a3b4a8834b2d8d  n268/expect.json
 9911b3449d5692728710c9b0f68362fb845b6418157e5d8cb5a3dc133fef9659  n268/mb/construct.json
 ae486ef141179c87ecd48f1f7ae12cd5c7fdd1a2e044e103c2781f9a0dcf5afe  n268/mb/matrices.json
 8095a18c2e34e487a9c068506c15bd40260fd43fca88032a41d9df4540e7eb54  n268/mb/measures.json
@@ -55,7 +55,7 @@ bbf665f2b78e00ce9bbe6a2c9d24ec04edc940277ba2c5d088ed547835841260  n379/base/nm4.
 1ae909eae9edca46ff28ff75e1a2953508da486f1d6335a84a15adb852bf48b7  n379/cm/p2c/matrices.json
 fb031faf7547019f3cf1113c26e73d6ac11b03a22140c6af1a3737f19156ebd4  n379/cm/phase1/construct.json
 1ae909eae9edca46ff28ff75e1a2953508da486f1d6335a84a15adb852bf48b7  n379/cm/phase1/matrices.json
-8b3987c79d0410e72939499a049aaf04769aeb65ef82133683219975c13985da  n379/expect.json
+4d714ccc0e4bb73eb9f92a2665db048f16280dd587e809bccabbba97de9aac5b  n379/expect.json
 576c1f5b9dbf8cbc6455a481afb8f5db1a28e878a5097b93d2932eed49cc685a  n379/mb/construct.json
 e0d9071668eb45afdd1f9fe74e51ea016b58201bbdf658a1783f3513da38aec9  n379/mb/matrices.json
 754cfd3ce8cd31d52a2ac333962ce66d9c5c64f8317624642089d9c82224cf4f  n379/mb/measures.json
@@ -286,7 +286,9 @@ class Kit(unittest.TestCase):
                                  [c["case"] for c in self.load(n, "construct.json", folder)])
                 self.assertEqual(list(expect[f"{folder}/measures.jsonl"]),
                                  [m["case"] for m in self.load(n, "measures.json", folder)])
-            anys = sorted(c for key in expect for c, e in expect[key].items() if e == "ANY")
+            anys = sorted(c for key in expect for c, e in expect[key].items() if e == "ANY"
+                          and c not in mi.ENV_RECORDS.values())   # the null-model environment records are not cases
+            self.assertEqual({expect[f"{s}/{s}.jsonl"][e] for s, e in mi.ENV_RECORDS.items()}, {"ANY"})
             self.assertEqual(anys, sorted(c["case"] for c in cons if c["matrix"].endswith(("_nan", "_inf"))
                                           or (c["mask"] is not None and len(c["mask"]) != n) or c["value"] == "1.5"))
             self.assertEqual(len(anys), 4)

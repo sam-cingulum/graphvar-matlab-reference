@@ -42,7 +42,9 @@ can be timed on its own:
            p2c/cmeasures.json                           [{"case", "graph": {"matrix": name}, "measures": ["M76"]|["M77"]}]
   expect.json  {"<step>/<file>": {case: "RETURNED" | "ANY"}} for every case-record file in STEP_FILES: what each
          case must do. Drivers never read it; firstblind/g2-timing/outcomes.py does. "ANY" only for the deliberate
-         refusal inputs (NaN, Inf, a short mask, a value of 1.5), whose outcome is GraphVar's to decide.
+         refusal inputs (NaN, Inf, a short mask, a value of 1.5), whose outcome is GraphVar's to decide, and for the
+         null-model drivers' environment records (ENV_RECORDS), which are not cases. nm/nm.jsonl lists every
+         nm.json call and nm4/nm4.jsonl every nm4.json sum3/sw/swpa/shuffle case.
 and DIR/MANIFEST.txt: "<sha256>  <path>" for every file above, sorted by path.
 
 The graphs in nm.json, nm4.json and cm/ are thresholded here, in Python (top fraction of pairs by |r|,
@@ -86,7 +88,13 @@ TIE_DENSITIES = ((5, 100), (10, 100), (20, 100), (30, 100))
 # 49406141318 and, for p2cmeasures, in ref-p2c.yml). Every case in them is judged against expect.json.
 STEP_FILES = (("c", "construct.jsonl"), ("mb", "construct.jsonl"), ("mb", "measures.jsonl"),
               ("mw", "construct.jsonl"), ("mw", "measures.jsonl"), ("mwd", "construct.jsonl"),
-              ("mwd", "measures.jsonl"), ("cm", "measures.jsonl"))
+              ("mwd", "measures.jsonl"), ("cm", "measures.jsonl"), ("nm", "nm.jsonl"), ("nm4", "nm4.jsonl"))
+
+# The one record per file that ref_nm / ref_nm4 write besides their cases: the environment record (part "env"; see
+# graphvar-spec reference/nm/outputs/nm.jsonl and nm4.jsonl, where it is the only record without a seed). It is not a
+# case of ours, so expect.json lists it as ANY (nm4-env has empty outputs). Every other record is one input case.
+ENV_RECORDS = {"nm": "nm-env", "nm4": "nm4-env"}
+NM4_CASE_LISTS = ("sum3", "sw", "swpa", "shuffle")
 
 
 class Profile:
@@ -449,8 +457,15 @@ def atlas_kit(seed, profile, n):
     for name in ("mb", "mw", "mwd"):
         cases[f"{name}/construct.jsonl"] = [c["case"] for c in kit[name]["construct.json"]]
         cases[f"{name}/measures.jsonl"] = [c["case"] for c in kit[name]["measures.json"]]
+    # The null models: one record per call (nm) or per case (nm4), each must return; a refused one fails the draw
+    # with its identifier and message in the verdict. The rng primitives are not used here (they would add records).
+    assert all(v == [] for v in nm["rng"].values())
+    cases["nm/nm.jsonl"] = [c["case"] for c in nm["calls"]] + [ENV_RECORDS["nm"]]
+    cases["nm4/nm4.jsonl"] = [c["case"] for k in NM4_CASE_LISTS for c in nm4[k]] + [ENV_RECORDS["nm4"]]
+    anys = refusals | set(ENV_RECORDS.values())
     assert sorted(cases) == sorted(f"{s}/{f}" for s, f in STEP_FILES)
-    kit[""] = {"expect.json": {key: {c: "ANY" if c in refusals else "RETURNED" for c in cases[key]}
+    assert all(len(v) == len(set(v)) for v in cases.values())
+    kit[""] = {"expect.json": {key: {c: "ANY" if c in anys else "RETURNED" for c in cases[key]}
                                for key in sorted(cases)}}
     return kit
 

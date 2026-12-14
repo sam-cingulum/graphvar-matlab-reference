@@ -48,6 +48,11 @@ KNOWN_READS = {
 }
 # The case-record file each ref_phase1 mode writes (run 49406141318's outputs.tsv; ref-p2c.yml for p2cmeasures).
 WRITES = {"construct": "construct.jsonl", "g1measures": "measures.jsonl", "p2cmeasures": "measures.jsonl"}
+# The record file each null-model driver writes (run 49406141318's outputs.tsv; graphvar-spec reference/nm/outputs).
+NM_WRITES = {"ref_nm": "nm.jsonl", "ref_nm4": "nm4.jsonl"}
+# Cases expect.json lists per atlas (c 130, cm 2, mb/mw/mwd 4+4+1 twice, nm 18 calls + env, nm4 4 cases + env);
+# StepInputs pins it against the generated kit, the draw-record limit test uses it.
+CASES_PER_ATLAS = 130 + 2 + 9 + 9 + 19 + 5
 
 
 def step_calls():
@@ -146,15 +151,19 @@ class StepInputs(unittest.TestCase):
         checked = set()
         for family, family_calls in step_calls().items():
             for label, fn, folder, mode, written in family_calls:
-                if fn == "ref_phase1":
-                    self.assertEqual(written, WRITES[mode], (family, label))
-                    checked.add((family, written))
-                else:
-                    self.assertEqual(written, "", (family, label))           # null-model records are not P0 cases
+                self.assertEqual(written, WRITES[mode] if fn == "ref_phase1" else NM_WRITES[fn], (family, label))
+                checked.add((family, written))                          # every call is judged, null models too
         self.assertEqual(checked, set(make_input.STEP_FILES))
         for n in make_input.ATLASES:
             expect = json.loads((self.kit / f"n{n}" / "expect.json").read_text())
             self.assertEqual(sorted(expect), sorted(f"{s}/{f}" for s, f in make_input.STEP_FILES))
+            self.assertEqual(sum(len(v) for v in expect.values()), CASES_PER_ATLAS)
+            # Every null-model call and nm4 case must return; only the drivers' environment records are ANY.
+            nm = json.loads((self.kit / f"n{n}" / "base" / "nm.json").read_text())
+            nm4 = json.loads((self.kit / f"n{n}" / "base" / "nm4.json").read_text())
+            self.assertEqual(expect["nm/nm.jsonl"], {c["case"]: "RETURNED" for c in nm["calls"]} | {"nm-env": "ANY"})
+            self.assertEqual(expect["nm4/nm4.jsonl"], {c["case"]: "RETURNED" for k in ("sum3", "sw", "swpa", "shuffle")
+                                                       for c in nm4[k]} | {"nm4-env": "ANY"})
 
     def test_g2_step_fails_the_step_not_the_draw_when_a_call_returns_nothing(self):
         source = (HERE / "g2_step.m").read_text()
@@ -165,9 +174,13 @@ class StepInputs(unittest.TestCase):
         self.assertLess(check, fail)
         self.assertIn("    if returned == 0\n        nothing{end + 1} = ", source)
         self.assertIn("if ~isempty(nothing)\n    error('G2T:nothing_returned'", source)
-        # The MATLAB rule is outcomes.py's rule: error empty and a non-empty outputs object.
-        self.assertIn("isfield(r, 'error') && isempty(r.error) && isfield(r, 'outputs')", source)
+        # The MATLAB rule is outcomes.py's rule: error absent or empty and a non-empty outputs object; the null-model
+        # environment record is skipped, so it cannot make an all-refused nm step look as if it returned.
+        self.assertIn("(~isfield(r, 'error') || isempty(r.error)) && isfield(r, 'outputs')", source)
         self.assertIn("isstruct(r.outputs) && ~isempty(fieldnames(r.outputs))", source)
+        skip, count = source.index("isequal(r.part, 'env')"), source.index("records = records + 1;")
+        self.assertLess(skip, count)
+        self.assertNotIn("if isempty(calls{i, 3})", source)        # no call is exempt from the check
         # Later steps still run after a failed clean step.
         text = WORKFLOW.read_text()
         for step in re.findall(r'- name: "Clean run: [^"]+"\n        if: \$\{\{ ([^}]+) \}\}', text):
@@ -198,6 +211,11 @@ class Outcomes(unittest.TestCase):
             (record("a", None, {}), ("a", "EMPTY", 0)),
             (record("a", None, None), ("a", "EMPTY", 0)),
             (record("a", None, [{"W": hexes}, {"X": hexes}]), ("a", "EMPTY", 0)),
+            # Null-model records have no "error" key unless one was raised: no error still needs non-empty outputs.
+            (json.dumps({"case": "n", "part": "call", "seed": 1, "outputs": {"W": hexes}}), ("n", "RETURNED", 4)),
+            (json.dumps({"case": "n", "part": "call", "seed": 1, "outputs": {}}), ("n", "EMPTY", 0)),
+            (json.dumps({"case": "n", "part": "call", "seed": 1}), ("n", "EMPTY", 0)),
+            (json.dumps({"case": "n", "part": "call", "seed": 1, "outputs": []}), ("n", "EMPTY", 0)),
             ("{not json", (None, "UNREADABLE", 0)),
             ("[1, 2]", (None, "UNREADABLE", 0)),
             (json.dumps({"case": "", "error": None}), (None, "UNREADABLE", 0)),
@@ -222,6 +240,8 @@ class Outcomes(unittest.TestCase):
                     "mw/construct.jsonl": {"k1": "RETURNED"}, "mw/measures.jsonl": {"m3": "RETURNED"},
                     "mwd/construct.jsonl": {"k2": "RETURNED"}, "mwd/measures.jsonl": {"m4": "RETURNED"},
                     "cm/measures.jsonl": {"cm1": "RETURNED"},
+                    "nm/nm.jsonl": {"n1": "RETURNED", "n2": "RETURNED", "n3": "RETURNED", "nm-env": "ANY"},
+                    "nm4/nm4.jsonl": {"s1": "RETURNED", "nm4-env": "ANY"},
                 }
                 (kit / f"n{n}").mkdir(parents=True)
                 (kit / f"n{n}" / "expect.json").write_text(json.dumps(expect))
@@ -233,6 +253,16 @@ class Outcomes(unittest.TestCase):
                     "mw/measures.jsonl": [record("m3", None, ok), record("stray", None, ok)],
                     "mwd/construct.jsonl": [record("k2", None, ok)],
                     "mwd/measures.jsonl": [record("m4", None, ok) + "\n" + "x" * outcomes.COPY_MAX],
+                    # Null-model records carry "error" only when there is one, plus one environment record.
+                    "nm/nm.jsonl": [json.dumps({"case": "nm-env", "part": "env", "notes": "", "outputs": {"v": 1}}),
+                                    json.dumps({"case": "n1", "part": "call", "seed": 7, "outputs": ok}),
+                                    json.dumps({"case": "n2", "part": "call", "seed": 8, "outputs": {},
+                                                "error": {"identifier": "MATLAB:UndefinedFunction",
+                                                          "message": "Undefined function 'x'."}}),
+                                    # No error and empty outputs (a truncated record) is EMPTY, never RETURNED.
+                                    json.dumps({"case": "n3", "part": "call", "seed": 9, "outputs": {}})],
+                    "nm4/nm4.jsonl": [json.dumps({"case": "nm4-env", "part": "env", "outputs": {}}),
+                                      json.dumps({"case": "s1", "part": "sw", "seed": 9, "outputs": ok})],
                 }
                 for key, lines in files.items():
                     path = res / f"n{n}" / key
@@ -243,7 +273,9 @@ class Outcomes(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertIn("G2O n268 mb: 1 RETURNED, 2 REFUSED", proc.stdout)
             rows, bad = run_verdict.read_outcomes((out / "timing" / "outcomes.tsv").read_bytes())
-            self.assertEqual(len(rows), 2 * 15)   # per atlas: 12 expected cases (1 missing), a duplicate, a stray, an unreadable line
+            self.assertEqual(len(rows), 2 * 21)   # per atlas: 18 expected cases (1 missing), a duplicate, a stray, an unreadable line
+            self.assertIn("G2O n268 nm: 2 RETURNED, 1 REFUSED, 1 EMPTY", proc.stdout)
+            self.assertIn("G2O n268 nm4: 1 RETURNED, 1 EMPTY", proc.stdout)
             got = sorted(b.split(" ", 1)[1] for b in bad if b.startswith("n379 "))
             self.assertEqual(got, sorted([
                 "cm/measures.jsonl cm1 MISSING: no file",
@@ -252,7 +284,14 @@ class Outcomes(unittest.TestCase):
                 "mw/construct.jsonl k1 DUPLICATE",
                 "mw/measures.jsonl stray UNEXPECTED",
                 "mwd/measures.jsonl - UNREADABLE: not JSON: Expecting value: line 1 column 1 (char 0)",
+                "nm/nm.jsonl n2 REFUSED MATLAB:UndefinedFunction: Undefined function 'x'.",
+                "nm/nm.jsonl n3 EMPTY",
             ]))
+            # A refused null-model call is named with its identifier and message; the environment records are not cases.
+            self.assertIn(("379", "nm", "nm.jsonl", "n2", "RETURNED", "REFUSED", "MATLAB:UndefinedFunction",
+                           "Undefined function 'x'."), rows)
+            self.assertIn(("379", "nm", "nm.jsonl", "n1", "RETURNED", "RETURNED", "", ""), rows)
+            self.assertIn(("379", "nm", "nm.jsonl", "n3", "RETURNED", "EMPTY", "", ""), rows)
             # The deliberate refusal input may refuse; its record is kept.
             self.assertIn(("379", "c", "construct.jsonl", "bad", "ANY", "REFUSED", "GraphVar:unknownMeasure",
                            "M34 is not a known measure"), rows)
@@ -263,13 +302,16 @@ class Outcomes(unittest.TestCase):
             self.assertRegex((small / "mwd" / "measures.txt").read_text(), r"\ATOO_BIG [0-9]+ [0-9a-f]{64}\n\Z")
             names = sorted(str(p.relative_to(out)) for p in out.rglob("*.txt"))
             self.assertEqual(names, sorted(f"outputs/n{n}/{s}/{f.split('.')[0]}.txt"
-                                           for n in make_input.ATLASES for s, f in make_input.STEP_FILES))
+                                           for n in make_input.ATLASES for s, f in make_input.STEP_FILES
+                                           if f"{s}/{f}" not in outcomes.NO_COPY))   # the null models: judged, not kept
+            self.assertEqual(outcomes.NO_COPY, {"nm/nm.jsonl", "nm4/nm4.jsonl"})
 
     def test_the_draw_record_stays_under_the_verdict_limits(self):
         """Worst case: every copied file at COPY_MAX and every outcome line at its longest."""
-        copies = len(make_input.ATLASES) * len(make_input.STEP_FILES) * outcomes.COPY_MAX
+        copied = [f"{s}/{f}" for s, f in make_input.STEP_FILES if f"{s}/{f}" not in outcomes.NO_COPY]
+        copies = len(make_input.ATLASES) * len(copied) * outcomes.COPY_MAX
         line = 4 + 4 + 16 + 40 + 9 + 11 + 10 + 120 + outcomes.MAX_TEXT + 9
-        table = 2 * (130 + 2 + 9 + 9 + 1) * line
+        table = 2 * (CASES_PER_ATLAS + 1) * line                             # + the header line
         self.assertLess(outcomes.COPY_MAX, run_verdict.MAX_MEMBER)
         self.assertLess(table, run_verdict.MAX_MEMBER)
         self.assertLess(copies + table + (64 << 10), run_verdict.MAX_ARCHIVE)   # before any compression
