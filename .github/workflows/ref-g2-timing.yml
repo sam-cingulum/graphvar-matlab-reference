@@ -1,0 +1,403 @@
+name: "G2 TIMING SMOKE (not a firstblind, not scored): paired clean/probed sessions on genuine MATLAB, gated"
+# Times every G2 family on synthetic 268- and 379-region inputs so that G2's cohort sizes, shard count and the stamp's
+# draw count are set from measured numbers (G2-DESIGN sections 2 and 4, lead ruling 7). It is NOT a firstblind: there is
+# no forecast, nothing is scored, and its outputs are never used to score or tune G2. Its seed
+# (firstblind/g2-timing/SEED) is not G2's.
+# It runs exactly as a G2 shard will: gate/open (R2026b Update 1, every pinned binary, lapack/blas enforced, exact-model
+# CPU, in-process MKL probe, WRAPPER_TO_PROVIDER), then every step twice on one machine through the paired session
+# (gate/session: clean, then probed with the CPM effective-MKL probe in the battery's own process), gate/pair_gate.py
+# (every output byte equal, seal held, probes judged), gate/close, and the run verdict (gate/run_verdict.py).
+# Each step is one family on one atlas (firstblind/g2-timing/g2_step.m); it records each driver call's seconds and the
+# process's peak memory (VmHWM) to results/session/timing/<role>.tsv and to the log as "G2T ..." lines.
+# Order: every n=268 family, then every n=379 family, then the two unthresholded weighted-measure steps last (the likely
+# slowest), each with its own timeout, so one slow family cannot hide the others' numbers. A clean step that fails or
+# times out does not stop the clean run's later steps (their times are still wanted); the probed run then does not
+# start and the pair verdict fails, which the run verdict reports.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  MKL_CBWR: COMPATIBLE
+  MKL_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+jobs:
+  reference:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, draw: 1}
+          - {os: ubuntu-22.04, draw: 2}
+          - {os: ubuntu-22.04, draw: 3}
+          - {os: ubuntu-22.04, draw: 4}
+          - {os: ubuntu-22.04, draw: 5}
+          - {os: ubuntu-22.04, draw: 6}
+          - {os: ubuntu-22.04, draw: 7}
+          - {os: ubuntu-22.04, draw: 8}
+          - {os: ubuntu-22.04, draw: 9}
+          - {os: ubuntu-22.04, draw: 10}
+          - {os: ubuntu-22.04, draw: 11}
+          - {os: ubuntu-22.04, draw: 12}
+          - {os: ubuntu-22.04, draw: 13}
+          - {os: ubuntu-22.04, draw: 14}
+          - {os: ubuntu-22.04, draw: 15}
+          - {os: ubuntu-22.04, draw: 16}
+          - {os: ubuntu-22.04, draw: 17}
+          - {os: ubuntu-22.04, draw: 18}
+          - {os: ubuntu-22.04, draw: 19}
+          - {os: ubuntu-22.04, draw: 20}
+          - {os: ubuntu-22.04, draw: 21}
+          - {os: ubuntu-22.04, draw: 22}
+          - {os: ubuntu-22.04, draw: 23}
+          - {os: ubuntu-22.04, draw: 24}
+          - {os: ubuntu-24.04, draw: 1}
+          - {os: ubuntu-24.04, draw: 2}
+          - {os: ubuntu-24.04, draw: 3}
+          - {os: ubuntu-24.04, draw: 4}
+          - {os: ubuntu-24.04, draw: 5}
+          - {os: ubuntu-24.04, draw: 6}
+          - {os: ubuntu-24.04, draw: 7}
+          - {os: ubuntu-24.04, draw: 8}
+          - {os: ubuntu-24.04, draw: 9}
+          - {os: ubuntu-24.04, draw: 10}
+          - {os: ubuntu-24.04, draw: 11}
+          - {os: ubuntu-24.04, draw: 12}
+          - {os: ubuntu-24.04, draw: 13}
+          - {os: ubuntu-24.04, draw: 14}
+          - {os: ubuntu-24.04, draw: 15}
+          - {os: ubuntu-24.04, draw: 16}
+          - {os: ubuntu-24.04, draw: 17}
+          - {os: ubuntu-24.04, draw: 18}
+          - {os: ubuntu-24.04, draw: 19}
+          - {os: ubuntu-24.04, draw: 20}
+          - {os: ubuntu-24.04, draw: 21}
+          - {os: ubuntu-24.04, draw: 22}
+          - {os: ubuntu-24.04, draw: 23}
+          - {os: ubuntu-24.04, draw: 24}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      # A refused CPU (cpu_guard.sh exit 86) ends the draw early, as in ref-g1-paired.yml: the refusal is recorded
+      # (cpu.txt + refused.txt, uploaded as the draw record), every later step is skipped, and the job ends success.
+      - id: cpu
+        name: Approved CPU only
+        env:
+          DRAW: ${{ matrix.os }} draw ${{ matrix.draw }}
+        run: |
+          set -uo pipefail
+          mkdir -p results/session
+          rc=0
+          gate/cpu_guard.sh results/session/cpu.txt 2> "$RUNNER_TEMP/cpu_guard_stderr.txt" || rc=$?
+          cat "$RUNNER_TEMP/cpu_guard_stderr.txt" >&2
+          if [ "$rc" = 0 ]; then
+            echo "approved=true" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" = 86 ]; then
+            printf 'REFUSED\t%s\t%s\trun=%s attempt=%s sha=%s\n' "$DRAW" "$(head -n 1 "$RUNNER_TEMP/cpu_guard_stderr.txt")" \
+              "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" | tee results/session/refused.txt
+            echo "approved=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=CPU refused::$DRAW: $(head -n 1 "$RUNNER_TEMP/cpu_guard_stderr.txt"); draw recorded and skipped"
+          else
+            echo "cpu_guard.sh failed with exit $rc, which is not a refusal" >&2
+            exit "$rc"
+          fi
+      - name: Build the smoke kit from the committed seed; it must equal the committed manifest byte for byte
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: |
+          set -euo pipefail
+          kit="$RUNNER_TEMP/g2t-kit"
+          python3 -I -B firstblind/g2/make_input.py --seed "$(cat firstblind/g2-timing/SEED)" --profile smoke --out "$kit"
+          cmp firstblind/g2-timing/MANIFEST.txt "$kit/MANIFEST.txt"
+          (cd "$kit" && sha256sum -c --quiet MANIFEST.txt)
+          echo "G2T_KIT=$kit" >> "$GITHUB_ENV"
+          sha256sum firstblind/g2-timing/SEED firstblind/g2-timing/MANIFEST.txt firstblind/g2-timing/g2_step.m \
+            firstblind/g2/make_input.py drivers/ref_phase1.m drivers/ref_nm.m drivers/ref_nm4.m | tee results/session/inputs_sha256.txt
+      - name: Fetch and verify GraphVar 2.03a from NITRC (never committed)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: tools/fetch_graphvar.sh "$RUNNER_TEMP/gv"
+      - name: Fetch and verify BCT 2019-03-03 (never committed)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: tools/fetch_bct.sh "$RUNNER_TEMP/bct"
+      - id: setup
+        name: Genuine MATLAB R2026b, gated (exact CPU, pinned binaries, ABI preflight, effective-MKL probe)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        uses: ./gate/open
+        with:
+          products: Statistics_and_Machine_Learning_Toolbox
+          record: results/session/cpu.txt
+          out: results/session/gate
+      - id: begin_clean
+        name: "Pair: start record of the clean run (machine, job, pinned MATLAB, watched inputs)"
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: >-
+          python3 -I gate/pair_gate.py begin-clean results/session/pair results/g2t results/session/gate
+          "${{ matrix.os }}" "${{ matrix.draw }}" "$G2T_KIT" drivers gate tools firstblind "$RUNNER_TEMP/bct" "$RUNNER_TEMP/gv"
+      - name: "Clean run: c_268 (n=268 construction cross)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_clean('results/session/pair/clean', 'c_268', @() g2_step('clean', 'c_268'))
+      - name: "Clean run: mb_268 (n=268 binary measures)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 40
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_clean('results/session/pair/clean', 'mb_268', @() g2_step('clean', 'mb_268'))
+      - name: "Clean run: mw_268 (n=268 weighted measures, sparse graphs)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 40
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_clean('results/session/pair/clean', 'mw_268', @() g2_step('clean', 'mw_268'))
+      - name: "Clean run: cm_268 (n=268 M76/M77)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_clean('results/session/pair/clean', 'cm_268', @() g2_step('clean', 'cm_268'))
+      - name: "Clean run: nm_268 (n=268 randomisers, small-world propensity, smallworldness)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 40
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_clean('results/session/pair/clean', 'nm_268', @() g2_step('clean', 'nm_268'))
+      - name: "Clean run: nm4_268 (n=268 sum/mean over dim 3, smallworldness, random_shuffle)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_clean('results/session/pair/clean', 'nm4_268', @() g2_step('clean', 'nm4_268'))
+      - name: "Clean run: c_379 (n=379 construction cross)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_clean('results/session/pair/clean', 'c_379', @() g2_step('clean', 'c_379'))
+      - name: "Clean run: mb_379 (n=379 binary measures)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 40
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_clean('results/session/pair/clean', 'mb_379', @() g2_step('clean', 'mb_379'))
+      - name: "Clean run: mw_379 (n=379 weighted measures, sparse graphs)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 40
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_clean('results/session/pair/clean', 'mw_379', @() g2_step('clean', 'mw_379'))
+      - name: "Clean run: cm_379 (n=379 M76/M77)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_clean('results/session/pair/clean', 'cm_379', @() g2_step('clean', 'cm_379'))
+      - name: "Clean run: nm_379 (n=379 randomisers, small-world propensity, smallworldness)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 40
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_clean('results/session/pair/clean', 'nm_379', @() g2_step('clean', 'nm_379'))
+      - name: "Clean run: nm4_379 (n=379 sum/mean over dim 3, smallworldness, random_shuffle)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_clean('results/session/pair/clean', 'nm4_379', @() g2_step('clean', 'nm4_379'))
+      - name: "Clean run: mwd_268 (n=268 weighted measures, unthresholded graph)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 45
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_clean('results/session/pair/clean', 'mwd_268', @() g2_step('clean', 'mwd_268'))
+      - name: "Clean run: mwd_379 (n=379 weighted measures, unthresholded graph)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 45
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_clean('results/session/pair/clean', 'mwd_379', @() g2_step('clean', 'mwd_379'))
+      - id: begin_probed
+        name: "Pair: seal the clean run outside the checkout (mode 000), start record of the probed run"
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: python3 -I gate/pair_gate.py begin-probed results/session/pair results/g2t results/session/gate "$RUNNER_TEMP/clean_run_sealed"
+      - name: "Probed run: c_268 (n=268 construction cross)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_probed('results/session/pair/probed', 'c_268', @() g2_step('probed', 'c_268'))
+      - name: "Probed run: mb_268 (n=268 binary measures)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 40
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_probed('results/session/pair/probed', 'mb_268', @() g2_step('probed', 'mb_268'))
+      - name: "Probed run: mw_268 (n=268 weighted measures, sparse graphs)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 40
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_probed('results/session/pair/probed', 'mw_268', @() g2_step('probed', 'mw_268'))
+      - name: "Probed run: cm_268 (n=268 M76/M77)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_probed('results/session/pair/probed', 'cm_268', @() g2_step('probed', 'cm_268'))
+      - name: "Probed run: nm_268 (n=268 randomisers, small-world propensity, smallworldness)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 40
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_probed('results/session/pair/probed', 'nm_268', @() g2_step('probed', 'nm_268'))
+      - name: "Probed run: nm4_268 (n=268 sum/mean over dim 3, smallworldness, random_shuffle)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_probed('results/session/pair/probed', 'nm4_268', @() g2_step('probed', 'nm4_268'))
+      - name: "Probed run: c_379 (n=379 construction cross)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_probed('results/session/pair/probed', 'c_379', @() g2_step('probed', 'c_379'))
+      - name: "Probed run: mb_379 (n=379 binary measures)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 40
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_probed('results/session/pair/probed', 'mb_379', @() g2_step('probed', 'mb_379'))
+      - name: "Probed run: mw_379 (n=379 weighted measures, sparse graphs)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 40
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_probed('results/session/pair/probed', 'mw_379', @() g2_step('probed', 'mw_379'))
+      - name: "Probed run: cm_379 (n=379 M76/M77)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_probed('results/session/pair/probed', 'cm_379', @() g2_step('probed', 'cm_379'))
+      - name: "Probed run: nm_379 (n=379 randomisers, small-world propensity, smallworldness)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 40
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_probed('results/session/pair/probed', 'nm_379', @() g2_step('probed', 'nm_379'))
+      - name: "Probed run: nm4_379 (n=379 sum/mean over dim 3, smallworldness, random_shuffle)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_probed('results/session/pair/probed', 'nm4_379', @() g2_step('probed', 'nm4_379'))
+      - name: "Probed run: mwd_268 (n=268 weighted measures, unthresholded graph)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 45
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_probed('results/session/pair/probed', 'mwd_268', @() g2_step('probed', 'mwd_268'))
+      - name: "Probed run: mwd_379 (n=379 weighted measures, unthresholded graph)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 45
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_probed('results/session/pair/probed', 'mwd_379', @() g2_step('probed', 'mwd_379'))
+      - name: "Pair: reopen the sealed clean run (records whether the seal held)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && (steps.begin_probed.outcome == 'success' || steps.begin_probed.outcome == 'failure') }}
+        run: python3 -I gate/pair_gate.py reopen results/session/pair results/g2t "$RUNNER_TEMP/clean_run_sealed"
+      - name: Genuine MATLAB R2026b, gated (closing effective-MKL probe)
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        uses: ./gate/close
+        with:
+          out: results/session/gate
+      - name: "Pair: verdict (every output byte equal, seal held, probes judged as gate/close judges them)"
+        # Runs only if every earlier step passed; side_effects.txt is the last thing it writes.
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: python3 -I gate/pair_gate.py finish results/session/pair results/g2t results/session/gate
+      - name: Output sizes and digests per file (information only; the battery outputs are not uploaded)
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
+        run: |
+          mkdir -p results/session/timing
+          touch results/session/timing/clean.tsv results/session/timing/probed.tsv
+          if [ -d results/g2t ]; then
+            (cd results/g2t && find . -type f -printf '%s\t%P\n' | LC_ALL=C sort -k2) > results/session/timing/outputs.tsv
+            (cd results/g2t && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum) > results/session/timing/outputs_sha256.txt
+          else
+            : > results/session/timing/outputs.tsv
+          fi
+          cat results/session/timing/clean.tsv results/session/timing/probed.tsv
+          awk -F'\t' '{s += $1} END {printf "output bytes %d in %d files\n", s, NR}' results/session/timing/outputs.tsv
+      - name: Upload (gate, pair and timing records; not the battery outputs)
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: g2timing-${{ matrix.os }}-${{ matrix.draw }}
+          path: |
+            results/session/*.txt
+            results/session/gate/
+            results/session/pair/
+            results/session/timing/
+            !results/session/pair/clean_run/
+      - name: Draw record (the CPU refusal, or the gate's and the pair gate's verdicts, and the timing records)
+        if: ${{ always() && steps.cpu.outputs.approved != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: draw-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}
+          path: |
+            results/session/cpu.txt
+            results/session/refused.txt
+            results/session/gate/gate_open.txt
+            results/session/gate/gate_close.txt
+            results/session/pair/pair_verdict.txt
+            results/session/pair/side_effects.txt
+            results/session/timing/clean.tsv
+            results/session/timing/probed.tsv
+            results/session/timing/outputs.tsv
+          if-no-files-found: error
+  # The run's verdict (gate/run_verdict.py, shared with ref-g1-paired.yml): every approved draw must close the gate
+  # GRAPH_GATE_PASS and pass the pair gate. Archives are checked against the provider's SHA-256 digest before any
+  # record is read. The timing records are allowed members; the numbers are read from them after the run.
+  verdict:
+    needs: reference
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch this attempt's jobs, artifact listing and draw-record archives (this repository's own run API)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          v="$RUNNER_TEMP/verdict"
+          mkdir -p "$v/zips"
+          gh api --paginate "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | {name, conclusion} | tojson' > "$v/jobs.jsonl"
+          gh api --paginate "repos/$REPO/actions/runs/$RUN/artifacts?per_page=100" --jq '.artifacts[] | tojson' > "$v/artifacts.jsonl"
+          python3 -I gate/run_verdict.py fetch-list "$v/artifacts.jsonl" "$RUN" "$ATTEMPT" > "$v/fetch.txt"
+          while read -r id name; do
+            gh api "repos/$REPO/actions/artifacts/$id/zip" > "$v/zips/$name.zip"
+          done < "$v/fetch.txt"
+          cat "$v/jobs.jsonl" "$v/fetch.txt"
+      - name: Verdict (each archive's bytes checked against the provider's digest before its record is read)
+        env:
+          REFERENCE_RESULT: ${{ needs.reference.result }}
+        run: >-
+          python3 -I gate/run_verdict.py judge "$RUNNER_TEMP/verdict/jobs.jsonl" "$RUNNER_TEMP/verdict/artifacts.jsonl"
+          "$RUNNER_TEMP/verdict/zips" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$REFERENCE_RESULT"
+          "G2 timing smoke (not scored)" --require gate/gate_close.txt=GRAPH_GATE_PASS
+          --require pair/side_effects.txt=NO_OBSERVED_WORD_EFFECT --member pair/pair_verdict.txt
+          --member timing/clean.tsv --member timing/probed.tsv --member timing/outputs.tsv

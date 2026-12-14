@@ -18,16 +18,20 @@ The seed is a required argument and nothing here defaults it. The G2 timing smok
 
 Usage: python3 -I -B make_input.py --seed N --profile smoke --out DIR
 
-Writes, for each atlas n in (379, 268), DIR/n<n>/:
-  matrices.json   {name: {"size": [r, c], "hex": [...]}}: per subject fc-<n>-s<k> (correlation, diagonal 1),
-                  pv-<n>-s<k> (synthetic p-values, diagonal 0), sc-<n>-s<k> (non-negative count matrix), the
-                  Python-side graphs g-/w-/sg-<n>-s1 used by cmeasures, and the refusal inputs.
-  construct.json  [{"case", "matrix", "type", "value", "mode", "neg_rule", "mask", "pvalues"[, "rank"]}]
-                  (the G1 kit schema; ref_phase1 mode 'construct').
-  measures.json   [{"case", "graph": {"construct": id}, "measures": [...]}] (ref_phase1 mode 'g1measures').
-  cmeasures.json  [{"case", "graph": {"matrix": name}, "measures": ["M76"] | ["M77"]}] (ref_phase1 'p2cmeasures').
-  nm.json         {"graphs", "calls", "rng"} (drivers/ref_nm.m's schema).
-  nm4.json        {"sum3", "graphs", "sw", "swpa", "shuffle"} (drivers/ref_nm4.m's schema).
+Writes, for each atlas n in (379, 268), four kit folders under DIR/n<n>/, one per kind of step, so each step's
+cost can be timed on its own:
+  base/  matrices.json   {name: {"size": [r, c], "hex": [...]}}: per subject fc-<n>-s<k> (correlation, diagonal
+                         1), pv-<n>-s<k> (synthetic p-values, diagonal 0), sc-<n>-s<k> (non-negative count matrix),
+                         the Python-side graphs g-/w-<n>-s1 used by cmeasures, and the refusal inputs.
+         construct.json  [{"case", "matrix", "type", "value", "mode", "neg_rule", "mask", "pvalues"[, "rank"]}]
+                         (the G1 kit schema; ref_phase1 mode 'construct'): the full construction cross.
+         cmeasures.json  [{"case", "graph": {"matrix": name}, "measures": ["M76"] | ["M77"]}] ('p2cmeasures').
+         nm.json         {"graphs", "calls", "rng"} (drivers/ref_nm.m's schema).
+         nm4.json        {"sum3", "graphs", "sw", "swpa", "shuffle"} (drivers/ref_nm4.m's schema).
+  mb/    binary measures; mw/ weighted measures on sparse graphs; mwd/ weighted measures on the unthresholded
+         ('none') graph. Each holds matrices.json and construct.json with exactly the matrices and constructions
+         its cases use (same case ids as base/), and measures.json:
+         [{"case", "graph": {"construct": id}, "measures": [...]}] (ref_phase1 mode 'g1measures').
 and DIR/MANIFEST.txt: "<sha256>  <path>" for every file above, sorted by path.
 
 The graphs in nm.json, nm4.json and cmeasures.json are thresholded here, in Python (top fraction of pairs by |r|,
@@ -296,11 +300,20 @@ def mat(W, n):
 
 # ------------------------------------------------------------------------------------------- case files
 
+def subset(matrices, construct, measures):
+    """A measures folder: the measure cases, the constructions they use and the matrices those read."""
+    used = {m["graph"]["construct"] for m in measures}
+    cons = [c for c in construct if c["case"] in used]
+    names = {c["matrix"] for c in cons} | {c["pvalues"] for c in cons if c["pvalues"]}
+    return {"matrices.json": {k: v for k, v in matrices.items() if k in names}, "construct.json": cons,
+            "measures.json": measures}
+
+
 def atlas_kit(seed, profile, n):
     atlas = Atlas(seed, n)
     calls = stream(seed, "calls", n)
     call_seed = lambda: 1 + calls.below((1 << 31) - 1)
-    matrices, construct, measures, cmeasures = {}, [], [], []
+    matrices, construct, cmeasures = {}, [], []
     fc = {}
     for k in range(1, profile.subjects + 1):
         W = plant_fc(seed, atlas, k, correlation(time_series(seed, atlas, k)))
@@ -328,20 +341,25 @@ def atlas_kit(seed, profile, n):
         con(f"sc-{n}-s{k}", "proportional", "0.1", "weighted", "keep", k=k)
         con(f"sc-{n}-s{k}", "absolute", "0.5", "binary", "keep", k=k)
 
+    folders = {"mb": [], "mw": [], "mwd": []}
+
     def meas(k, graphs_b, graphs_w):
         for typ, value in graphs_b:
-            measures.append({"graph": {"construct": ids[(k, typ, value, None, "binary", "keep")]},
-                             "measures": BINARY_MEASURES})
+            folders["mb"].append({"graph": {"construct": ids[(k, typ, value, None, "binary", "keep")]},
+                                  "measures": BINARY_MEASURES})
         for typ, value in graphs_w:
-            measures.append({"graph": {"construct": ids[(k, typ, value, None, "weighted", "keep")]},
-                             "measures": WEIGHTED_MEASURES})
+            folders["mwd" if typ == "none" else "mw"].append(
+                {"graph": {"construct": ids[(k, typ, value, None, "weighted", "keep")]}, "measures": WEIGHTED_MEASURES})
 
     for k in profile.measure_subjects:
         meas(k, BINARY_GRAPHS, WEIGHTED_GRAPHS)
     for k in profile.light_measure_subjects:
         meas(k, BINARY_GRAPHS[:1], WEIGHTED_GRAPHS[:1])
-    for i, rec in enumerate(measures, 1):
-        rec["case"] = f"g2t-{n}-measure-{i:04d}"
+    i = 0
+    for name in ("mb", "mw", "mwd"):
+        for rec in folders[name]:
+            i += 1
+            rec["case"] = f"g2t-{n}-measure-{i:04d}"
 
     # Refusal inputs (G2-DESIGN section 2): NaN and Inf input, a mask of the wrong length, an out-of-range value.
     bad = list(fc[1])
@@ -397,8 +415,11 @@ def atlas_kit(seed, profile, n):
         "swpa": [],
         "shuffle": [{"case": f"g2t-{n}-shuffle-fc-{n}-s1", "n": n, "R": [hx(v) for v in fc[1]], "seed": call_seed()}],
     }
-    return {"matrices.json": matrices, "construct.json": construct, "measures.json": measures,
-            "cmeasures.json": cmeasures, "nm.json": nm, "nm4.json": nm4}
+    kit = {"base": {"matrices.json": matrices, "construct.json": construct, "cmeasures.json": cmeasures,
+                    "nm.json": nm, "nm4.json": nm4}}
+    for name in ("mb", "mw", "mwd"):
+        kit[name] = subset(matrices, construct, folders[name])
+    return kit
 
 
 def write_kit(seed, profile_name, out):
@@ -408,13 +429,14 @@ def write_kit(seed, profile_name, out):
     os.makedirs(out)
     lines = []
     for n in ATLASES:
-        folder = os.path.join(out, f"n{n}")
-        os.makedirs(folder)
-        for name, obj in atlas_kit(seed, profile, n).items():
-            data = json.dumps(obj, separators=(",", ":"), allow_nan=False).encode()
-            with open(os.path.join(folder, name), "wb") as f:
-                f.write(data)
-            lines.append(f"{hashlib.sha256(data).hexdigest()}  n{n}/{name}")
+        for sub, files in atlas_kit(seed, profile, n).items():
+            folder = os.path.join(out, f"n{n}", sub)
+            os.makedirs(folder)
+            for name, obj in files.items():
+                data = json.dumps(obj, separators=(",", ":"), allow_nan=False).encode()
+                with open(os.path.join(folder, name), "wb") as f:
+                    f.write(data)
+                lines.append(f"{hashlib.sha256(data).hexdigest()}  n{n}/{sub}/{name}")
     with open(os.path.join(out, "MANIFEST.txt"), "w") as f:
         f.write("\n".join(sorted(lines, key=lambda l: l.split("  ")[1])) + "\n")
 

@@ -31,6 +31,8 @@ jobs:
         run: python3 -I gate/tests/test_gate.py -v
       - name: G2 input generator self-test (determinism, no libm, golden manifest on this image's Python)
         run: python3 -I -B firstblind/g2/test_make_input.py -v
+      - name: G2 timing smoke kit (committed manifest = what the committed seed generates; workflow steps = g2_step.m)
+        run: python3 -I -B firstblind/g2-timing/test_timing_kit.py -v
       - name: CPM wrapper-target suite on the vendored reader and C (byte for byte)
         # The suite needs Python 3.12 (an f-string form 3.10 rejects); ubuntu-22.04 has 3.10. The reader it tests is
         # 3.10-clean: the gate imports it on both images, and test_gate.py exercises it on both.
