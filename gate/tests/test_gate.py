@@ -475,7 +475,8 @@ class VerdictTest(ProbeTestBase):
         self.install_wrappers(only="libmwblas.so")
         self.assertEqual(sha(self.wrapper("libmwblas.so")), sha(self.base / "libmwblas.so.replaced"))
         self.probe("after"); self.session("after")
-        with self.assertRaisesRegex(ValueError, "wrapper"):
+        # The wrapper is a loaded library, so the CPM validator refuses first; the wrapper checks would refuse too.
+        with self.assertRaisesRegex(ValueError, "library changed across phases|wrapper"):
             pins.run_close(self.out, p, environ=self.label)
 
     def test_close_refuses_when_the_closing_wrapper_record_is_missing(self):
