@@ -1,0 +1,436 @@
+"""G2 input generator: synthetic signed connectomes at n = 379 and n = 268, and case files in the existing schemas.
+
+Pure Python, synthetic only, no patient data. No float in any output depends on libm: every number comes from
+integer arithmetic and correctly rounded IEEE-754 operations (+, -, *, / and math.sqrt), plus math.ldexp, which is
+exact. Concretely:
+  - one integer SplitMix64 stream per purpose, keyed by sha256(seed, label), so a stream never depends on the order
+    in which other streams were used;
+  - uniforms k * 2^-53 (exact);
+  - Gaussians as the sum of 12 uniforms minus 6, added left to right;
+  - every float sum is added left to right with functools.reduce(operator.add, ...). The built-in sum() is never
+    used: since Python 3.12 it uses compensated summation, so it is neither fixed-order nor the same across versions;
+  - Pearson correlation with those fixed-order sums and one math.sqrt (correctly rounded) per pair.
+Every float is written as a 16-hex-digit IEEE-754 binary64 word (big-endian, like MATLAB num2hex), matrices column
+major. Every other number in a case file is an integer; no JSON float is ever written.
+
+The seed is a required argument and nothing here defaults it. The G2 timing smoke's seed is committed with its kit
+(firstblind/g2-timing/SEED). G2's own seed is chosen at its freeze and appears nowhere before it.
+
+Usage: python3 -I -B make_input.py --seed N --profile smoke --out DIR
+
+Writes, for each atlas n in (379, 268), DIR/n<n>/:
+  matrices.json   {name: {"size": [r, c], "hex": [...]}}: per subject fc-<n>-s<k> (correlation, diagonal 1),
+                  pv-<n>-s<k> (synthetic p-values, diagonal 0), sc-<n>-s<k> (non-negative count matrix), the
+                  Python-side graphs g-/w-/sg-<n>-s1 used by cmeasures, and the refusal inputs.
+  construct.json  [{"case", "matrix", "type", "value", "mode", "neg_rule", "mask", "pvalues"[, "rank"]}]
+                  (the G1 kit schema; ref_phase1 mode 'construct').
+  measures.json   [{"case", "graph": {"construct": id}, "measures": [...]}] (ref_phase1 mode 'g1measures').
+  cmeasures.json  [{"case", "graph": {"matrix": name}, "measures": ["M76"] | ["M77"]}] (ref_phase1 'p2cmeasures').
+  nm.json         {"graphs", "calls", "rng"} (drivers/ref_nm.m's schema).
+  nm4.json        {"sum3", "graphs", "sw", "swpa", "shuffle"} (drivers/ref_nm4.m's schema).
+and DIR/MANIFEST.txt: "<sha256>  <path>" for every file above, sorted by path.
+
+The graphs in nm.json, nm4.json and cmeasures.json are thresholded here, in Python (top fraction of pairs by |r|,
+ties broken by position). They are NOT GraphVar constructions: they only give the randomisers and M76/M77 graphs of
+the right size and density, which is all a timing smoke needs. Whether G2 itself can feed construction outputs to
+the null-model modes is a question for the spec side (G2-DESIGN section 8, Q1).
+"""
+import argparse
+import functools
+import hashlib
+import json
+import math
+import operator
+import os
+import struct
+import sys
+
+M64 = (1 << 64) - 1
+ATLASES = (379, 268)
+T = 300  # time points per subject (an HCP-like run length)
+
+# Measure ids by graph kind, as the G1 kit runs them (binary: M01-M33, M62-M64, M75; weighted: M34-M61 less
+# M62-M64, M65-M74). M76/M77 run through cmeasures.
+BINARY_MEASURES = [f"M{i:02d}" for i in range(1, 34)] + ["M62", "M63", "M64", "M75"]
+WEIGHTED_MEASURES = [f"M{i:02d}" for i in list(range(34, 62)) + list(range(65, 75))]
+
+# Thresholds (G2-DESIGN section 2): (type, value, rank). Values are decimal strings, as in the G1 kit.
+THRESHOLDS = [
+    ("proportional", "0.05", None), ("proportional", "0.1", None), ("proportional", "0.2", None),
+    ("proportional", "0.3", None), ("proportional", "0.1", "magnitude"), ("absolute", "0.25", None),
+    ("absolute", "0.5", None), ("significance", "0.05", None), ("significance", "0.01", None), ("none", None, None),
+]
+MODES = ("binary", "weighted")
+NEG_RULES = ("keep", "absolute", "zero")
+# Graph settings measures run on (G2-DESIGN section 2).
+BINARY_GRAPHS = [("proportional", "0.1"), ("proportional", "0.2"), ("significance", "0.05")]
+WEIGHTED_GRAPHS = [("proportional", "0.1"), ("proportional", "0.3"), ("absolute", "0.25"), ("none", None)]
+# Densities whose cut gets a planted tie group (numerator, denominator).
+TIE_DENSITIES = ((5, 100), (10, 100), (20, 100), (30, 100))
+
+
+class Profile:
+    """How much of everything to generate. Only the timing smoke exists before G2's freeze; G2's own cohort sizes
+    are set from the smoke's numbers (G2-DESIGN section 2, ruling 7)."""
+
+    def __init__(self, subjects, measure_subjects, light_measure_subjects, randoms, iterations, sum3_cohort):
+        self.subjects = subjects                              # per atlas; every one gets the full construction cross
+        self.measure_subjects = measure_subjects              # every measure on every graph setting
+        self.light_measure_subjects = light_measure_subjects  # every measure on proportional 0.1 only
+        self.randoms = randoms                                # random networks per null-model call (R)
+        self.iterations = iterations                          # rewiring iterations (placeholder; G2-DESIGN Q2)
+        self.sum3_cohort = sum3_cohort                        # third dimension of the normalisation case
+
+
+PROFILES = {
+    # G2 TIMING SMOKE: not a firstblind, not scored. 2 subjects per atlas: subject 1 runs every measure on every
+    # graph setting, subject 2 on proportional 0.1 only (a second subject's cost, for the spread). R = 1.
+    "smoke": Profile(subjects=2, measure_subjects=(1,), light_measure_subjects=(2,), randoms=1, iterations=5,
+                     sum3_cohort=24),
+}
+
+
+# ------------------------------------------------------------------------------------------- exact primitives
+
+class Stream:
+    """SplitMix64 (Steele, Lea and Flood, 2014): integer arithmetic only."""
+
+    def __init__(self, state):
+        self.state = state & M64
+
+    def next64(self):
+        self.state = (self.state + 0x9E3779B97F4A7C15) & M64
+        z = self.state
+        z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & M64
+        z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & M64
+        return z ^ (z >> 31)
+
+    def below(self, k):
+        """A uniform integer in [0, k), by rejection (exact)."""
+        limit = (1 << 64) - (1 << 64) % k
+        while True:
+            z = self.next64()
+            if z < limit:
+                return z % k
+
+    def uniform(self):
+        """k * 2^-53 for a uniform 53-bit k: exact, in [0, 1)."""
+        return math.ldexp(self.next64() >> 11, -53)
+
+    def gauss(self):
+        """The sum of 12 uniforms minus 6, added left to right."""
+        return functools.reduce(operator.add, [self.uniform() for _ in range(12)], 0.0) - 6.0
+
+
+def stream(seed, *label):
+    """An independent stream for one purpose: its state is the first 8 bytes of sha256(seed, label)."""
+    key = json.dumps([seed] + list(label), separators=(",", ":")).encode()
+    return Stream(int.from_bytes(hashlib.sha256(key).digest()[:8], "big"))
+
+
+def fsum_fixed(xs):
+    """A float sum, added left to right (never the built-in sum())."""
+    return functools.reduce(operator.add, xs, 0.0)
+
+
+def dot(a, b):
+    return functools.reduce(operator.add, map(operator.mul, a, b), 0.0)
+
+
+def hx(x):
+    return struct.pack(">d", x).hex()
+
+
+def dyadic(k, e):
+    """k * 2^e, exact."""
+    return math.ldexp(k, e)
+
+
+# ------------------------------------------------------------------------------------------- connectomes
+
+class Atlas:
+    """Region structure shared by every subject of one atlas: blocks, loadings, block signs, weak regions."""
+
+    def __init__(self, seed, n):
+        s = stream(seed, "atlas", n)
+        self.n = n
+        self.blocks = 7 + s.below(11)                                    # 7..17 blocks
+        self.block_of = [(i * self.blocks) // n for i in range(n)]
+        self.load = [dyadic(2 + s.below(6), -3) for _ in range(n)]      # 0.25 .. 0.875
+        self.sign = [1.0 if s.below(2) else -1.0 for _ in range(self.blocks)]
+        weak = set()
+        while len(weak) < max(2, n // 50):                               # pure-noise regions: isolated after cuts
+            weak.add(s.below(n))
+        self.weak = sorted(weak)
+        for i in self.weak:
+            self.load[i] = 0.0
+        if n == 379:                                                     # 360 cortical + 19 subcortical
+            self.mask = [True] * 360 + [False] * 19
+        else:                                                            # 268 -> 250
+            off = set()
+            while len(off) < 18:
+                off.add(s.below(n))
+            self.mask = [i not in off for i in range(n)]
+
+
+def time_series(seed, atlas, subject):
+    """T x n: x_i(t) = (a_i * L_b(t) + sgn_b * 0.25 * A(t)) + e_i(t), every draw in a fixed order."""
+    s = stream(seed, "fc", atlas.n, subject)
+    n = atlas.n
+    load = [0.0 if atlas.load[i] == 0.0 else atlas.load[i] + dyadic(s.below(5) - 2, -5) for i in range(n)]
+    latent = [[s.gauss() for _ in range(T)] for _ in range(atlas.blocks)]
+    anti = [s.gauss() for _ in range(T)]
+    x = []
+    for i in range(n):
+        b = atlas.block_of[i]
+        a = load[i]
+        g = 0.0 if a == 0.0 else atlas.sign[b] * 0.25
+        x.append([(a * latent[b][t] + g * anti[t]) + s.gauss() for t in range(T)])
+    return x
+
+
+def correlation(x):
+    """Pearson correlation, column-major n x n, diagonal 1.0, exactly symmetric, clamped to [-1, 1]."""
+    n = len(x)
+    c = []
+    for v in x:
+        m = fsum_fixed(v) / len(v)
+        c.append([u - m for u in v])
+    ss = [dot(v, v) for v in c]
+    W = [0.0] * (n * n)
+    for j in range(n):
+        W[j + j * n] = 1.0
+        for i in range(j + 1, n):
+            r = dot(c[i], c[j]) / math.sqrt(ss[i] * ss[j])
+            r = 1.0 if r > 1.0 else (-1.0 if r < -1.0 else r)
+            W[i + j * n] = W[j + i * n] = r
+    return W
+
+
+def upper_pairs(n):
+    return [(i, j) for j in range(n) for i in range(j + 1, n)]
+
+
+def by_magnitude(W, n):
+    """Upper-triangle pairs by |w| descending, ties by position (column-major index)."""
+    return sorted(upper_pairs(n), key=lambda p: (-abs(W[p[0] + p[1] * n]), p[1], p[0]))
+
+
+def setp(W, n, i, j, v):
+    W[i + j * n] = W[j + i * n] = v
+
+
+def plant_fc(seed, atlas, subject, W):
+    """Ties across each density cut (by |r|, both signs), and exact +0 and -0 entries."""
+    n = atlas.n
+    s = stream(seed, "plant", n, subject)
+    order = by_magnitude(W, n)
+    m = len(order)
+    planted = set()
+    for num, den in TIE_DENSITIES:
+        k = (num * m) // den
+        span = order[max(0, k - 3):k + 4]                   # covers floor, round and ceil of the cut and more
+        v = abs(W[span[len(span) // 2][0] + span[len(span) // 2][1] * n])
+        for idx, (i, j) in enumerate(span):
+            setp(W, n, i, j, v if idx % 2 == 0 else -v)
+            planted.add((i, j))
+    zeros = []
+    while len(zeros) < 6:
+        p = order[s.below(m)]
+        if p not in planted:
+            planted.add(p)
+            zeros.append(p)
+    for idx, (i, j) in enumerate(zeros):
+        setp(W, n, i, j, 0.0 if idx < 3 else -0.0)
+    return W
+
+
+def pvalues(seed, n, subject):
+    s = stream(seed, "pv", n, subject)
+    P = [0.0] * (n * n)
+    for i, j in upper_pairs(n):
+        setp(P, n, i, j, s.uniform())
+    pairs = upper_pairs(n)
+    for v in (0.05, 0.01):                                   # exact threshold values, planted
+        for _ in range(3):
+            i, j = pairs[s.below(len(pairs))]
+            setp(P, n, i, j, v)
+    return P
+
+
+def counts(seed, n, subject):
+    """Non-negative SC-like matrix: integer counts 1..1023 on ~20% of pairs, times 2^-6 (exact), zero diagonal."""
+    s = stream(seed, "sc", n, subject)
+    C = [0.0] * (n * n)
+    for i, j in upper_pairs(n):
+        if s.below(5) == 0:
+            setp(C, n, i, j, dyadic(1 + s.below(1023), -6))
+    return C
+
+
+def top_fraction(W, n, num, den, kind):
+    """Python-side graph: keep the top num/den of pairs by |w| (ties by position). kind: bin 1.0, wei |w|, sig w."""
+    order = by_magnitude(W, n)
+    G = [0.0] * (n * n)
+    for i, j in order[:(num * len(order)) // den]:
+        w = W[i + j * n]
+        setp(G, n, i, j, 1.0 if kind == "bin" else (abs(w) if kind == "wei" else w))
+    return G
+
+
+def has_disjoint_pair(W, n):
+    """Two vertex-disjoint edges exist (BCT's edge-pair search then always ends)."""
+    first = None
+    for i, j in upper_pairs(n):
+        if W[i + j * n] != 0.0:
+            if first is None:
+                first = (i, j)
+            elif len({first[0], first[1], i, j}) == 4:
+                return True
+    return False
+
+
+def mat(W, n):
+    return {"size": [n, n], "hex": [hx(v) for v in W]}
+
+
+# ------------------------------------------------------------------------------------------- case files
+
+def atlas_kit(seed, profile, n):
+    atlas = Atlas(seed, n)
+    calls = stream(seed, "calls", n)
+    call_seed = lambda: 1 + calls.below((1 << 31) - 1)
+    matrices, construct, measures, cmeasures = {}, [], [], []
+    fc = {}
+    for k in range(1, profile.subjects + 1):
+        W = plant_fc(seed, atlas, k, correlation(time_series(seed, atlas, k)))
+        fc[k] = W
+        matrices[f"fc-{n}-s{k}"] = mat(W, n)
+        matrices[f"pv-{n}-s{k}"] = mat(pvalues(seed, n, k), n)
+        matrices[f"sc-{n}-s{k}"] = mat(counts(seed, n, k), n)
+
+    def con(matrix, typ, value, mode, neg, rank=None, mask=None, k=None):
+        rec = {"case": f"g2t-{n}-construct-{len(construct) + 1:04d}", "matrix": matrix, "type": typ, "value": value,
+               "mode": mode, "neg_rule": neg, "mask": mask,
+               "pvalues": f"pv-{n}-s{k}" if typ == "significance" and k is not None else None}
+        if rank is not None:
+            rec["rank"] = rank
+        construct.append(rec)
+        return rec["case"]
+
+    ids = {}
+    for k in range(1, profile.subjects + 1):
+        for typ, value, rank in THRESHOLDS:
+            for mode in MODES:
+                for neg in NEG_RULES:
+                    ids[(k, typ, value, rank, mode, neg)] = con(f"fc-{n}-s{k}", typ, value, mode, neg, rank, k=k)
+        con(f"fc-{n}-s{k}", "proportional", "0.1", "weighted", "keep", mask=atlas.mask, k=k)
+        con(f"sc-{n}-s{k}", "proportional", "0.1", "weighted", "keep", k=k)
+        con(f"sc-{n}-s{k}", "absolute", "0.5", "binary", "keep", k=k)
+
+    def meas(k, graphs_b, graphs_w):
+        for typ, value in graphs_b:
+            measures.append({"graph": {"construct": ids[(k, typ, value, None, "binary", "keep")]},
+                             "measures": BINARY_MEASURES})
+        for typ, value in graphs_w:
+            measures.append({"graph": {"construct": ids[(k, typ, value, None, "weighted", "keep")]},
+                             "measures": WEIGHTED_MEASURES})
+
+    for k in profile.measure_subjects:
+        meas(k, BINARY_GRAPHS, WEIGHTED_GRAPHS)
+    for k in profile.light_measure_subjects:
+        meas(k, BINARY_GRAPHS[:1], WEIGHTED_GRAPHS[:1])
+    for i, rec in enumerate(measures, 1):
+        rec["case"] = f"g2t-{n}-measure-{i:04d}"
+
+    # Refusal inputs (G2-DESIGN section 2): NaN and Inf input, a mask of the wrong length, an out-of-range value.
+    bad = list(fc[1])
+    setp(bad, n, 0, 1, float("nan"))
+    matrices[f"fc-{n}-nan"] = mat(bad, n)
+    bad = list(fc[1])
+    setp(bad, n, 0, 1, float("inf"))
+    matrices[f"fc-{n}-inf"] = mat(bad, n)
+    con(f"fc-{n}-nan", "proportional", "0.1", "weighted", "keep", k=1)
+    con(f"fc-{n}-inf", "absolute", "0.25", "binary", "keep", k=1)
+    con(f"fc-{n}-s1", "proportional", "0.1", "weighted", "keep", mask=atlas.mask[:-1], k=1)
+    con(f"fc-{n}-s1", "proportional", "1.5", "weighted", "keep", k=1)
+
+    # Python-side graphs (not GraphVar constructions) for the randomisers and M76/M77.
+    graphs = {kind: top_fraction(fc[1], n, 10, 100, kind) for kind in ("bin", "wei", "sig")}
+    for kind, W in graphs.items():
+        assert has_disjoint_pair(W, n), (n, kind)
+    names = {"bin": f"g-{n}-s1", "wei": f"w-{n}-s1", "sig": f"sg-{n}-s1"}
+    matrices[names["bin"]] = mat(graphs["bin"], n)
+    matrices[names["wei"]] = mat(graphs["wei"], n)
+    cmeasures.append({"case": f"g2t-{n}-cmeasure-0001", "graph": {"matrix": names["bin"]}, "measures": ["M76"]})
+    cmeasures.append({"case": f"g2t-{n}-cmeasure-0002", "graph": {"matrix": names["wei"]}, "measures": ["M77"]})
+
+    nm_graphs = [{"name": names[kind], "dir": False, "n": n, "W": [hx(v) for v in graphs[kind]]}
+                 for kind in ("bin", "wei", "sig")]
+    it, R = profile.iterations, profile.randoms
+    nm_calls = []
+
+    def call(fn, g, args):
+        for _ in range(R):
+            nm_calls.append({"case": f"g2t-{n}-nm-{len(nm_calls) + 1:04d}-{fn}-{g}", "fn": fn, "graph": g,
+                             "args": args, "seed": call_seed()})
+
+    for kind in ("bin", "wei"):
+        g = names[kind]
+        call("randmio_und", g, [it])
+        call("randmio_und_connected", g, [it])
+        call("randomizer_bin_und", g, [it])
+        call("small_world_propensity", g, [])
+        call("small_world_propensity", g, ["bin"])
+        call("smallworldness", g, [R, it])
+    for kind in ("bin", "wei", "sig"):
+        call("randmio_und_signed", names[kind], [it])
+        call("null_model_und_sign", names[kind], [it])
+    nm = {"graphs": nm_graphs, "calls": nm_calls, "rng": {"randperm_k": [], "randperm": [], "randi": [], "rand": []}}
+
+    nm4 = {
+        "sum3": [{"case": f"g2t-{n}-sum3-{n}x{n}x{profile.sum3_cohort}", "a": n, "b": n, "c": profile.sum3_cohort,
+                  "seed": call_seed(), "kind": "gen"}],
+        "graphs": nm_graphs[:2],
+        "sw": [{"case": f"g2t-{n}-sw-{names[kind]}", "graph": names[kind], "src": "nm4", "nr": R, "iter": it,
+                "seed": call_seed()} for kind in ("bin", "wei")],
+        "swpa": [],
+        "shuffle": [{"case": f"g2t-{n}-shuffle-fc-{n}-s1", "n": n, "R": [hx(v) for v in fc[1]], "seed": call_seed()}],
+    }
+    return {"matrices.json": matrices, "construct.json": construct, "measures.json": measures,
+            "cmeasures.json": cmeasures, "nm.json": nm, "nm4.json": nm4}
+
+
+def write_kit(seed, profile_name, out):
+    profile = PROFILES[profile_name]
+    if os.path.lexists(out):
+        raise SystemExit(f"make_input: {out} exists; refusing")
+    os.makedirs(out)
+    lines = []
+    for n in ATLASES:
+        folder = os.path.join(out, f"n{n}")
+        os.makedirs(folder)
+        for name, obj in atlas_kit(seed, profile, n).items():
+            data = json.dumps(obj, separators=(",", ":"), allow_nan=False).encode()
+            with open(os.path.join(folder, name), "wb") as f:
+                f.write(data)
+            lines.append(f"{hashlib.sha256(data).hexdigest()}  n{n}/{name}")
+    with open(os.path.join(out, "MANIFEST.txt"), "w") as f:
+        f.write("\n".join(sorted(lines, key=lambda l: l.split("  ")[1])) + "\n")
+
+
+def main(argv):
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--seed", type=int, required=True)
+    p.add_argument("--profile", choices=sorted(PROFILES), required=True)
+    p.add_argument("--out", required=True)
+    args = p.parse_args(argv[1:])
+    if not 0 <= args.seed < (1 << 63):
+        raise SystemExit("make_input: seed must be in [0, 2^63)")
+    write_kit(args.seed, args.profile, args.out)
+    print(f"make_input: profile {args.profile} written to {args.out}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
