@@ -448,5 +448,139 @@ class Kit(unittest.TestCase):
         self.assertIn("exists; refusing", proc.stderr)
 
 
+class G2Profile(unittest.TestCase):
+    """The G2 firstblind profile. The checks run on MINI, the g2 profile with fewer subjects and R = 2 (same switches),
+    so they take seconds; the g2 profile's own sizes are checked as constants."""
+
+    MINI = mi.Profile(subjects=2, standard_subjects=2, measure_subjects=(1, 2, 3, 4), light_measure_subjects=(),
+                      null_subjects=(1, 2), randoms=2, iterations=5, sum3_cohorts=(2, 24), prefix="g2", swp="menu",
+                      observed=True)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        out = pathlib.Path(cls.tmp.name) / "mini"
+        with mock.patch.dict(mi.PROFILES, {"g2mini": cls.MINI}):
+            mi.write_kit(SEED, "g2mini", str(out))
+        cls.a = tree(out)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def load(self, n, path):
+        return json.loads(self.a[f"n{n}/{path}"])
+
+    def test_g2_profile_is_the_ruled_design(self):
+        p = mi.PROFILES["g2"]
+        self.assertEqual((p.prefix, p.subjects, p.standard_subjects), ("g2", 6, 18))   # 24 subjects per atlas
+        self.assertEqual(p.measure_subjects, tuple(range(1, 25)))                      # every measure, every subject
+        self.assertEqual((p.light_measure_subjects, p.null_subjects), ((), tuple(range(1, 7))))  # Q3 = A
+        self.assertEqual((p.randoms, p.iterations), (mi.G2_RANDOMS, mi.G2_ITERATIONS))
+        self.assertIn("chosen, not GraphVar's menu default", mi.G2_VALUES_NOTE)
+        self.assertEqual(p.sum3_cohorts, (mi.G2_RANDOMS, 24))
+        self.assertEqual((p.swp, p.observed), ("menu", True))
+        self.assertIn("49430668312", mi.OBSERVED_IN)
+        self.assertEqual(len(mi.STANDARD), len(mi.BINARY_GRAPHS) + len(mi.WEIGHTED_GRAPHS))
+        # The smoke's switches are unchanged (its kit bytes are pinned by firstblind/g2-timing/MANIFEST.txt).
+        s = mi.PROFILES["smoke"]
+        self.assertEqual((s.prefix, s.standard_subjects, s.null_subjects, s.swp, s.observed, s.sum3_cohorts),
+                         ("g2t", 0, (1,), "both", False, (24,)))
+        # G2's seed is chosen at the freeze: nothing in this folder holds one.
+        self.assertFalse(any(f.name.upper().startswith("SEED") for f in HERE.iterdir()))
+
+    def test_constructions_cross_standard_and_refusal_inputs(self):
+        for n in mi.ATLASES:
+            con = self.load(n, "base/construct.json")
+            mats = self.load(n, "base/matrices.json")
+            per_cross = len(mi.THRESHOLDS) * len(mi.MODES) * len(mi.NEG_RULES) + 3   # + mask + 2 structural
+            self.assertEqual(len(con), 2 * per_cross + 2 * len(mi.STANDARD) + 4)
+            self.assertTrue(all(c["case"].startswith(f"g2-{n}-construct-") for c in con))
+            std = [c for c in con if c["matrix"] in (f"fc_{n}_s3", f"fc_{n}_s4")]
+            self.assertEqual(sorted((c["type"], c["value"], c["mode"]) for c in std),
+                             sorted([tuple(s) for s in mi.STANDARD] * 2))
+            self.assertTrue(all(c["neg_rule"] == "keep" and c["mask"] is None for c in std))
+            self.assertIn(f"sc_{n}_s2", mats)
+            self.assertNotIn(f"sc_{n}_s3", mats)          # standard subjects have no structural matrix
+            for k in (3, 4):
+                self.assertIn(f"pv_{n}_s{k}", mats)       # significance 0.05 needs it
+
+    def test_every_subject_runs_every_measure_graph(self):
+        for n in mi.ATLASES:
+            con = {c["case"]: c for c in self.load(n, "base/construct.json")}
+            seen = []
+            for folder in ("mb", "mw", "mwd"):
+                for rec in self.load(n, f"{folder}/measures.json"):
+                    c = con[rec["graph"]["construct"]]
+                    seen.append((c["matrix"], c["type"], c["value"], c["mode"]))
+                    self.assertTrue(rec["case"].startswith(f"g2-{n}-measure-"))
+            want = [(f"fc_{n}_s{k}", t, v, m) for k in range(1, 5) for t, v, m in mi.STANDARD]
+            self.assertEqual(sorted(seen), sorted(want))
+
+    def test_null_models_per_subject_with_swp_as_the_menu_pairs_it(self):
+        R, it = self.MINI.randoms, self.MINI.iterations
+        for n in mi.ATLASES:
+            nm = self.load(n, "base/nm.json")
+            self.assertEqual([g["name"] for g in nm["graphs"]],
+                             [f"{p}_{n}_s{k}" for k in (1, 2) for p in ("g", "w", "sg")])
+            calls = nm["calls"]
+            self.assertNotIn("small_world_propensity", {c["fn"] for c in calls})
+            per_subject = 2 * (3 * R + 1) + 3 * 2 * R
+            self.assertEqual(len(calls), 2 * per_subject)
+            sw = [c for c in calls if c["fn"] == "smallworldness"]
+            self.assertEqual(sorted(c["graph"] for c in sw), sorted(f"{p}_{n}_s{k}" for k in (1, 2) for p in "gw"))
+            self.assertTrue(all(c["args"] == [R, it] for c in sw))   # one call per graph: it builds R networks
+            for fn in ("randmio_und", "randmio_und_connected", "randomizer_bin_und"):
+                self.assertEqual(sum(c["fn"] == fn for c in calls), 2 * 2 * R)
+            nm2 = self.load(n, "nm2/nm.json")
+            self.assertEqual(sorted((c["graph"], tuple(c["args"])) for c in nm2["calls"]),
+                             sorted([(f"g_{n}_s{k}", ("bin",)) for k in (1, 2)] + [(f"w_{n}_s{k}", ()) for k in (1, 2)]))
+            self.assertEqual([g["name"] for g in nm2["graphs"]], [f"{p}_{n}_s{k}" for k in (1, 2) for p in "gw"])
+            seeds = [c["seed"] for c in calls + nm2["calls"]]
+            self.assertEqual(len(seeds), len(set(seeds)))
+            nm4 = self.load(n, "base/nm4.json")
+            self.assertEqual([c["c"] for c in nm4["sum3"]], [2, 24])
+            self.assertEqual(len(nm4["sw"]), 4)
+            self.assertTrue(all(c["nr"] == R and c["iter"] == it for c in nm4["sw"]))
+            self.assertEqual(len(nm4["shuffle"]), 1)
+            cm = self.load(n, "cm/p2c/cmeasures.json")
+            self.assertEqual([(c["graph"]["matrix"], c["measures"]) for c in cm],
+                             [(f"{p}_{n}_s{k}", [m]) for k in (1, 2) for p, m in (("g", "M76"), ("w", "M77"))])
+
+    def test_expect_registers_the_observed_shapes_not_any(self):
+        for n in mi.ATLASES:
+            e = self.load(n, "expect.json")
+            anys = [(f, k) for f, d in e.items() for k, v in d.items() if v == "ANY"]
+            self.assertEqual(anys, [])
+            con = {c["case"]: c for c in self.load(n, "base/construct.json")}
+            refusal_inputs = {k: v for k, v in e["c/construct.jsonl"].items() if isinstance(v, dict)}
+            self.assertEqual(len(refusal_inputs), 4)
+            for case, v in refusal_inputs.items():
+                self.assertEqual(v["observed_in"], mi.OBSERVED_IN)
+                if con[case]["matrix"] in (f"fc_{n}_nan", f"fc_{n}_inf"):
+                    self.assertEqual((v["expect"], v["identifier"]), ("REFUSED", mi.NON_FINITE))
+                else:
+                    self.assertEqual(v, {"expect": "RETURNED", "observed_in": mi.OBSERVED_IN})
+            self.assertEqual(e["nm/nm.jsonl"]["nm-env"], {"expect": "RETURNED", "observed_in": mi.OBSERVED_IN})
+            self.assertEqual(e["nm4/nm4.jsonl"]["nm4-env"], {"expect": "EMPTY", "observed_in": mi.OBSERVED_IN})
+            shapes = e["nm2/nm2.jsonl"]["*"]
+            self.assertEqual((shapes["expect"], shapes["observed_in"]), ("SHAPES", mi.OBSERVED_IN))
+            self.assertEqual({k: (v["expect"], v["records"]) for k, v in shapes["kinds"].items()},
+                             {"env": ("EMPTY", 1), "state": ("RETURNED", 1), "words": ("RETURNED", 1),
+                              "craft": ("RETURNED", 644), "seeds": ("RETURNED", 700), "swp": ("RETURNED", 8)})
+            self.assertEqual(len([k for k in e["nm2/nm2.jsonl"] if k != "*"]), 8)   # 4 calls x options a, b
+
+    def test_ruled_refusals_on_every_subjects_signed_graph_and_nowhere_else(self):
+        for n in mi.ATLASES:
+            e = self.load(n, "expect.json")
+            refused = [(f, k) for f, d in e.items() for k, v in d.items()
+                       if isinstance(v, dict) and v["expect"] == "REFUSED" and "ruling" in v]
+            self.assertTrue(all(f == "mwd/measures.jsonl" for f, _ in refused))
+            self.assertEqual(len(refused), 4 * len(mi.NEGATIVE_WEIGHT_RULINGS))   # 4 subjects' unthresholded graphs
+            for f, k in refused:
+                self.assertEqual(e[f][k]["identifier"], mi.NEGATIVE_WEIGHTS)
+                self.assertEqual(e[f][k]["ruling"], mi.NEGATIVE_WEIGHT_RULINGS[k.rsplit("/", 1)[1]])
+
+
 if __name__ == "__main__":
     unittest.main()
