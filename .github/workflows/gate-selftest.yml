@@ -1,8 +1,8 @@
 name: Gate self-test (no MATLAB)
 # Checks the gate itself on every pull request and push to main: the pins file, the vendored CPM gate files,
 # the CPU guard, the binary-pin enforcement, the probe and wrapper-target verdicts on fake libraries, the CPM
-# wrapper-target suite, the shape of every workflow, and the G2 input generator (firstblind/g2). It never installs
-# or runs MATLAB.
+# wrapper-target suite, the shape of every workflow, the G2 input generator and the G2 firstblind tools
+# (firstblind/g2). It never installs or runs MATLAB.
 on:
   pull_request:
   push:
@@ -33,6 +33,19 @@ jobs:
         run: python3 -I -B firstblind/g2/test_make_input.py -v
       - name: G2 timing smoke kit (committed manifest = what the committed seed generates; workflow steps = g2_step.m)
         run: python3 -I -B firstblind/g2-timing/test_timing_kit.py -v
+      - name: G2 firstblind (words, outcomes, workflow shape; the committed SMOKE digest is what its seed generates)
+        run: |
+          set -euo pipefail
+          python3 -I -B firstblind/g2/test_words.py -v
+          python3 -I -B firstblind/g2/test_outcomes.py -v > /dev/null
+          python3 -I -B firstblind/g2/test_workflow.py -v
+          kit="$RUNNER_TEMP/g2-smoke-kit"
+          python3 -I -B firstblind/g2/make_input.py --seed "$(sed -n 's/^seed\t//p' firstblind/g2/SMOKE)" --profile g2 --out "$kit"
+          python3 -I -B firstblind/g2/words.py kit-txt firstblind/g2/SMOKE "$kit" "$RUNNER_TEMP/kit.txt"
+          cat "$RUNNER_TEMP/kit.txt"
+          mkdir -p "$RUNNER_TEMP/g2-empty"
+          python3 -I -B firstblind/g2/outcomes.py "$kit" "$RUNNER_TEMP/g2-empty" "$RUNNER_TEMP/g2-oc" > /dev/null
+          rm -rf "${RUNNER_TEMP:?}/g2-smoke-kit"
       - name: CPM wrapper-target suite on the vendored reader and C (byte for byte)
         # The suite needs Python 3.12 (an f-string form 3.10 rejects); ubuntu-22.04 has 3.10. The reader it tests is
         # 3.10-clean: the gate imports it on both images, and test_gate.py exercises it on both.
