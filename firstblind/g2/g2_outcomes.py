@@ -1,6 +1,6 @@
 """Each case's outcome in a G2 firstblind (or kit smoke) draw. Python 3 stdlib; python3 -I -B.
 
-usage: outcomes.py KIT RESULTS OUT
+usage: g2_outcomes.py KIT RESULTS OUT
   KIT      the generated g2 kit (n<n>/expect.json is read)
   RESULTS  the clean run's tree (n<n>/<step>/<file>)
   OUT      results/session: writes OUT/timing/outcomes.tsv, OUT/timing/nm2_records.tsv and

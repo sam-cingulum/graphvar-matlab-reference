@@ -17,7 +17,7 @@ name: "G2 GRAPH FIRSTBLIND (kit smoke or holdout): paired clean/probed sessions 
 #
 # A draw's record (draw-<os>-<draw>-a<attempt>) holds the CPU refusal, or the gate's and the pair gate's verdicts,
 # kit.txt (kit, seed, MANIFEST digest), words/manifest.tsv (sha256, bytes, path of every clean-run file), the timing
-# and each case's outcome (firstblind/g2/outcomes.py, judged by the run verdict against the kit's expect.json).
+# and each case's outcome (firstblind/g2/g2_outcomes.py, judged by the run verdict against the kit's expect.json).
 # Its words are words-<os>-<draw>-a<attempt>-<k>, k = 1..K (firstblind/g2/words.py pack). The run verdict
 # (gate/run_verdict.py) and words.py check-sizes (every words archive at most 1.5 GB, parts 1..K with no gap) judge
 # the run here; the scoring verdict is the private scorer's.
@@ -64,7 +64,7 @@ jobs:
           esac
           [ -f "$file" ] || { echo "$file is not committed: no $KIT_INPUT run" >&2; exit 1; }
           python3 -I -B firstblind/g2/test_words.py
-          python3 -I -B firstblind/g2/test_outcomes.py > /dev/null
+          python3 -I -B firstblind/g2/test_g2_outcomes.py > /dev/null
           python3 -I -B firstblind/g2/words.py plan "$KIT_INPUT" "$file" | tee -a "$GITHUB_OUTPUT"
   reference:
     needs: plan
@@ -121,7 +121,7 @@ jobs:
           cat results/session/kit.txt
           echo "G2_KIT=$kit" >> "$GITHUB_ENV"
           sha256sum "$file" firstblind/g2/g2_step.m firstblind/g2/words.py firstblind/g2/make_input.py \
-            firstblind/g2/nm2_battery2_input.json firstblind/g2/outcomes.py firstblind/g2-timing/outcomes.py drivers/ref_phase1.m drivers/ref_nm.m \
+            firstblind/g2/nm2_battery2_input.json firstblind/g2/g2_outcomes.py firstblind/g2-timing/outcomes.py drivers/ref_phase1.m drivers/ref_nm.m \
             drivers/ref_nm4.m drivers/ref_nm2.m drivers/nm_apsp_a.m drivers/nm_apsp_b.m drivers/nm_split_local.m \
             | tee results/session/inputs_sha256.txt
       - name: Fetch and verify GraphVar 2.03a (this repository's mirror, then NITRC; pinned sha256; never committed)
@@ -366,7 +366,7 @@ jobs:
             results/session/words/manifest.tsv
       # Each case's outcome (RETURNED, REFUSED, ...) from its own record, judged against the kit's expect.json by the
       # run verdict (--outcomes). The large battery outputs go only into the words archives.
-      - name: Case outcomes and timing (firstblind/g2/outcomes.py)
+      - name: Case outcomes and timing (firstblind/g2/g2_outcomes.py)
         if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
         run: |
           mkdir -p results/session/timing
@@ -374,7 +374,7 @@ jobs:
           cat results/session/timing/clean.tsv results/session/timing/probed.tsv
           tree=results/session/pair/clean_run
           [ -d "$tree" ] || tree=results/g2
-          python3 -I -B firstblind/g2/outcomes.py "$G2_KIT" "$tree" results/session
+          python3 -I -B firstblind/g2/g2_outcomes.py "$G2_KIT" "$tree" results/session
           (cd "$tree" 2>/dev/null && find . -type f -printf '%s\t%P\n' | LC_ALL=C sort -k2) > results/session/timing/outputs.tsv || true
       - name: Upload (gate, pair and timing records; not the battery outputs)
         if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome != 'skipped' }}

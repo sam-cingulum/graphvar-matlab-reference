@@ -37,14 +37,14 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I -B firstblind/g2/test_words.py -v
-          python3 -I -B firstblind/g2/test_outcomes.py -v > /dev/null
+          python3 -I -B firstblind/g2/test_g2_outcomes.py -v > /dev/null
           python3 -I -B firstblind/g2/test_workflow.py -v
           kit="$RUNNER_TEMP/g2-smoke-kit"
           python3 -I -B firstblind/g2/make_input.py --seed "$(sed -n 's/^seed\t//p' firstblind/g2/SMOKE)" --profile g2 --out "$kit"
           python3 -I -B firstblind/g2/words.py kit-txt firstblind/g2/SMOKE "$kit" "$RUNNER_TEMP/kit.txt"
           cat "$RUNNER_TEMP/kit.txt"
           mkdir -p "$RUNNER_TEMP/g2-empty"
-          python3 -I -B firstblind/g2/outcomes.py "$kit" "$RUNNER_TEMP/g2-empty" "$RUNNER_TEMP/g2-oc" > /dev/null
+          python3 -I -B firstblind/g2/g2_outcomes.py "$kit" "$RUNNER_TEMP/g2-empty" "$RUNNER_TEMP/g2-oc" > /dev/null
           rm -rf "${RUNNER_TEMP:?}/g2-smoke-kit"
       - name: CPM wrapper-target suite on the vendored reader and C (byte for byte)
         # The suite needs Python 3.12 (an f-string form 3.10 rejects); ubuntu-22.04 has 3.10. The reader it tests is

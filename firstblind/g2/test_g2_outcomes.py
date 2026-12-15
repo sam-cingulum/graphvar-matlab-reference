@@ -1,4 +1,4 @@
-"""Tests of firstblind/g2/outcomes.py (fabricated records only). Python 3 stdlib; python3 -I -B firstblind/g2/test_outcomes.py"""
+"""Tests of firstblind/g2/g2_outcomes.py (fabricated records only). Python 3 stdlib; python3 -I -B firstblind/g2/test_g2_outcomes.py"""
 import json
 import os
 import pathlib
@@ -10,7 +10,7 @@ import unittest
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 sys.path.insert(0, str(HERE))
-import outcomes  # noqa: E402
+import g2_outcomes as outcomes  # noqa: E402
 
 sys.path.insert(0, str(REPO / "gate"))
 import run_verdict  # noqa: E402
