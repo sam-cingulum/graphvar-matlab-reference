@@ -45,6 +45,14 @@ class WorkflowShape(unittest.TestCase):
             self.assertIn(f"fromJSON(steps.pack.outputs.parts) >= {k} }}}}", self.text)
         self.assertNotRegex(self.text, r"name: (draw|words)-[^\n]*\n[^\n]*\n[^\n]*retention-days: [0-8]?[0-9]\n")
 
+    def test_the_reference_job_refuses_a_rerun_before_anything_else(self):
+        steps = self.text.split("    name: reference (${{ matrix.os }}, ${{ matrix.draw }})\n", 1)[1].split("    steps:\n", 1)[1]
+        first = re.search(r"      - (name|uses|id): ([^\n]*)\n(?:        [^\n]*\n)*", steps)[0]
+        self.assertIn('name: Attempt 1 only (never a rerun)', first)
+        self.assertIn('run: test "$GITHUB_RUN_ATTEMPT" = 1\n', first)
+        self.assertNotIn("if:", first)
+        self.assertLess(steps.index("GITHUB_RUN_ATTEMPT"), steps.index("name: Approved CPU only"))
+
     def test_the_draw_record_holds_only_what_the_verdict_and_the_scorer_read(self):
         record = self.text.split("- name: Draw record", 1)[1].split("if-no-files-found", 1)[0]
         paths = re.findall(r"results/session/([a-z0-9_/]+\.(?:txt|tsv))\n", record)

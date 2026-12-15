@@ -77,6 +77,10 @@ jobs:
     env:
       KIT_KIND: ${{ needs.plan.outputs.kind }}
     steps:
+      # Attempt 1 only, as in the CPM kits: the scorer refuses any other attempt, and this stops a rerun before it
+      # spends hours of MATLAB.
+      - name: Attempt 1 only (never a rerun)
+        run: test "$GITHUB_RUN_ATTEMPT" = 1
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
