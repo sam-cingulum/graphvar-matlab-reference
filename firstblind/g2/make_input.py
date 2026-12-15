@@ -16,7 +16,19 @@ major. Every other number in a case file is an integer; no JSON float is ever wr
 The seed is a required argument and nothing here defaults it. The G2 timing smoke's seed is committed with its kit
 (firstblind/g2-timing/SEED). G2's own seed is chosen at its freeze and appears nowhere before it.
 
-Usage: python3 -I -B make_input.py --seed N --profile smoke --out DIR
+Usage: python3 -I -B make_input.py --seed N --profile smoke|g2 --out DIR
+
+Profiles. "smoke" is the G2 timing smoke's kit (case ids g2t-*; its bytes are pinned by firstblind/g2-timing/
+MANIFEST.txt and must never move). "g2" is the G2 firstblind's kit (case ids g2-*), G2-DESIGN section 2 with the
+lead's rulings of 15 Dec:
+  - 24 subjects per atlas. Subjects 1-6 get the full construction cross and the null models; subjects 7-24 the 7
+    STANDARD settings (the graphs their measures run on). All 24 run every measure on all 7 measure graphs.
+  - null models per subject 1-6, on g_/w_/sg_<n>_s<k>: each randomiser R times, smallworldness once per graph (it
+    builds its own R networks), small-world propensity as GraphVar's menu pairs it (the 'bin' form on the binary
+    graph, the weighted form on the weighted graph) through ref_nm2, M76/M77 on each subject's g_/w_.
+  - R and the iteration count are G2_RANDOMS and G2_ITERATIONS: chosen, not GraphVar's menu defaults (section 8 Q2).
+  - expect.json registers the shapes the disclosed timing smoke showed (OBSERVED_IN) where the smoke kit says ANY.
+G2's seed is chosen at the freeze. Its kit smoke runs the g2 profile on a separate, disclosed smoke seed.
 
 Writes, for each atlas n in (379, 268), kit folders under DIR/n<n>/, one per kind of step, so each step's cost
 can be timed on its own:
@@ -67,6 +79,12 @@ can be timed on its own:
                             Both must return.
            *                nm2: every other record ref_nm2 writes (its env, state, words, craft and seeds parts) is
                             ANY, recorded per record and counted per kind, not judged (lead ruling, 15 Dec).
+         The g2 profile (observed=True) has no ANY. Lead ruling 4 (15 Dec) registers the timing smoke's shapes,
+         each value tagged {"observed_in": OBSERVED_IN}: the NaN and Inf inputs {"expect": "REFUSED", "identifier":
+         "GV:construct:nonFinite"}, the short mask and the value 1.5 {"expect": "RETURNED"}, nm-env RETURNED, nm4-env
+         EMPTY, and nm2's "*" = {"expect": "SHAPES", "kinds": {kind: {"expect", "records"}}}: per atlas and per run,
+         env 1 EMPTY, state 1, words 1, craft 644, seeds 700, swp 2 per call. Shapes only, never values. If the spec
+         side's answer later differs, that is a stop for the lead, never an edit of a frozen kit.
 and DIR/MANIFEST.txt: "<sha256>  <path>" for every file above, sorted by path.
 
 The graphs in nm.json, nm4.json and cm/ are thresholded here, in Python (top fraction of pairs by |r|,
@@ -108,6 +126,11 @@ NEG_RULES = ("keep", "absolute", "zero")
 # Graph settings measures run on (G2-DESIGN section 2).
 BINARY_GRAPHS = [("proportional", "0.1"), ("proportional", "0.2"), ("significance", "0.05")]
 WEIGHTED_GRAPHS = [("proportional", "0.1"), ("proportional", "0.3"), ("absolute", "0.25"), ("none", None)]
+# The standard settings of G2's subjects 7-24 (profile standard_subjects): exactly the 7 graphs their measures run on,
+# negative rule keep. G2-DESIGN said "5 standard settings" before the measure graphs were fixed; a measures case names
+# its graph by construction case id, so each of the 7 must be a construction case.
+STANDARD = [(typ, value, "binary") for typ, value in BINARY_GRAPHS] + \
+           [(typ, value, "weighted") for typ, value in WEIGHTED_GRAPHS]
 # Densities whose cut gets a planted tie group (numerator, denominator).
 TIE_DENSITIES = ((5, 100), (10, 100), (20, 100), (30, 100))
 # The case-record files each step writes into results/g2t/n<n>/<step>/ (the names the drivers wrote in run
@@ -140,25 +163,65 @@ WILDCARD = "*"
 ENV_RECORDS = {"nm": "nm-env", "nm4": "nm4-env"}
 NM4_CASE_LISTS = ("sum3", "sw", "swpa", "shuffle")
 
+# What a profile with observed=True registers instead of ANY (lead ruling 4, 15 Dec): the shapes the disclosed timing
+# smoke showed, in every one of its 18 approved draws, both runs and both atlases. A different shape later is a STOP
+# to the lead, never a quiet edit of a frozen kit.
+OBSERVED_ENV = {"nm": "RETURNED", "nm4": "EMPTY"}
+NON_FINITE = "GV:construct:nonFinite"   # the NaN and the Inf input; the short mask and the value 1.5 RETURNED
+# ref_nm2's records per run, per kind (it writes no "part" on its small-world propensity records, which are keyed
+# <call>#<option> instead). craft, seeds, env, state and words come from nm2/nm2.json, which is battery 2's input
+# verbatim, so their counts do not depend on the calls.
+NM2_KINDS = {"env": ("EMPTY", 1), "state": ("RETURNED", 1), "words": ("RETURNED", 1), "craft": ("RETURNED", 644),
+             "seeds": ("RETURNED", 700)}
+
 
 class Profile:
-    """How much of everything to generate. Only the timing smoke exists before G2's freeze; G2's own cohort sizes
-    are set from the smoke's numbers (G2-DESIGN section 2, ruling 7)."""
+    """How much of everything to generate. The timing smoke's sizes are fixed by its committed kit (its bytes must not
+    move); G2's are set from the smoke's numbers (G2-DESIGN section 2, ruling 7; Q3 = A, 15 Dec)."""
 
-    def __init__(self, subjects, measure_subjects, light_measure_subjects, randoms, iterations, sum3_cohort):
+    def __init__(self, subjects, measure_subjects, light_measure_subjects, randoms, iterations, sum3_cohorts,
+                 prefix="g2t", standard_subjects=0, null_subjects=(1,), swp="both", observed=False):
+        self.prefix = prefix                                  # case id prefix
         self.subjects = subjects                              # per atlas; every one gets the full construction cross
+        self.standard_subjects = standard_subjects            # after those: the standard settings only (STANDARD)
         self.measure_subjects = measure_subjects              # every measure on every graph setting
         self.light_measure_subjects = light_measure_subjects  # every measure on proportional 0.1 only
+        self.null_subjects = null_subjects                    # subjects whose graphs get the null models
         self.randoms = randoms                                # random networks per null-model call (R)
-        self.iterations = iterations                          # rewiring iterations (placeholder; G2-DESIGN Q2)
-        self.sum3_cohort = sum3_cohort                        # third dimension of the normalisation case
+        self.iterations = iterations                          # rewiring iterations (G2-DESIGN section 8 Q2)
+        self.sum3_cohorts = sum3_cohorts                      # third dimensions of the normalisation cases
+        # "both": every small_world_propensity call on both graphs, weighted and 'bin' (the smoke's 4 per atlas).
+        # "menu": as GraphVar's menu pairs them (graphvar-spec P2-05 section 3): small_world_propensity_bin on the
+        # binary graph, small_world_propensity on the weighted graph, once per null-model subject.
+        self.swp = swp
+        # True: expect.json registers the shapes observed in the disclosed timing smoke (OBSERVED_IN) where the
+        # outcome is not ours to decide, instead of ANY (lead ruling 4, 15 Dec).
+        self.observed = observed
 
+
+# G2's R and iteration count. GraphVar 2.03a's menu defaults are not in the spec (G2-DESIGN section 8 Q2, relayed to
+# the spec side on 15 Dec). Until they are, these are CHOSEN, NOT GraphVar's menu defaults (lead ruling, 15 Dec): the
+# kit, the forecast and MATLAB all take them from here, so every word comparison stays exact, but G2 does not claim to
+# test GraphVar's defaults. An answer that arrives after the freeze goes to a follow-up battery, never into this kit.
+G2_RANDOMS = 5
+G2_ITERATIONS = 5
+G2_VALUES_NOTE = "R and randomIterations: chosen, not GraphVar's menu default (G2-DESIGN section 8 Q2 open)"
+# Where the registered shapes come from (lead ruling 4, 15 Dec). Shapes only: kinds, counts, outcomes and
+# identifiers. Never a value.
+OBSERVED_IN = "observed in disclosed timing smoke 49430668312 (main 30e8ecaf, PASS, 18 approved draws)"
 
 PROFILES = {
     # G2 TIMING SMOKE: not a firstblind, not scored. 2 subjects per atlas: subject 1 runs every measure on every
     # graph setting, subject 2 on proportional 0.1 only (a second subject's cost, for the spread). R = 1.
     "smoke": Profile(subjects=2, measure_subjects=(1,), light_measure_subjects=(2,), randoms=1, iterations=5,
-                     sum3_cohort=24),
+                     sum3_cohorts=(24,)),
+    # G2 FIRSTBLIND (G2-DESIGN section 2 with the lead's Q3 = A conditions, 15 Dec): 24 subjects per atlas. Subjects
+    # 1-6 get the full construction cross and the null models; 7-24 the standard settings. All 24 run every measure
+    # on every measure graph. Its seed is chosen at the freeze and is committed nowhere before it; its kit smoke runs
+    # this profile on a separate, disclosed smoke seed.
+    "g2": Profile(subjects=6, standard_subjects=18, measure_subjects=tuple(range(1, 25)), light_measure_subjects=(),
+                  null_subjects=tuple(range(1, 7)), randoms=G2_RANDOMS, iterations=G2_ITERATIONS,
+                  sum3_cohorts=(G2_RANDOMS, 24), prefix="g2", swp="menu", observed=True),
 }
 
 
@@ -383,15 +446,19 @@ def atlas_kit(seed, profile, n):
     call_seed = lambda: 1 + calls.below((1 << 31) - 1)
     matrices, construct, cmeasures, refusals = {}, [], [], set()
     fc = {}
-    for k in range(1, profile.subjects + 1):
+    P = profile.prefix
+    cross = range(1, profile.subjects + 1)
+    standard = range(profile.subjects + 1, profile.subjects + profile.standard_subjects + 1)
+    for k in [*cross, *standard]:
         W = plant_fc(seed, atlas, k, correlation(time_series(seed, atlas, k)))
         fc[k] = W
         matrices[f"fc_{n}_s{k}"] = mat(W, n)
         matrices[f"pv_{n}_s{k}"] = mat(pvalues(seed, n, k), n)
-        matrices[f"sc_{n}_s{k}"] = mat(counts(seed, n, k), n)
+        if k in cross:    # the structural matrix is used by the full cross only
+            matrices[f"sc_{n}_s{k}"] = mat(counts(seed, n, k), n)
 
     def con(matrix, typ, value, mode, neg, rank=None, mask=None, k=None, refusal=False):
-        rec = {"case": f"g2t-{n}-construct-{len(construct) + 1:04d}", "matrix": matrix, "type": typ, "value": value,
+        rec = {"case": f"{P}-{n}-construct-{len(construct) + 1:04d}", "matrix": matrix, "type": typ, "value": value,
                "mode": mode, "neg_rule": neg, "mask": mask,
                "pvalues": f"pv_{n}_s{k}" if typ == "significance" and k is not None else None}
         if rank is not None:
@@ -410,6 +477,9 @@ def atlas_kit(seed, profile, n):
         con(f"fc_{n}_s{k}", "proportional", "0.1", "weighted", "keep", mask=atlas.mask, k=k)
         con(f"sc_{n}_s{k}", "proportional", "0.1", "weighted", "keep", k=k)
         con(f"sc_{n}_s{k}", "absolute", "0.5", "binary", "keep", k=k)
+    for k in standard:
+        for typ, value, mode in STANDARD:
+            ids[(k, typ, value, None, mode, "keep")] = con(f"fc_{n}_s{k}", typ, value, mode, "keep", k=k)
 
     folders = {"mb": [], "mw": [], "mwd": []}
 
@@ -429,7 +499,7 @@ def atlas_kit(seed, profile, n):
     for name in ("mb", "mw", "mwd"):
         for rec in folders[name]:
             i += 1
-            rec["case"] = f"g2t-{n}-measure-{i:04d}"
+            rec["case"] = f"{P}-{n}-measure-{i:04d}"
 
     # Refusal inputs (G2-DESIGN section 2): NaN and Inf input, a mask of the wrong length, an out-of-range value.
     bad = list(fc[1])
@@ -443,54 +513,67 @@ def atlas_kit(seed, profile, n):
     con(f"fc_{n}_s1", "proportional", "0.1", "weighted", "keep", mask=atlas.mask[:-1], k=1, refusal=True)
     con(f"fc_{n}_s1", "proportional", "1.5", "weighted", "keep", k=1, refusal=True)
 
-    # Python-side graphs (not GraphVar constructions) for the randomisers and M76/M77.
-    graphs = {kind: top_fraction(fc[1], n, 10, 100, kind) for kind in ("bin", "wei", "sig")}
-    for kind, W in graphs.items():
-        assert has_disjoint_pair(W, n), (n, kind)
-    names = {"bin": f"g_{n}_s1", "wei": f"w_{n}_s1", "sig": f"sg_{n}_s1"}
-    matrices[names["bin"]] = mat(graphs["bin"], n)
-    matrices[names["wei"]] = mat(graphs["wei"], n)
-    cmeasures.append({"case": f"g2t-{n}-cmeasure-0001", "graph": {"matrix": names["bin"]}, "measures": ["M76"]})
-    cmeasures.append({"case": f"g2t-{n}-cmeasure-0002", "graph": {"matrix": names["wei"]}, "measures": ["M77"]})
+    # Python-side graphs (not GraphVar constructions) for the randomisers and M76/M77: per null-model subject k,
+    # g_/w_/sg_<n>_s<k> (binary, weighted, signed; top 10% of pairs by |r|).
+    names, nm_graphs = {}, []
+    for k in profile.null_subjects:
+        graphs = {kind: top_fraction(fc[k], n, 10, 100, kind) for kind in ("bin", "wei", "sig")}
+        for kind, W in graphs.items():
+            assert has_disjoint_pair(W, n), (n, k, kind)
+        names[k] = {"bin": f"g_{n}_s{k}", "wei": f"w_{n}_s{k}", "sig": f"sg_{n}_s{k}"}
+        matrices[names[k]["bin"]] = mat(graphs["bin"], n)
+        matrices[names[k]["wei"]] = mat(graphs["wei"], n)
+        nm_graphs += [{"name": names[k][kind], "dir": False, "n": n, "W": [hx(v) for v in graphs[kind]]}
+                      for kind in ("bin", "wei", "sig")]
+    for k in profile.null_subjects:
+        for kind, m in (("bin", "M76"), ("wei", "M77")):
+            cmeasures.append({"case": f"{P}-{n}-cmeasure-{len(cmeasures) + 1:04d}",
+                              "graph": {"matrix": names[k][kind]}, "measures": [m]})
+    unsigned = [g for g in nm_graphs if not g["name"].startswith("sg_")]   # g_/w_ of every null-model subject
 
-    nm_graphs = [{"name": names[kind], "dir": False, "n": n, "W": [hx(v) for v in graphs[kind]]}
-                 for kind in ("bin", "wei", "sig")]
     it, R = profile.iterations, profile.randoms
     nm_calls = []
 
-    def call(fn, g, args):
-        for _ in range(R):
-            nm_calls.append({"case": f"g2t-{n}-nm-{len(nm_calls) + 1:04d}-{fn}-{g}", "fn": fn, "graph": g,
+    def call(fn, g, args, reps=R):
+        for _ in range(reps):
+            nm_calls.append({"case": f"{P}-{n}-nm-{len(nm_calls) + 1:04d}-{fn}-{g}", "fn": fn, "graph": g,
                              "args": args, "seed": call_seed()})
 
-    for kind in ("bin", "wei"):
-        g = names[kind]
-        call("randmio_und", g, [it])
-        call("randmio_und_connected", g, [it])
-        call("randomizer_bin_und", g, [it])
-        call("small_world_propensity", g, [])
-        call("small_world_propensity", g, ["bin"])
-        call("smallworldness", g, [R, it])
-    for kind in ("bin", "wei", "sig"):
-        call("randmio_und_signed", names[kind], [it])
-        call("null_model_und_sign", names[kind], [it])
+    for k in profile.null_subjects:
+        for kind in ("bin", "wei"):
+            g = names[k][kind]
+            call("randmio_und", g, [it])
+            call("randmio_und_connected", g, [it])
+            call("randomizer_bin_und", g, [it])
+            if profile.swp == "both":
+                call("small_world_propensity", g, [], reps=1)
+                call("small_world_propensity", g, ["bin"], reps=1)
+            else:   # "menu": small_world_propensity_bin on the binary graph, the weighted one on the weighted graph
+                call("small_world_propensity", g, ["bin"] if kind == "bin" else [], reps=1)
+            # smallworldness builds its own R random networks: one call per graph, not R calls.
+            call("smallworldness", g, [R, it], reps=1)
+        for kind in ("bin", "wei", "sig"):
+            call("randmio_und_signed", names[k][kind], [it])
+            call("null_model_und_sign", names[k][kind], [it])
     # small_world_propensity moves to nm2 (ref_nm2), keeping its seed; the other calls keep their ids and seeds.
     swp = [c for c in nm_calls if c["fn"] == "small_world_propensity"]
     nm_calls = [c for c in nm_calls if c["fn"] != "small_world_propensity"]
     for i, c in enumerate(swp, 1):
-        c["case"] = f"g2t-{n}-nm2-{i:04d}-{c['fn']}-{c['graph']}"
+        c["case"] = f"{P}-{n}-nm2-{i:04d}-{c['fn']}-{c['graph']}"
     rng = {"randperm_k": [], "randperm": [], "randi": [], "rand": []}
     nm = {"graphs": nm_graphs, "calls": nm_calls, "rng": rng}
-    nm2_nm = {"graphs": nm_graphs[:2], "calls": swp, "rng": rng}
+    nm2_nm = {"graphs": unsigned, "calls": swp, "rng": rng}
 
+    sum3 = [{"case": f"{P}-{n}-sum3-{n}x{n}x{c}", "a": n, "b": n, "c": c, "seed": call_seed(), "kind": "gen"}
+            for c in profile.sum3_cohorts]
+    sw = [{"case": f"{P}-{n}-sw-{names[k][kind]}", "graph": names[k][kind], "src": "nm4", "nr": R, "iter": it,
+           "seed": call_seed()} for k in profile.null_subjects for kind in ("bin", "wei")]
     nm4 = {
-        "sum3": [{"case": f"g2t-{n}-sum3-{n}x{n}x{profile.sum3_cohort}", "a": n, "b": n, "c": profile.sum3_cohort,
-                  "seed": call_seed(), "kind": "gen"}],
-        "graphs": nm_graphs[:2],
-        "sw": [{"case": f"g2t-{n}-sw-{names[kind]}", "graph": names[kind], "src": "nm4", "nr": R, "iter": it,
-                "seed": call_seed()} for kind in ("bin", "wei")],
+        "sum3": sum3,
+        "graphs": unsigned,
+        "sw": sw,
         "swpa": [],
-        "shuffle": [{"case": f"g2t-{n}-shuffle-fc_{n}_s1", "n": n, "R": [hx(v) for v in fc[1]], "seed": call_seed()}],
+        "shuffle": [{"case": f"{P}-{n}-shuffle-fc_{n}_s1", "n": n, "R": [hx(v) for v in fc[1]], "seed": call_seed()}],
     }
     kit = {"base": {"matrices.json": matrices, "construct.json": construct, "nm.json": nm, "nm4.json": nm4},
            "nm2": {"nm.json": nm2_nm, "nm2.json": nm2_input()}}
@@ -498,9 +581,10 @@ def atlas_kit(seed, profile, n):
         kit[name] = subset(matrices, construct, folders[name])
     # M76/M77 in ref-p2c.yml's tree (see the module docstring). phase1/construct.json holds one ordinary
     # construction so that no file of the tree is empty; cmeasures.json does not use it.
-    cm_graphs = {names["bin"]: matrices[names["bin"]], names["wei"]: matrices[names["wei"]]}
+    cm_graphs = {names[k][kind]: matrices[names[k][kind]] for k in profile.null_subjects for kind in ("bin", "wei")}
+    first = profile.null_subjects[0]
     kit["cm/phase1"] = {"matrices.json": cm_graphs, "construct.json": [
-        {"case": f"g2t-{n}-cm-phase1-0001", "matrix": names["wei"], "type": "proportional", "value": "0.1",
+        {"case": f"{P}-{n}-cm-phase1-0001", "matrix": names[first]["wei"], "type": "proportional", "value": "0.1",
          "mode": "weighted", "neg_rule": "keep", "mask": None, "pvalues": None}]}
     kit["cm/p103"] = {"matrices.json": cm_graphs}
     kit["cm/p2c"] = {"matrices.json": cm_graphs, "cmeasures.json": cmeasures}
@@ -520,17 +604,34 @@ def atlas_kit(seed, profile, n):
     assert all(len(v) == len(set(v)) for v in cases.values())
     expect = {key: {c: "ANY" if c in anys else "RETURNED" for c in cases[key]} for key in sorted(cases)}
     expect["nm2/nm2.jsonl"][WILDCARD] = "ANY"
+    if profile.observed:
+        # Lead ruling 4 (15 Dec): register the disclosed timing smoke's shapes in place of ANY. Shapes only.
+        by_case = {c["case"]: c for c in construct}
+        for case in refusals:
+            non_finite = by_case[case]["matrix"] in (f"fc_{n}_nan", f"fc_{n}_inf")
+            expect["c/construct.jsonl"][case] = {"expect": "REFUSED", "identifier": NON_FINITE, "observed_in": OBSERVED_IN} \
+                if non_finite else {"expect": "RETURNED", "observed_in": OBSERVED_IN}
+        for step, env in ENV_RECORDS.items():
+            expect[f"{step}/{step}.jsonl"][env] = {"expect": OBSERVED_ENV[step], "observed_in": OBSERVED_IN}
+        kinds = {kind: {"expect": o, "records": c} for kind, (o, c) in NM2_KINDS.items()}
+        kinds["swp"] = {"expect": "RETURNED", "records": len(cases["nm2/nm2.jsonl"])}
+        expect["nm2/nm2.jsonl"][WILDCARD] = {"expect": "SHAPES", "kinds": kinds, "observed_in": OBSERVED_IN,
+                                             "note": "per atlas and per run; the swp count is 2 options per call"}
     # One key per measure of every measures case. The ruled refusals apply where the graph has a negative weight:
-    # mwd's (type none, neg_rule keep), built from fc_<n>_s1, which has negative off-diagonal entries (asserted).
-    signed = any(fc[1][i + j * n] < 0.0 for i, j in upper_pairs(n))
-    assert signed
+    # mwd's (type none, neg_rule keep), built from a subject's fc, which has negative off-diagonal entries (asserted).
+    by_id = {c["case"]: c for c in construct}
+    signed = {}
     for key, records in (("cm/measures.jsonl", cmeasures),
                          *((f"{name}/measures.jsonl", kit[name]["measures.json"]) for name in ("mb", "mw", "mwd"))):
-        by_id = {c["case"]: c for c in construct}
         for rec in records:
+            graph = by_id.get(rec["graph"].get("construct"))
+            if key == "mwd/measures.jsonl":
+                k = int(graph["matrix"].rsplit("_s", 1)[1])
+                if k not in signed:
+                    signed[k] = any(fc[k][i + j * n] < 0.0 for i, j in upper_pairs(n))
+                    assert signed[k], (n, k)
             for m in rec["measures"]:
-                negative = key == "mwd/measures.jsonl" and signed and \
-                    by_id[rec["graph"]["construct"]]["neg_rule"] == "keep" and m in NEGATIVE_WEIGHT_RULINGS
+                negative = key == "mwd/measures.jsonl" and graph["neg_rule"] == "keep" and m in NEGATIVE_WEIGHT_RULINGS
                 expect[key][f"{rec['case']}/{m}"] = {"expect": "REFUSED", "identifier": NEGATIVE_WEIGHTS,
                                                      "ruling": NEGATIVE_WEIGHT_RULINGS[m]} if negative else "RETURNED"
     assert sorted(MEASURE_FILES) == sorted(k for k in expect if k.endswith("/measures.jsonl"))
