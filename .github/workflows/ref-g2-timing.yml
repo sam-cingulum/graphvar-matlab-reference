@@ -13,6 +13,8 @@ name: "G2 TIMING SMOKE (not a firstblind, not scored): paired clean/probed sessi
 # slowest), each with its own timeout, so one slow family cannot hide the others' numbers. A clean step that fails or
 # times out does not stop the clean run's later steps (their times are still wanted); the probed run then does not
 # start and the pair verdict fails, which the run verdict reports.
+# Small-world propensity runs in its own step, nm2 (drivers/ref_nm2.m, options a and b; b = distance_wei is the ruled
+# reference, graphvar-spec DEVIATIONS 33): battery 1's ref_nm cannot run it on R2026b (run 49420451585).
 # A time only counts if the call returned words: g2_step.m fails a step whose ref_phase1 call returned nothing, and
 # the run verdict judges every case's outcome (RETURNED, REFUSED, ...) read from its own record against the kit's
 # expect.json (--outcomes). The small case-record files themselves are in each draw record.
@@ -117,7 +119,9 @@ jobs:
           (cd "$kit" && sha256sum -c --quiet MANIFEST.txt)
           echo "G2T_KIT=$kit" >> "$GITHUB_ENV"
           sha256sum firstblind/g2-timing/SEED firstblind/g2-timing/MANIFEST.txt firstblind/g2-timing/g2_step.m \
-            firstblind/g2-timing/outcomes.py firstblind/g2/make_input.py drivers/ref_phase1.m drivers/ref_nm.m drivers/ref_nm4.m \
+            firstblind/g2-timing/outcomes.py firstblind/g2-timing/watch_nm2.sh firstblind/g2/make_input.py \
+            firstblind/g2/nm2_battery2_input.json drivers/ref_phase1.m drivers/ref_nm.m drivers/ref_nm4.m drivers/ref_nm2.m \
+            drivers/nm_apsp_a.m drivers/nm_apsp_b.m drivers/nm_split_local.m \
             | tee results/session/inputs_sha256.txt
       - name: Fetch and verify GraphVar 2.03a (this repository's mirror, then NITRC; pinned sha256; never committed)
         if: ${{ steps.cpu.outputs.approved == 'true' }}
@@ -139,6 +143,18 @@ jobs:
         run: >-
           python3 -I gate/pair_gate.py begin-clean results/session/pair results/g2t results/session/gate
           "${{ matrix.os }}" "${{ matrix.draw }}" "$G2T_KIT" drivers gate tools firstblind "$RUNNER_TEMP/bct" "$RUNNER_TEMP/gv"
+      # ref_nm2 writes no per-record time and its source is not read, so a watcher beside MATLAB logs the two nm2.jsonl
+      # files' sizes every 0.5 s (it only stats them); outcomes.py turns that into each small-world propensity record's
+      # write time per option (timing/nm2_records.tsv). Stopped by its own PID before the outcomes step.
+      - name: "nm2 record clock: start the watcher (firstblind/g2-timing/watch_nm2.sh)"
+        if: ${{ steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          mkdir -p results/session/timing
+          nohup firstblind/g2-timing/watch_nm2.sh results/session/timing/nm2_watch.tsv \
+            results/g2t/n268/nm2/nm2.jsonl results/g2t/n379/nm2/nm2.jsonl > /dev/null 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/nm2_watch.pid"
+          echo "watcher pid $(cat "$RUNNER_TEMP/nm2_watch.pid")"
       - name: "Clean run: c_268 (n=268 construction cross)"
         if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
         timeout-minutes: 15
@@ -175,6 +191,12 @@ jobs:
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_clean('results/session/pair/clean', 'nm4_268', @() g2_step('clean', 'nm4_268'))
+      - name: "Clean run: nm2_268 (n=268 small-world propensity, options a and b, on ref_nm2; battery 2's randperm records)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 40
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_clean('results/session/pair/clean', 'nm2_268', @() g2_step('clean', 'nm2_268'))
       - name: "Clean run: c_379 (n=379 construction cross)"
         if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
         timeout-minutes: 15
@@ -211,6 +233,12 @@ jobs:
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_clean('results/session/pair/clean', 'nm4_379', @() g2_step('clean', 'nm4_379'))
+      - name: "Clean run: nm2_379 (n=379 small-world propensity, options a and b, on ref_nm2; battery 2's randperm records)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 40
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_clean('results/session/pair/clean', 'nm2_379', @() g2_step('clean', 'nm2_379'))
       - name: "Clean run: mwd_268 (n=268 weighted measures, unthresholded graph)"
         if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
         timeout-minutes: 45
@@ -263,6 +291,12 @@ jobs:
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_probed('results/session/pair/probed', 'nm4_268', @() g2_step('probed', 'nm4_268'))
+      - name: "Probed run: nm2_268 (n=268 small-world propensity, options a and b, on ref_nm2; battery 2's randperm records)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 40
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_probed('results/session/pair/probed', 'nm2_268', @() g2_step('probed', 'nm2_268'))
       - name: "Probed run: c_379 (n=379 construction cross)"
         if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
         timeout-minutes: 15
@@ -299,6 +333,12 @@ jobs:
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_probed('results/session/pair/probed', 'nm4_379', @() g2_step('probed', 'nm4_379'))
+      - name: "Probed run: nm2_379 (n=379 small-world propensity, options a and b, on ref_nm2; battery 2's randperm records)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 40
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('firstblind/g2-timing'); graph_session_probed('results/session/pair/probed', 'nm2_379', @() g2_step('probed', 'nm2_379'))
       - name: "Probed run: mwd_268 (n=268 weighted measures, unthresholded graph)"
         if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
         timeout-minutes: 45
@@ -329,8 +369,9 @@ jobs:
       - name: Case outcomes, small case records, output sizes and digests (the large battery outputs are not uploaded)
         if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
         run: |
+          if [ -f "$RUNNER_TEMP/nm2_watch.pid" ]; then kill "$(cat "$RUNNER_TEMP/nm2_watch.pid")" || true; fi
           mkdir -p results/session/timing
-          touch results/session/timing/clean.tsv results/session/timing/probed.tsv
+          touch results/session/timing/clean.tsv results/session/timing/probed.tsv results/session/timing/nm2_watch.tsv
           if [ -d results/g2t ]; then
             (cd results/g2t && find . -type f -printf '%s\t%P\n' | LC_ALL=C sort -k2) > results/session/timing/outputs.tsv
             (cd results/g2t && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum) > results/session/timing/outputs_sha256.txt
@@ -368,6 +409,7 @@ jobs:
             results/session/timing/probed.tsv
             results/session/timing/outputs.tsv
             results/session/timing/outcomes.tsv
+            results/session/timing/nm2_records.tsv
             results/session/outputs/n268/c/construct.txt
             results/session/outputs/n268/mb/construct.txt
             results/session/outputs/n268/mb/measures.txt
@@ -427,7 +469,7 @@ jobs:
           "G2 timing smoke (not scored)" --require gate/gate_close.txt=GRAPH_GATE_PASS
           --require pair/side_effects.txt=NO_OBSERVED_WORD_EFFECT --member pair/pair_verdict.txt
           --member timing/clean.tsv --member timing/probed.tsv --member timing/outputs.tsv
-          --outcomes timing/outcomes.tsv
+          --outcomes timing/outcomes.tsv --member timing/nm2_records.tsv
           --member outputs/n268/c/construct.txt --member outputs/n268/mb/construct.txt
           --member outputs/n268/mb/measures.txt --member outputs/n268/mw/construct.txt
           --member outputs/n268/mw/measures.txt --member outputs/n268/mwd/construct.txt

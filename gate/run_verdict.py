@@ -14,7 +14,8 @@ usage:
 --outcomes names a case-outcome table every approved-CPU draw must carry (firstblind/g2-timing/outcomes.py writes
 it: a header, then one line per case: atlas, step, file, case, expect, outcome, words, identifier, message). The
 draw FAILS if the table is missing or malformed, or if any case's outcome is MISSING, UNEXPECTED, DUPLICATE or
-UNREADABLE, or is not RETURNED where the kit expects RETURNED. The summary counts the outcomes per atlas, step and
+UNREADABLE, or is not RETURNED where the kit expects RETURNED, or is not REFUSED with exactly the identifier where
+the kit expects a ruled refusal (expect REFUSED:<identifier>). The summary counts the outcomes per atlas, step and
 file over all approved draws and lists the distinct refusals, so no refused case can pass as a timing.
 
 Each draw uploads a record `draw-<os>-<draw>-a<attempt>`: cpu.txt plus refused.txt (a refused CPU), or cpu.txt plus
@@ -44,14 +45,15 @@ sys.dont_write_bytecode = True
 HEX = re.compile(r"[0-9a-f]{64}")
 DRAW_RECORD = re.compile(r"draw-(ubuntu-[0-9]{2}\.[0-9]{2})-([1-9][0-9]{0,2})-a([1-9][0-9]*)")
 JOB = re.compile(r"reference \((ubuntu-[0-9]{2}\.[0-9]{2}), ([1-9][0-9]{0,2})\)")
-MAX_ARCHIVE = 1 << 20
-MAX_MEMBER = 1 << 20
+MAX_ARCHIVE = 4 << 20
+MAX_MEMBER = 4 << 20
 BASE_MEMBERS = ("cpu.txt", "refused.txt")
 DEFAULT_REQUIRE = (("gate/gate_close.txt", "GRAPH_GATE_PASS"),)
 MEMBER_NAME = re.compile(r"[a-z0-9_]+(/[a-z0-9_]+)*\.(txt|tsv)")
 OUTCOME_HEADER = "atlas\tstep\tfile\tcase\texpect\toutcome\twords\tidentifier\tmessage"
 OUTCOMES = ("RETURNED", "REFUSED", "EMPTY", "UNREADABLE", "MISSING", "UNEXPECTED", "DUPLICATE")
 OUTCOME_FIELD = re.compile(r"[A-Za-z0-9_.:-]+")
+RULED_REFUSAL = re.compile(r"REFUSED:[A-Za-z0-9_.:-]+")   # a ruled refusal: must refuse with exactly this identifier
 
 
 class VerdictError(Exception):
@@ -136,24 +138,34 @@ def read_outcomes(data):
         atlas, step, file, case, expect, outcome, words, identifier, message = fields
         require(all(OUTCOME_FIELD.fullmatch(f) for f in (atlas, step, file)) and case.strip() == case != "",
                 f"line {number}: malformed names")
-        require(expect in ("RETURNED", "ANY", "-") and outcome in OUTCOMES and re.fullmatch("[0-9]+", words),
-                f"line {number}: malformed expect, outcome or words")
+        require((expect in ("RETURNED", "ANY", "-") or RULED_REFUSAL.fullmatch(expect)) and outcome in OUTCOMES
+                and re.fullmatch("[0-9]+", words), f"line {number}: malformed expect, outcome or words")
         rows.append((atlas, step, file, case, expect, outcome, identifier, message))
-        if outcome in ("MISSING", "UNEXPECTED", "DUPLICATE", "UNREADABLE") or (expect == "RETURNED" and outcome != "RETURNED"):
+        ruled = expect.startswith("REFUSED:")
+        if outcome in ("MISSING", "UNEXPECTED", "DUPLICATE", "UNREADABLE") or (expect == "RETURNED" and outcome != "RETURNED") \
+                or (ruled and (outcome != "REFUSED" or identifier != expect[len("REFUSED:"):])):
             why = f"{outcome}" + (f" {identifier}" if identifier else "") + (f": {message[:120]}" if message else "")
             bad.append(f"n{atlas} {step}/{file} {case} {why}")
     return rows, bad
 
 
 def outcome_summary(tables):
-    """Markdown: outcome counts per (atlas, step, file) over all approved draws, then the distinct refusals."""
+    """Markdown: outcome counts per (atlas, step, file) over all approved draws, then the distinct refusals: by
+    identifier and message, except ruled refusals (expect REFUSED:<identifier>), which are counted by identifier with
+    one example message."""
     counts = collections.defaultdict(collections.Counter)
     refusals = collections.Counter()
+    examples = {}
     for rows in tables:
         for atlas, step, file, case, expect, outcome, identifier, message in rows:
             counts[(atlas, step, file)][outcome] += 1
             if outcome == "REFUSED":
-                refusals[(atlas, step, file, identifier, message[:160])] += 1
+                if expect.startswith("REFUSED:"):
+                    key = (atlas, step, file, identifier, "ruled refusal")
+                    examples.setdefault(key, message[:120])
+                else:
+                    key = (atlas, step, file, identifier, message[:160])
+                refusals[key] += 1
     out = ["", f"### Case outcomes ({len(tables)} approved draw(s) with an outcome table)", "",
            "| Atlas | Step | File | " + " | ".join(OUTCOMES) + " |", "|---|---|---|" + "---|" * len(OUTCOMES)]
     for key in sorted(counts):
@@ -163,6 +175,8 @@ def outcome_summary(tables):
                 "| Atlas | Step | File | Identifier | Message | Cases |", "|---|---|---|---|---|---|"]
         for (atlas, step, file, identifier, message), n in sorted(refusals.items())[:40]:
             cell = lambda t: (t or "-").replace("|", "\\|")
+            example = examples.get((atlas, step, file, identifier, message))
+            message = f"{message}, e.g. {example}" if example is not None else message
             out.append(f"| {atlas} | {step} | {file} | {cell(identifier)} | {cell(message)} | {n} |")
         if len(refusals) > 40:
             out.append(f"| ... | | | {len(refusals) - 40} more | | |")
