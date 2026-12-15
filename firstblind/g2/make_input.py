@@ -25,8 +25,20 @@ can be timed on its own:
                          the Python-side graphs g_/w_<n>_s1, and the refusal inputs.
          construct.json  [{"case", "matrix", "type", "value", "mode", "neg_rule", "mask", "pvalues"[, "rank"]}]
                          (the G1 kit schema; ref_phase1 mode 'construct'): the full construction cross.
-         nm.json         {"graphs", "calls", "rng"} (drivers/ref_nm.m's schema).
+         nm.json         {"graphs", "calls", "rng"} (drivers/ref_nm.m's schema): every null-model call except
+                         small_world_propensity, which battery 1's ref_nm cannot run on R2026b (graphallshortestpaths is
+                         gone; run 49420451585 refused all 4 per atlas with MATLAB:UndefinedFunction). Case ids keep the
+                         numbers they had when they also held those 4 calls, so every other call keeps its id and seed.
          nm4.json        {"sum3", "graphs", "sw", "swpa", "shuffle"} (drivers/ref_nm4.m's schema).
+  nm2/   drivers/ref_nm2.m's folder, laid out as ref-nm2.yml and ref-nm3.yml lay out theirs (the driver reads the
+         two files of the folder it is given):
+           nm.json   battery 1's schema with the same top-level keys as base/nm.json: the two graphs g_/w_<n>_s1 and
+                     only the 4 small_world_propensity calls, with the seeds they had in base/ (lead ruling, 15 Dec).
+                     ref_nm2 runs each under option a (MATLAB distances) and option b (BCT distance_wei, the ruled
+                     reference, graphvar-spec DEVIATIONS 33).
+           nm2.json  graphvar-spec reference/nm/inputs/nm2.json VERBATIM (battery 2's craft, words and seeds;
+                     committed as firstblind/g2/nm2_battery2_input.json, sha256 NM2_INPUT_SHA256). This one file is not
+                     written by this generator and holds JSON floats: every one is an exact k * 2^-27.
   mb/    binary measures; mw/ weighted measures on sparse graphs; mwd/ weighted measures on the unthresholded
          ('none') graph. Each holds matrices.json and construct.json with exactly the matrices and constructions
          its cases use (same case ids as base/), and measures.json:
@@ -40,17 +52,31 @@ can be timed on its own:
            p103/matrices.json                           the two graphs g_/w_<n>_s1
            p2c/matrices.json                            the two graphs (ref-p2c puts its P2-02 graphs here)
            p2c/cmeasures.json                           [{"case", "graph": {"matrix": name}, "measures": ["M76"]|["M77"]}]
-  expect.json  {"<step>/<file>": {case: "RETURNED" | "ANY"}} for every case-record file in STEP_FILES: what each
-         case must do. Drivers never read it; firstblind/g2-timing/outcomes.py does. "ANY" only for the deliberate
-         refusal inputs (NaN, Inf, a short mask, a value of 1.5), whose outcome is GraphVar's to decide, and for the
-         null-model drivers' environment records (ENV_RECORDS), which are not cases. nm/nm.jsonl lists every
-         nm.json call and nm4/nm4.jsonl every nm4.json sum3/sw/swpa/shuffle case.
+  expect.json  {"<step>/<file>": {key: expectation}} for every case-record file in STEP_FILES: what each case must
+         do. Drivers never read it; firstblind/g2-timing/outcomes.py does. An expectation is "RETURNED", "ANY", or a
+         ruled refusal {"expect": "REFUSED", "identifier": ..., "ruling": ...}. Keys:
+           <case>           the case record. "ANY" only for the deliberate refusal inputs (NaN, Inf, a short mask, a
+                            value of 1.5), whose outcome is GraphVar's to decide, and for the null-model drivers'
+                            environment records (ENV_RECORDS), which are not cases. nm/nm.jsonl lists every nm.json
+                            call and nm4/nm4.jsonl every nm4.json sum3/sw/swpa/shuffle case.
+           <case>/<measure> one measure of a measures case (mb, mw, mwd, cm): judged on its own, since a record that
+                            returned can still hold refused measures. RETURNED, except the ruled refusals: on the
+                            unthresholded signed graph (mwd, neg_rule keep) the 24 measures of NEGATIVE_WEIGHT_RULINGS
+                            refuse with GV:measure:negativeWeights (graphvar-spec DEVIATIONS 18 and 22).
+           <call>#<option>  nm2: the small-world propensity record of nm2/nm.json's call <call> under option a or b.
+                            Both must return.
+           *                nm2: every other record ref_nm2 writes (its env, state, words, craft and seeds parts) is
+                            ANY, recorded per record and counted per kind, not judged (lead ruling, 15 Dec).
 and DIR/MANIFEST.txt: "<sha256>  <path>" for every file above, sorted by path.
 
 The graphs in nm.json, nm4.json and cm/ are thresholded here, in Python (top fraction of pairs by |r|,
 ties broken by position). They are NOT GraphVar constructions: they only give the randomisers and M76/M77 graphs of
 the right size and density, which is all a timing smoke needs. Whether G2 itself can feed construction outputs to
 the null-model modes is a question for the spec side (G2-DESIGN section 8, Q1).
+
+ref_nm2's input contract is learnt black-box in the timing smoke (lead ruling Q1, 15 Dec; tools/gen_nm2.py and
+drivers/*.m are source-side and are not read): nm2/nm.json mirrors battery 1's keys, nm2/nm2.json is battery 2's
+input verbatim, and outcomes.py records every record ref_nm2 writes, per kind, so the run shows the shapes.
 """
 import argparse
 import functools
@@ -88,7 +114,25 @@ TIE_DENSITIES = ((5, 100), (10, 100), (20, 100), (30, 100))
 # 49406141318 and, for p2cmeasures, in ref-p2c.yml). Every case in them is judged against expect.json.
 STEP_FILES = (("c", "construct.jsonl"), ("mb", "construct.jsonl"), ("mb", "measures.jsonl"),
               ("mw", "construct.jsonl"), ("mw", "measures.jsonl"), ("mwd", "construct.jsonl"),
-              ("mwd", "measures.jsonl"), ("cm", "measures.jsonl"), ("nm", "nm.jsonl"), ("nm4", "nm4.jsonl"))
+              ("mwd", "measures.jsonl"), ("cm", "measures.jsonl"), ("nm", "nm.jsonl"), ("nm4", "nm4.jsonl"),
+              ("nm2", "nm2.jsonl"))
+# The measures files: judged per measure as well as per record (lead ruling Q2, 15 Dec).
+MEASURE_FILES = ("mb/measures.jsonl", "mw/measures.jsonl", "mwd/measures.jsonl", "cm/measures.jsonl")
+# Ruled refusals of measures on a graph with a negative weight (graphvar-spec DEVIATIONS 18 and 22, Sam's rulings of
+# 27 Nov): measure -> ruling. Every one of them is a weighted measure; the kit's only weighted graph with negative
+# weights is mwd's (type none, neg_rule keep: W is the signed correlation matrix, P1-01 section 4).
+NEGATIVE_WEIGHTS = "GV:measure:negativeWeights"
+NEGATIVE_WEIGHT_RULINGS = {
+    **{f"M{i:02d}": "graphvar-spec DEVIATIONS 18 (Sam 27 Nov): paths, efficiency, rich club and betweenness refuse "
+                    "negative weights" for i in list(range(43, 53)) + list(range(58, 62))},
+    **{f"M{i:02d}": "graphvar-spec DEVIATIONS 22 (Sam 27 Nov): M65-M74 refuse negative weights" for i in range(65, 75)},
+}
+# nm2: battery 2's published reference input, copied verbatim (lead ruling Q1 (b), 15 Dec), and its sha256 as
+# graphvar-spec reference/nm/MANIFEST.txt lists it for inputs/nm2.json.
+NM2_INPUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "nm2_battery2_input.json")
+NM2_INPUT_SHA256 = "b372d90610970c27918fc41a26c70d58cdbb8f34ef1e52b2dcd8bd98e28feda7"
+SWP_OPTIONS = ("a", "b")   # ref_nm2 runs every small_world_propensity call under both (reference MANIFEST, battery 2)
+WILDCARD = "*"
 
 # The one record per file that ref_nm / ref_nm4 write besides their cases: the environment record (part "env"; see
 # graphvar-spec reference/nm/outputs/nm.jsonl and nm4.jsonl, where it is the only record without a seed). It is not a
@@ -430,7 +474,14 @@ def atlas_kit(seed, profile, n):
     for kind in ("bin", "wei", "sig"):
         call("randmio_und_signed", names[kind], [it])
         call("null_model_und_sign", names[kind], [it])
-    nm = {"graphs": nm_graphs, "calls": nm_calls, "rng": {"randperm_k": [], "randperm": [], "randi": [], "rand": []}}
+    # small_world_propensity moves to nm2 (ref_nm2), keeping its seed; the other calls keep their ids and seeds.
+    swp = [c for c in nm_calls if c["fn"] == "small_world_propensity"]
+    nm_calls = [c for c in nm_calls if c["fn"] != "small_world_propensity"]
+    for i, c in enumerate(swp, 1):
+        c["case"] = f"g2t-{n}-nm2-{i:04d}-{c['fn']}-{c['graph']}"
+    rng = {"randperm_k": [], "randperm": [], "randi": [], "rand": []}
+    nm = {"graphs": nm_graphs, "calls": nm_calls, "rng": rng}
+    nm2_nm = {"graphs": nm_graphs[:2], "calls": swp, "rng": rng}
 
     nm4 = {
         "sum3": [{"case": f"g2t-{n}-sum3-{n}x{n}x{profile.sum3_cohort}", "a": n, "b": n, "c": profile.sum3_cohort,
@@ -441,7 +492,8 @@ def atlas_kit(seed, profile, n):
         "swpa": [],
         "shuffle": [{"case": f"g2t-{n}-shuffle-fc_{n}_s1", "n": n, "R": [hx(v) for v in fc[1]], "seed": call_seed()}],
     }
-    kit = {"base": {"matrices.json": matrices, "construct.json": construct, "nm.json": nm, "nm4.json": nm4}}
+    kit = {"base": {"matrices.json": matrices, "construct.json": construct, "nm.json": nm, "nm4.json": nm4},
+           "nm2": {"nm.json": nm2_nm, "nm2.json": nm2_input()}}
     for name in ("mb", "mw", "mwd"):
         kit[name] = subset(matrices, construct, folders[name])
     # M76/M77 in ref-p2c.yml's tree (see the module docstring). phase1/construct.json holds one ordinary
@@ -462,12 +514,37 @@ def atlas_kit(seed, profile, n):
     assert all(v == [] for v in nm["rng"].values())
     cases["nm/nm.jsonl"] = [c["case"] for c in nm["calls"]] + [ENV_RECORDS["nm"]]
     cases["nm4/nm4.jsonl"] = [c["case"] for k in NM4_CASE_LISTS for c in nm4[k]] + [ENV_RECORDS["nm4"]]
+    cases["nm2/nm2.jsonl"] = [f"{c['case']}#{o}" for c in swp for o in SWP_OPTIONS]
     anys = refusals | set(ENV_RECORDS.values())
     assert sorted(cases) == sorted(f"{s}/{f}" for s, f in STEP_FILES)
     assert all(len(v) == len(set(v)) for v in cases.values())
-    kit[""] = {"expect.json": {key: {c: "ANY" if c in anys else "RETURNED" for c in cases[key]}
-                               for key in sorted(cases)}}
+    expect = {key: {c: "ANY" if c in anys else "RETURNED" for c in cases[key]} for key in sorted(cases)}
+    expect["nm2/nm2.jsonl"][WILDCARD] = "ANY"
+    # One key per measure of every measures case. The ruled refusals apply where the graph has a negative weight:
+    # mwd's (type none, neg_rule keep), built from fc_<n>_s1, which has negative off-diagonal entries (asserted).
+    signed = any(fc[1][i + j * n] < 0.0 for i, j in upper_pairs(n))
+    assert signed
+    for key, records in (("cm/measures.jsonl", cmeasures),
+                         *((f"{name}/measures.jsonl", kit[name]["measures.json"]) for name in ("mb", "mw", "mwd"))):
+        by_id = {c["case"]: c for c in construct}
+        for rec in records:
+            for m in rec["measures"]:
+                negative = key == "mwd/measures.jsonl" and signed and \
+                    by_id[rec["graph"]["construct"]]["neg_rule"] == "keep" and m in NEGATIVE_WEIGHT_RULINGS
+                expect[key][f"{rec['case']}/{m}"] = {"expect": "REFUSED", "identifier": NEGATIVE_WEIGHTS,
+                                                     "ruling": NEGATIVE_WEIGHT_RULINGS[m]} if negative else "RETURNED"
+    assert sorted(MEASURE_FILES) == sorted(k for k in expect if k.endswith("/measures.jsonl"))
+    kit[""] = {"expect.json": expect}
     return kit
+
+
+def nm2_input():
+    """Battery 2's published reference input, as bytes, verbatim; refused unless it has the published sha256."""
+    with open(NM2_INPUT, "rb") as f:
+        data = f.read()
+    if hashlib.sha256(data).hexdigest() != NM2_INPUT_SHA256:
+        raise SystemExit(f"make_input: {NM2_INPUT} is not graphvar-spec reference/nm/inputs/nm2.json")
+    return data
 
 
 def is_matlab_name(name):
@@ -501,7 +578,7 @@ def matrix_names(name, obj):
         return [c[k] for c in obj for k in ("matrix", "pvalues") if c[k] is not None]
     if name in ("measures.json", "cmeasures.json"):
         return [m["graph"]["matrix"] for m in obj if "matrix" in m["graph"]]
-    if name == "nm.json":
+    if name == "nm.json":   # base/ and nm2/
         return [g["name"] for g in obj["graphs"]] + [c["graph"] for c in obj["calls"]]
     if name == "nm4.json":
         return [g["name"] for g in obj["graphs"]] + [c["graph"] for c in obj["sw"]]
@@ -519,11 +596,13 @@ def write_kit(seed, profile_name, out):
             folder = os.path.join(out, f"n{n}", sub) if sub else os.path.join(out, f"n{n}")
             os.makedirs(folder, exist_ok=not sub)
             for name, obj in files.items():
-                names = [] if name in PYTHON_ONLY else list(object_keys(obj)) + matrix_names(name, obj)
+                # bytes = a file copied verbatim (nm2/nm2.json); its keys are checked like every other file's.
+                data = obj if isinstance(obj, bytes) else json.dumps(obj, separators=(",", ":"), allow_nan=False).encode()
+                decoded = json.loads(data) if isinstance(obj, bytes) else obj
+                names = [] if name in PYTHON_ONLY else list(object_keys(decoded)) + matrix_names(name, decoded)
                 bad = sorted({k for k in names if not is_matlab_name(k)})
                 if bad:
                     raise SystemExit(f"make_input: n{n}/{sub} {name}: not a MATLAB identifier: {bad[:5]}")
-                data = json.dumps(obj, separators=(",", ":"), allow_nan=False).encode()
                 with open(os.path.join(folder, name), "wb") as f:
                     f.write(data)
                 lines.append(f"{hashlib.sha256(data).hexdigest()}  n{n}/{sub + '/' if sub else ''}{name}")

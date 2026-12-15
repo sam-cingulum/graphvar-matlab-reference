@@ -16,13 +16,27 @@ to score or tune G2.
   and copies the small case-record files into the draw record (`outputs/n<n>/<step>/<file>.txt`). The run verdict
   judges the table (`gate/run_verdict.py --outcomes`). Run 49406141318 timed ~170-byte refusals as measures; that
   can no longer pass.
+  - Per measure (lead ruling Q2, 15 Dec): every measure of every measures case is a line of its own
+    (`measures.jsonl:measure`, `<case>/<measure>`), since a record can return while some of its measures refused and
+    the big records are only kept as a digest. The ruled refusals are in expect.json with their ruling: on mwd's
+    signed graph, the 24 measures of graphvar-spec DEVIATIONS 18 and 22 must refuse with
+    `GV:measure:negativeWeights` (written `REFUSED:GV:measure:negativeWeights`); every other measure must return.
+  - nm2 (lead ruling Q1, 15 Dec): small-world propensity runs on `drivers/ref_nm2.m`, whose input contract is learnt
+    black-box. Its folder `n<n>/nm2/` holds `nm.json` (battery 1's keys, the two graphs, the 4 calls) and `nm2.json`
+    (battery 2's published input, verbatim). Each call must return under option a and option b (`<call>#a`,
+    `<call>#b`); every other record (env, state, words, craft, seeds) is ANY, one line each under
+    `nm2.jsonl:<kind>`, so the verdict counts records per kind and the table lists every label.
+- `watch_nm2.sh`: ref_nm2 times nothing per record, so this logs the nm2.jsonl files' sizes every 0.5 s beside MATLAB
+  (it only stats them). `outcomes.py` turns the log into `timing/nm2_records.tsv`: each small-world propensity
+  record's bytes and seconds, per atlas, run and option, so the cost of option b alone is known.
 - M76/M77 (`cm`) run in ref-p2c.yml's tree, `n<n>/cm/{phase1,p103,p2c}`: run 49406141318 showed `p2cmeasures`
   reading `<folder>/../p103/../phase1/matrices.json`, which the old kit did not have.
 - Workflow: `.github/workflows/ref-g2-timing.yml` (dispatch only), gated and paired exactly as a G2 shard will be.
 
 Per atlas (n = 268 and 379): 130 constructions, 9 measure cases (338 measure calls: subject 1 on every graph
-setting, subject 2 on proportional 0.1 only), M76 + M77, 18 null-model calls (R = 1) and 2 smallworldness cases,
-sum/mean over dim 3 at n x n x 24, one random_shuffle.
+setting, subject 2 on proportional 0.1 only), M76 + M77, 14 null-model calls (R = 1) and 2 smallworldness cases,
+sum/mean over dim 3 at n x n x 24, one random_shuffle, and 4 small-world propensity calls on ref_nm2 (each under
+options a and b) with battery 2's 1,345 randperm records.
 
 Limits:
 - The null-model and M76/M77 graphs are thresholded in Python, not built by GraphVar (G2-DESIGN section 8, Q1).

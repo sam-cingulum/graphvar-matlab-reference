@@ -12,8 +12,14 @@ function g2_step(role, step)
 %     mwd  ref_phase1 'construct' then 'g1measures' on mwd/ (weighted measures, the unthresholded graph)
 %     cm   ref_phase1 'p2cmeasures' on cm/p2c/             (M76 binary, M77 weighted; cm/ is ref-p2c.yml's tree:
 %                                                          phase1/, p103/ and p2c/ side by side)
-%     nm   ref_nm on base/nm.json                          (randomisers, small-world propensity, smallworldness)
+%     nm   ref_nm on base/nm.json                          (randomisers, smallworldness)
 %     nm4  ref_nm4 on base/nm4.json                        (sum/mean over dim 3, smallworldness, random_shuffle)
+%     nm2  ref_nm2 on nm2/ (nm.json + nm2.json)            (small-world propensity under options a and b, the
+%                                                          ruled reference being b = distance_wei, DEVIATIONS 33;
+%                                                          plus battery 2's randperm records). ref_nm2 leaves a
+%                                                          swp_local folder in its output folder; it is deleted
+%                                                          right after the call, before anything is compared,
+%                                                          hashed or uploaded, as ref-nm2.yml deletes it
 %   The measures steps run their own constructions first, into the same output folder, so they work whether
 %   g1measures builds its graphs from construct.json or reads the construct outputs; both calls are timed apart.
 %
@@ -37,7 +43,7 @@ function g2_step(role, step)
 kit = getenv('G2T_KIT');
 assert(~isempty(kit) && isfolder(kit), 'G2T:kit', 'G2T_KIT is not a folder');
 assert(any(strcmp(role, {'clean', 'probed'})), 'G2T:role', 'role must be clean or probed');
-tok = regexp(step, '^(c|mb|mw|mwd|cm|nm|nm4)_(268|379)$', 'tokens', 'once');
+tok = regexp(step, '^(c|mb|mw|mwd|cm|nm|nm4|nm2)_(268|379)$', 'tokens', 'once');
 assert(~isempty(tok), 'G2T:step', 'unknown step');
 family = tok{1};
 n = tok{2};
@@ -60,6 +66,8 @@ switch family
         calls = {'ref_nm', @() ref_nm(bct, gv, fullfile(k, 'base'), o), 'nm.jsonl'};
     case 'nm4'
         calls = {'ref_nm4', @() ref_nm4(bct, gv, fullfile(k, 'base'), o), 'nm4.jsonl'};
+    case 'nm2'
+        calls = {'ref_nm2', @() ref_nm2(bct, gv, fullfile(k, 'nm2'), o), 'nm2.jsonl'};
 end
 timing = fullfile('results', 'session', 'timing');
 if ~isfolder(timing)
@@ -75,6 +83,7 @@ for i = 1:size(calls, 1)
     fclose(fid);
     fprintf('%s\n', line);
 end
+remove_swp_local(o);
 nothing = {};
 for i = 1:size(calls, 1)
     [records, returned] = count_returned(fullfile(o, calls{i, 3}));
@@ -113,6 +122,23 @@ for i = 1:numel(lines)
         returned = returned + 1;
     end
 end
+end
+
+function remove_swp_local(o)
+% ref_nm2's scratch folder in its output folder: removed from the path if it is on it, then deleted, so that it is
+% never compared, hashed or uploaded (ref-nm2.yml: rm -rf results/nm2/swp_local before hashing). Outside the timing.
+local = fullfile(o, 'swp_local');
+if ~isfolder(local)
+    return;
+end
+full = fullfile(pwd, local);
+entries = strsplit(path, pathsep);
+on = entries(strcmp(entries, full) | startsWith(entries, [full filesep]));
+if ~isempty(on)
+    rmpath(on{:});
+end
+rmdir(local, 's');
+fprintf('G2X\tremoved %s\n', local);
 end
 
 function kb = peak_kb()

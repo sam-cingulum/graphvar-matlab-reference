@@ -29,14 +29,14 @@ f64 = lambda h: struct.unpack(">d", bytes.fromhex(h))[0]
 GOLDEN_101 = """\
 8c23509638b015728b95de00149869ecefadddd53c450e91794d1154329c0bd1  n268/base/construct.json
 bbd80a5395fdece4b116e5ed7ce6227a079a37a463dc4f2eb81c3214aa4f3de7  n268/base/matrices.json
-108532e2c8ead43b8d70bce5f66b93ae70ab5fa5bdc34149e73929df33233680  n268/base/nm.json
+eef1c5b1e92ac14adb738a8c63bf4ee9436f2a560635eade6977824e3dccfe40  n268/base/nm.json
 f167f21f675b8e0ea816342ad058c8b56aaa29fa8e6bdc607f4d34e81db4fbe2  n268/base/nm4.json
 fd0f927f331a109bb00ad7c5a41f57cc9c67b9ff5cce668ed62d0f5da284476c  n268/cm/p103/matrices.json
 ab1104f0dce5fa9beeb0fabc2819a86deadc1af445b4b1e733a7d3cda236e778  n268/cm/p2c/cmeasures.json
 fd0f927f331a109bb00ad7c5a41f57cc9c67b9ff5cce668ed62d0f5da284476c  n268/cm/p2c/matrices.json
 aef7ecbe4a5f6cf14e75d7e478d781d4797c50bb198c038f7b66c52e7247864e  n268/cm/phase1/construct.json
 fd0f927f331a109bb00ad7c5a41f57cc9c67b9ff5cce668ed62d0f5da284476c  n268/cm/phase1/matrices.json
-27328744e42d155b40c389287ca210a4aafcfbb1854d616cc3a3b4a8834b2d8d  n268/expect.json
+22031f966e0f1b441119e5ca56d5ebbb2d2bd676d16c1db5b9e5b830ee35ef56  n268/expect.json
 9911b3449d5692728710c9b0f68362fb845b6418157e5d8cb5a3dc133fef9659  n268/mb/construct.json
 ae486ef141179c87ecd48f1f7ae12cd5c7fdd1a2e044e103c2781f9a0dcf5afe  n268/mb/matrices.json
 8095a18c2e34e487a9c068506c15bd40260fd43fca88032a41d9df4540e7eb54  n268/mb/measures.json
@@ -46,16 +46,18 @@ d6e5edc4b10c7e49634cfcbe77a6e1a233ffcd4e4379c69660ed2038b48f829e  n268/mw/matric
 cd654d256dc5a5a8a35aed2752844367b21d2d5c74fde6248361c00990660b8d  n268/mwd/construct.json
 d8f41ab77e012d95029a9fb8433eb214f14a8f43d3dae94208e2ae1d06db7eec  n268/mwd/matrices.json
 3fd52e632728b87d5b1a345baa2643e3861bdc67da1c87fd47fc95683fe1454c  n268/mwd/measures.json
+040099f2d128d197689f475739f611180f312a91b7ad1aae34d42c73029e701d  n268/nm2/nm.json
+b372d90610970c27918fc41a26c70d58cdbb8f34ef1e52b2dcd8bd98e28feda7  n268/nm2/nm2.json
 cafc1df4caa0bdd5682abdab8fe11a2e15bb8b1c4fc72f3dd5c3b392755c4ef3  n379/base/construct.json
 e7f9130bcba6ca905c84389368cf834fe87bd89ab0027c65df4197cadd848e80  n379/base/matrices.json
-7c3309288795d6f3c39ccce5851571ca0a875b85b45ddd2a32909b7b984c66e9  n379/base/nm.json
+6f24298b05fa50b4b1f3551d03c713f4f0ed854f0c8f51363f20b9038799985b  n379/base/nm.json
 bbf665f2b78e00ce9bbe6a2c9d24ec04edc940277ba2c5d088ed547835841260  n379/base/nm4.json
 1ae909eae9edca46ff28ff75e1a2953508da486f1d6335a84a15adb852bf48b7  n379/cm/p103/matrices.json
 465afa2dcd864636a1f636d08531ce5f6f66de390baffe0140a3e56e14a5ec13  n379/cm/p2c/cmeasures.json
 1ae909eae9edca46ff28ff75e1a2953508da486f1d6335a84a15adb852bf48b7  n379/cm/p2c/matrices.json
 fb031faf7547019f3cf1113c26e73d6ac11b03a22140c6af1a3737f19156ebd4  n379/cm/phase1/construct.json
 1ae909eae9edca46ff28ff75e1a2953508da486f1d6335a84a15adb852bf48b7  n379/cm/phase1/matrices.json
-4d714ccc0e4bb73eb9f92a2665db048f16280dd587e809bccabbba97de9aac5b  n379/expect.json
+477394f6b3a9ec07699e5c67b57d362a8635425075f05a28460dda6189dd9e1f  n379/expect.json
 576c1f5b9dbf8cbc6455a481afb8f5db1a28e878a5097b93d2932eed49cc685a  n379/mb/construct.json
 e0d9071668eb45afdd1f9fe74e51ea016b58201bbdf658a1783f3513da38aec9  n379/mb/matrices.json
 754cfd3ce8cd31d52a2ac333962ce66d9c5c64f8317624642089d9c82224cf4f  n379/mb/measures.json
@@ -65,6 +67,8 @@ a362f4902687630d6116edb3d8b5f93f2114b1d34bc57b251dacdebcfc976690  n379/mw/matric
 bba58f3986c82b3a2d189d2a11420a65adf227c7f02efac6261812b7b086c7cc  n379/mwd/construct.json
 686313eb3c56d98ac88e896b24509c6df998093d32d10976277dea0c6fb06740  n379/mwd/matrices.json
 5b2038fe9509bd0e50cfbce00fb8646671778f86477936a3bb3b2b22ed2c590b  n379/mwd/measures.json
+528a9e8dabf1d442a0d3f7998a68074cbd8451673ee5e995ec6471ee1b808bb1  n379/nm2/nm.json
+b372d90610970c27918fc41a26c70d58cdbb8f34ef1e52b2dcd8bd98e28feda7  n379/nm2/nm2.json
 """
 
 
@@ -106,7 +110,7 @@ class Kit(unittest.TestCase):
             self.assertEqual(self.a[path], b[path], path)
             self.assertEqual(hashlib.sha256(self.a[path]).hexdigest(), hashlib.sha256(b[path]).hexdigest())
         manifest = self.a["MANIFEST.txt"].decode().splitlines()
-        self.assertEqual(len(manifest), 38)  # per atlas: base/ 4, mb/ mw/ mwd/ 3 each, cm/ 5, expect.json
+        self.assertEqual(len(manifest), 42)  # per atlas: base/ 4, mb/ mw/ mwd/ 3 each, cm/ 5, nm2/ 2, expect.json
         for line in manifest:  # the manifest names every case file with its true sha256
             digest, path = line.split("  ")
             self.assertEqual(hashlib.sha256(self.a[path]).hexdigest(), digest)
@@ -153,9 +157,33 @@ class Kit(unittest.TestCase):
             if isinstance(x, list):
                 for v in x:
                     walk(v)
+        # The one exception is nm2/nm2.json, battery 2's published input copied verbatim (lead ruling Q1 (b)): its
+        # floats were written by the spec's generator, not here, and every one is exactly k * 2^-27.
+        verbatim = {f"n{n}/nm2/nm2.json" for n in mi.ATLASES}
         for path, data in self.a.items():
-            if path.endswith(".json"):
+            if path.endswith(".json") and path not in verbatim:
                 walk(json.loads(data))
+        for path in verbatim:
+            obj = json.loads(self.a[path])
+            us = [u for part in ("craft", "words") for c in obj[part] for u in c["u"]]
+            self.assertEqual(len(us), 5609)
+            self.assertTrue(all(type(u) is float and 0.0 < u < 1.0 and (u * 2 ** 27).is_integer() for u in us))
+            self.assertTrue(all(type(x) is int for c in obj["craft"] for x in c["state"]))
+
+    def test_nm2_input_is_battery_2s_published_input_verbatim(self):
+        published = (HERE / "nm2_battery2_input.json").read_bytes()
+        self.assertEqual(hashlib.sha256(published).hexdigest(), mi.NM2_INPUT_SHA256)
+        self.assertEqual(mi.NM2_INPUT_SHA256, "b372d90610970c27918fc41a26c70d58cdbb8f34ef1e52b2dcd8bd98e28feda7")
+        for n in mi.ATLASES:
+            self.assertEqual(self.a[f"n{n}/nm2/nm2.json"], published)                        # byte for byte
+        self.assertEqual({k: len(v) for k, v in json.loads(published).items()}, {"craft": 644, "words": 1, "seeds": 700})
+        # A changed byte is refused, not written.
+        changed = self.base / "nm2_changed.json"
+        changed.write_bytes(published.replace(b'"seed": 1}', b'"seed": 2}', 1))
+        with mock.patch.object(mi, "NM2_INPUT", str(changed)):
+            with self.assertRaises(SystemExit) as cm:
+                mi.write_kit(SEED, "smoke", str(self.base / "refused_nm2"))
+        self.assertIn("is not graphvar-spec reference/nm/inputs/nm2.json", str(cm.exception))
 
     def test_golden_manifest_on_every_python(self):
         # Generated on CPython 3.14; CI runs this on 3.10 (ubuntu-22.04) and 3.12 (ubuntu-24.04), either side of
@@ -280,20 +308,62 @@ class Kit(unittest.TestCase):
             expect = json.loads(self.a[f"n{n}/expect.json"])
             self.assertEqual(sorted(expect), sorted(f"{st}/{f}" for st, f in mi.STEP_FILES))
             self.assertEqual(list(expect["c/construct.jsonl"]), [c["case"] for c in cons])
-            self.assertEqual(list(expect["cm/measures.jsonl"]), [m["case"] for m in cm])
+            records = lambda key: [k for k in expect[key] if "/" not in k]       # the per-measure keys are below
+            self.assertEqual(records("cm/measures.jsonl"), [m["case"] for m in cm])
             for folder in ("mb", "mw", "mwd"):
                 self.assertEqual(list(expect[f"{folder}/construct.jsonl"]),
                                  [c["case"] for c in self.load(n, "construct.json", folder)])
-                self.assertEqual(list(expect[f"{folder}/measures.jsonl"]),
+                self.assertEqual(records(f"{folder}/measures.jsonl"),
                                  [m["case"] for m in self.load(n, "measures.json", folder)])
             anys = sorted(c for key in expect for c, e in expect[key].items() if e == "ANY"
-                          and c not in mi.ENV_RECORDS.values())   # the null-model environment records are not cases
+                          and c not in mi.ENV_RECORDS.values()    # the null-model environment records are not cases
+                          and c != mi.WILDCARD)                   # nor are nm2's other records (asserted below)
             self.assertEqual({expect[f"{s}/{s}.jsonl"][e] for s, e in mi.ENV_RECORDS.items()}, {"ANY"})
             self.assertEqual(anys, sorted(c["case"] for c in cons if c["matrix"].endswith(("_nan", "_inf"))
                                           or (c["mask"] is not None and len(c["mask"]) != n) or c["value"] == "1.5"))
             self.assertEqual(len(anys), 4)
-            self.assertTrue(all(e in ("RETURNED", "ANY") for key in expect for e in expect[key].values()))
+            ruled = {(key, k): e for key in expect for k, e in expect[key].items() if isinstance(e, dict)}
+            self.assertTrue(all(e in ("RETURNED", "ANY") for key in expect for k, e in expect[key].items()
+                                if (key, k) not in ruled))
+            # Per measure (lead ruling Q2): one key per measure of every measures case; the only ruled refusals are
+            # the 24 negative-weight measures on mwd's signed graph, each naming its ruling.
+            for key in mi.MEASURE_FILES:
+                folder = key.split("/")[0]
+                records = cm if folder == "cm" else self.load(n, "measures.json", folder)
+                want = {f"{r['case']}/{m}" for r in records for m in r["measures"]}
+                self.assertEqual({k for k in expect[key] if "/" in k}, want, key)
+            (dense,) = self.load(n, "measures.json", "mwd")
+            self.assertEqual(sorted(k for (key, k) in ruled),
+                             sorted(f"{dense['case']}/{m}" for m in mi.NEGATIVE_WEIGHT_RULINGS))
+            self.assertEqual(len(ruled), 24)
+            self.assertEqual({key for key, _ in ruled}, {"mwd/measures.jsonl"})
+            for (key, k), e in ruled.items():
+                self.assertEqual(set(e), {"expect", "identifier", "ruling"})
+                self.assertEqual((e["expect"], e["identifier"]), ("REFUSED", "GV:measure:negativeWeights"))
+                self.assertRegex(e["ruling"], r"\Agraphvar-spec DEVIATIONS (18|22) \(Sam 27 Nov\)")
+            self.assertEqual(sorted(mi.NEGATIVE_WEIGHT_RULINGS), [f"M{i}" for i in list(range(43, 53)) +
+                                                                  list(range(58, 62)) + list(range(65, 75))])
             nm, nm4 = self.load(n, "nm.json"), self.load(n, "nm4.json")
+            # nm2 (lead ruling Q1 (a)): battery 1's keys, the two graphs, and only the 4 small_world_propensity calls,
+            # with the seeds they had in base/ before; every other base/ call keeps its id and seed.
+            nm2 = self.load(n, "nm.json", "nm2")
+            self.assertEqual(set(nm2), set(nm))
+            self.assertEqual(nm2["rng"], nm["rng"])
+            self.assertEqual(nm2["graphs"], nm["graphs"][:2])
+            self.assertEqual([(c["fn"], c["graph"], c["args"]) for c in nm2["calls"]],
+                             [("small_world_propensity", g, a) for g in (f"g_{n}_s1", f"w_{n}_s1") for a in ([], ["bin"])])
+            self.assertEqual([c["case"] for c in nm2["calls"]],
+                             [f"g2t-{n}-nm2-{i:04d}-small_world_propensity-{c['graph']}"
+                              for i, c in enumerate(nm2["calls"], 1)])
+            self.assertNotIn("small_world_propensity", {c["fn"] for c in nm["calls"]})
+            numbers = [int(c["case"].split("-")[3]) for c in nm["calls"]]
+            self.assertEqual(numbers, [i for i in range(1, 19) if i not in (4, 5, 10, 11)])
+            calls = mi.stream(SEED, "calls", n)
+            seeds = [1 + calls.below((1 << 31) - 1) for _ in range(18)]
+            self.assertEqual([c["seed"] for c in nm["calls"]], [seeds[i - 1] for i in numbers])
+            self.assertEqual([c["seed"] for c in nm2["calls"]], [seeds[i - 1] for i in (4, 5, 10, 11)])
+            self.assertEqual(expect["nm2/nm2.jsonl"], {f"{c['case']}#{o}": "RETURNED" for c in nm2["calls"]
+                                                       for o in ("a", "b")} | {"*": "ANY"})
             self.assertEqual(set(nm), {"graphs", "calls", "rng"})
             self.assertEqual(set(nm4), {"sum3", "graphs", "sw", "swpa", "shuffle"})
             names = {g["name"] for g in nm["graphs"]}
@@ -337,7 +407,7 @@ class Kit(unittest.TestCase):
                 self.assertTrue(mi.is_matlab_name(k), f"{path}: {k!r}")
                 self.assertEqual(valid_name(k), k)
             checked += len(names)
-        self.assertEqual(files, 36)
+        self.assertEqual(files, 40)
         self.assertGreater(checked, 0)
         # Matrix names stay distinct after jsondecode's renaming across each atlas's whole kit as well.
         for n in mi.ATLASES:

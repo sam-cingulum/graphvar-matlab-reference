@@ -19,7 +19,7 @@ import unittest
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 WORKFLOW = REPO / ".github" / "workflows" / "ref-g2-timing.yml"
-FAMILIES = ("c", "mb", "mw", "cm", "nm", "nm4", "mwd")
+FAMILIES = ("c", "mb", "mw", "cm", "nm", "nm4", "nm2", "mwd")
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO / "firstblind" / "g2"))
 sys.path.insert(0, str(REPO / "gate"))
@@ -38,6 +38,8 @@ import run_verdict  # noqa: E402
 #   ref_nm       tools/gen_nm.py writes <out>/nm.json
 #   ref_nm4      ref-nm4.yml generates nm.json and nm4.json into the one folder it passes (gen_nm4.py: src "nm" names
 #                a graph of nm.json)
+#   ref_nm2      ref-nm2.yml and ref-nm3.yml generate nm.json and nm2.json into the one folder they pass (graphvar-spec
+#                reference/nm/MANIFEST.txt: "The small-world propensity calls are battery 1's 38 calls (inputs/nm.json)")
 KNOWN_READS = {
     "construct": ("construct.json", "matrices.json"),
     "g1measures": ("construct.json", "matrices.json", "measures.json"),
@@ -45,14 +47,20 @@ KNOWN_READS = {
                     "../phase1/construct.json"),
     "ref_nm": ("nm.json",),
     "ref_nm4": ("nm4.json", "nm.json"),
+    "ref_nm2": ("nm.json", "nm2.json"),
 }
 # The case-record file each ref_phase1 mode writes (run 49406141318's outputs.tsv; ref-p2c.yml for p2cmeasures).
 WRITES = {"construct": "construct.jsonl", "g1measures": "measures.jsonl", "p2cmeasures": "measures.jsonl"}
 # The record file each null-model driver writes (run 49406141318's outputs.tsv; graphvar-spec reference/nm/outputs).
-NM_WRITES = {"ref_nm": "nm.jsonl", "ref_nm4": "nm4.jsonl"}
-# Cases expect.json lists per atlas (c 130, cm 2, mb/mw/mwd 4+4+1 twice, nm 18 calls + env, nm4 4 cases + env);
-# StepInputs pins it against the generated kit, the draw-record limit test uses it.
-CASES_PER_ATLAS = 130 + 2 + 9 + 9 + 19 + 5
+NM_WRITES = {"ref_nm": "nm.jsonl", "ref_nm4": "nm4.jsonl", "ref_nm2": "nm2.jsonl"}   # ref-nm2.yml hashes nm2.jsonl
+# Keys expect.json lists per atlas: records (c 130, cm 2, mb/mw/mwd 4+4+1 twice, nm 14 calls + env, nm4 4 cases + env),
+# measures (cm 2, mb 4 x 37, mw 4 x 38, mwd 38), nm2 4 calls x 2 options + the wildcard. StepInputs pins it against
+# the generated kit, the draw-record limit test uses it.
+CASES_PER_ATLAS = 130 + 2 + 9 + 9 + 15 + 5 + 2 + 4 * 37 + 4 * 38 + 38 + 9
+# Records ref_nm2 writes per atlas besides the 8 small-world propensity ones, each a wildcard line of outcomes.tsv:
+# battery 2's 644 craft + 700 seeds + 1 words, and env and state (reference/nm/MANIFEST.txt; 1,423 records in its
+# nm2.jsonl = these + 76 swp). The draw-record limit test uses it.
+NM2_OTHER_RECORDS = 644 + 700 + 1 + 2
 
 
 def step_calls():
@@ -62,7 +70,7 @@ def step_calls():
     out = {}
     for part in re.split(r"\n    case ", "\n" + block)[1:]:
         head, body = part.split("\n", 1)
-        calls = re.findall(r"'(\w+)', @\(\) (ref_phase1|ref_nm4|ref_nm)\(bct, (?:gv, )?fullfile\(k, "
+        calls = re.findall(r"'(\w+)', @\(\) (ref_phase1|ref_nm4|ref_nm2|ref_nm)\(bct, (?:gv, )?fullfile\(k, "
                            r"((?:'\w+'|family)(?:, '\w+')*)\), o(?:, '(\w+)')?\), '([\w.]*)'", body)
         assert calls, part
         for family in re.findall(r"'([a-z0-9]+)'", head):
@@ -93,8 +101,15 @@ class TimingKit(unittest.TestCase):
         self.assertEqual(clean, probed)
         self.assertEqual(sorted(clean), sorted(f"{f}_{n}" for f in FAMILIES for n in (268, 379)))
         self.assertEqual(clean[-2:], ["mwd_268", "mwd_379"])  # the likely slowest steps run last
-        self.assertEqual(text.count("graph_session_clean("), 14)
-        self.assertEqual(text.count("graph_session_probed("), 14)
+        self.assertEqual(text.count("graph_session_clean("), 16)
+        self.assertEqual(text.count("graph_session_probed("), 16)
+        # nm2 runs right after nm4 on each atlas, with the null-model steps' 40-minute limit.
+        for n in (268, 379):
+            self.assertEqual(clean[clean.index(f"nm4_{n}") + 1], f"nm2_{n}")
+        for role in ("Clean", "Probed"):
+            for n in (268, 379):
+                self.assertRegex(text, r'- name: "%s run: nm2_%d [^"]+"\n        if: [^\n]+\n        timeout-minutes: 40\n'
+                                 % (role, n))
         self.assertEqual(len(re.findall(r"- \{os: ubuntu-2[24]\.04, draw: [0-9]+\}", text)), 48)
 
 
@@ -164,6 +179,11 @@ class StepInputs(unittest.TestCase):
             self.assertEqual(expect["nm/nm.jsonl"], {c["case"]: "RETURNED" for c in nm["calls"]} | {"nm-env": "ANY"})
             self.assertEqual(expect["nm4/nm4.jsonl"], {c["case"]: "RETURNED" for k in ("sum3", "sw", "swpa", "shuffle")
                                                        for c in nm4[k]} | {"nm4-env": "ANY"})
+            # nm2: both options of every small-world propensity call must return; ref_nm2's other records are ANY.
+            nm2 = json.loads((self.kit / f"n{n}" / "nm2" / "nm.json").read_text())
+            self.assertEqual(expect["nm2/nm2.jsonl"], {f"{c['case']}#{o}": "RETURNED" for c in nm2["calls"]
+                                                       for o in ("a", "b")} | {"*": "ANY"})
+            self.assertEqual(len(nm2["calls"]), 4)
 
     def test_g2_step_fails_the_step_not_the_draw_when_a_call_returns_nothing(self):
         source = (HERE / "g2_step.m").read_text()
@@ -304,23 +324,285 @@ class Outcomes(unittest.TestCase):
             self.assertEqual(names, sorted(f"outputs/n{n}/{s}/{f.split('.')[0]}.txt"
                                            for n in make_input.ATLASES for s, f in make_input.STEP_FILES
                                            if f"{s}/{f}" not in outcomes.NO_COPY))   # the null models: judged, not kept
-            self.assertEqual(outcomes.NO_COPY, {"nm/nm.jsonl", "nm4/nm4.jsonl"})
+            self.assertEqual(outcomes.NO_COPY, {"nm/nm.jsonl", "nm4/nm4.jsonl", "nm2/nm2.jsonl"})
 
     def test_the_draw_record_stays_under_the_verdict_limits(self):
-        """Worst case: every copied file at COPY_MAX and every outcome line at its longest."""
+        """Worst case: every copied file at COPY_MAX, every outcome line at its longest (expected keys, every measure
+        line, ref_nm2's other records as wildcard lines) and the nm2 records table. The raw nm2 watch log is not in the
+        draw record (only in the g2timing artifact), so a long job cannot push it past the member limit."""
         copied = [f"{s}/{f}" for s, f in make_input.STEP_FILES if f"{s}/{f}" not in outcomes.NO_COPY]
         copies = len(make_input.ATLASES) * len(copied) * outcomes.COPY_MAX
-        line = 4 + 4 + 16 + 40 + 9 + 11 + 10 + 120 + outcomes.MAX_TEXT + 9
-        table = 2 * (CASES_PER_ATLAS + 1) * line                             # + the header line
+        line = 4 + 4 + 40 + 160 + 60 + 11 + 10 + 120 + outcomes.MAX_TEXT + 9
+        table = (2 * (CASES_PER_ATLAS + NM2_OTHER_RECORDS) + 1) * line       # + the header line
+        records = 2 * 2 * (8 + 8) * (4 + 8 + 8 + 24 + 8 + 120 + 4 * 12 + 11)   # per atlas and run: 8 swp + kinds
         self.assertLess(outcomes.COPY_MAX, run_verdict.MAX_MEMBER)
         self.assertLess(table, run_verdict.MAX_MEMBER)
-        self.assertLess(copies + table + (64 << 10), run_verdict.MAX_ARCHIVE)   # before any compression
+        self.assertLess(records, run_verdict.MAX_MEMBER)
+        text = WORKFLOW.read_text()
+        self.assertIn("            results/session/timing/nm2_records.tsv\n", text)
+        self.assertNotIn("results/session/timing/nm2_watch.tsv\n", text.split("- name: Draw record", 1)[1])
+        self.assertIn("--member timing/nm2_records.tsv", text)
+        self.assertNotIn("--member timing/nm2_watch.tsv", text)
+        self.assertLess(copies + table + records + (64 << 10), run_verdict.MAX_ARCHIVE)   # before any compression
 
     def test_the_fetch_step_names_both_sources(self):
         text = WORKFLOW.read_text()
         self.assertNotIn("from NITRC", text)
         self.assertIn("- name: Fetch and verify GraphVar 2.03a (this repository's mirror, then NITRC;", text)
         self.assertIn('python3 -I -B firstblind/g2-timing/outcomes.py "$G2T_KIT" results/g2t results/session', text)
+
+
+
+ARR = {"size": [1, 2], "hex": ["3ff0000000000000", "4000000000000000"]}
+NEG = {"error": "GV:measure:negativeWeights", "message": "Distance - UND/DIR needs non-negative weights"}
+RULED = {"expect": "REFUSED", "identifier": "GV:measure:negativeWeights", "ruling": "graphvar-spec DEVIATIONS 18"}
+
+
+def judge(lines, expect, name, tmp):
+    path = pathlib.Path(tmp) / name
+    path.write_text("\n".join(lines) + "\n")
+    rows = outcomes.judge_file(path, expect, name)
+    table = "\t".join(outcomes.HEADER) + "\n" + "".join(
+        "\t".join(("268", "s", label, case, exp, outcome, str(n), ident, msg)) + "\n"
+        for label, case, exp, outcome, n, ident, msg in rows)
+    return rows, run_verdict.read_outcomes(table.encode())[1]
+
+
+class PerMeasure(unittest.TestCase):
+    """Lead ruling Q2: every measure judged on its own; ruled refusals listed in expect.json with the ruling."""
+
+    def test_each_measure_is_a_line_and_a_ruled_refusal_must_refuse_with_its_identifier(self):
+        expect = {"m1": "RETURNED", "m1/M34": "RETURNED", "m1/M35": "RETURNED", "m1/M43": RULED, "m1/M44": RULED,
+                  "m1/M45": RULED, "m1/M46": "RETURNED", "m1/M47": "RETURNED", "m1/M48": RULED, "m1/M49": "RETURNED"}
+        outputs = {"M34": ARR, "M35": {"size": [379, 379], "sha256": "0" * 64}, "M43": NEG,
+                   "M44": ARR,                                              # ruled refusal that returned: fails
+                   "M45": {"error": "GV:other", "message": "x"},            # ruled refusal, wrong identifier: fails
+                   "M46": {"error": "GV:measure:swpNoWeight", "message": "no weight"},   # unruled refusal: fails
+                   "M47": {},                                               # no array: EMPTY, fails
+                   "M48": {"error": "GV:measure:negativeWeights", "message": "m"},
+                   "M77": ARR}                                              # not asked for: UNEXPECTED
+        with tempfile.TemporaryDirectory() as tmp:
+            rows, bad = judge([record("m1", [], outputs)], expect, "measures.jsonl", tmp)
+        got = {case: (label, exp, outcome, n, ident) for label, case, exp, outcome, n, ident, msg in rows}
+        self.assertEqual(got["m1"], ("measures.jsonl", "RETURNED", "RETURNED", 2 + 379 * 379 + 2 + 2, ""))
+        self.assertEqual(got["m1/M34"], ("measures.jsonl:measure", "RETURNED", "RETURNED", 2, ""))
+        self.assertEqual(got["m1/M35"][2:4], ("RETURNED", 379 * 379))
+        self.assertEqual(got["m1/M43"], ("measures.jsonl:measure", "REFUSED:GV:measure:negativeWeights", "REFUSED", 0,
+                                         "GV:measure:negativeWeights"))
+        self.assertEqual(got["m1/M44"][2], "RETURNED")
+        self.assertEqual(got["m1/M47"][2], "EMPTY")
+        self.assertEqual(got["m1/M49"][2], "MISSING")
+        self.assertEqual(got["m1/M77"][1:3], ("-", "UNEXPECTED"))
+        failing = sorted(b.split()[2] for b in bad)
+        self.assertEqual(failing, ["m1/M44", "m1/M45", "m1/M46", "m1/M47", "m1/M49", "m1/M77"])
+        self.assertIn("n268 s/measures.jsonl:measure m1/M46 REFUSED GV:measure:swpNoWeight: no weight", bad)
+
+    def test_a_refused_or_missing_record_fails_every_measure_it_should_have(self):
+        expect = {"m1": "RETURNED", "m1/M01": "RETURNED", "m1/M02": RULED, "m2": "RETURNED", "m2/M01": "RETURNED"}
+        with tempfile.TemporaryDirectory() as tmp:
+            rows, bad = judge([record("m1", {"identifier": "GV:x", "message": "y"}, {})], expect, "measures.jsonl", tmp)
+        got = {case: outcome for label, case, exp, outcome, n, ident, msg in rows}
+        self.assertEqual(got, {"m1": "REFUSED", "m1/M01": "MISSING", "m1/M02": "MISSING", "m2": "MISSING",
+                               "m2/M01": "MISSING"})
+        self.assertEqual(len(bad), 5)
+
+    def test_the_verdict_reads_ruled_refusals_and_refuses_malformed_ones(self):
+        header = "\t".join(outcomes.HEADER) + "\n"
+        line = lambda exp, outcome, ident: f"268\tmwd\tmeasures.jsonl:measure\tm/M43\t{exp}\t{outcome}\t0\t{ident}\tx\n"
+        ok = (header + line("REFUSED:GV:measure:negativeWeights", "REFUSED", "GV:measure:negativeWeights")).encode()
+        self.assertEqual(run_verdict.read_outcomes(ok)[1], [])
+        for exp, outcome, ident in (("REFUSED:GV:measure:negativeWeights", "RETURNED", ""),
+                                    ("REFUSED:GV:measure:negativeWeights", "REFUSED", "GV:other"),
+                                    ("REFUSED:GV:measure:negativeWeights", "EMPTY", ""),
+                                    ("RETURNED", "REFUSED", "GV:measure:negativeWeights")):
+            with self.subTest(exp=exp, outcome=outcome, ident=ident):
+                self.assertEqual(len(run_verdict.read_outcomes((header + line(exp, outcome, ident)).encode())[1]), 1)
+        for exp in ("REFUSED", "REFUSED:", "REFUSED:a b", "refused:x"):
+            with self.subTest(exp=exp), self.assertRaises(run_verdict.VerdictError):
+                run_verdict.read_outcomes((header + line(exp, "REFUSED", "x")).encode())
+        rows, _ = run_verdict.read_outcomes(ok * 1)
+        summary = "\n".join(run_verdict.outcome_summary([rows, rows]))
+        self.assertIn("| 268 | mwd | measures.jsonl:measure | GV:measure:negativeWeights | ruled refusal, e.g. x | 2 |",
+                      summary)
+
+    def test_the_kit_judges_every_measure_and_lists_mwds_ruled_refusals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            kit = pathlib.Path(tmp) / "kit"
+            make_input.write_kit(int((HERE / "SEED").read_text()), "smoke", str(kit))
+            for n in make_input.ATLASES:
+                expect = json.loads((kit / f"n{n}" / "expect.json").read_text())
+                (dense,) = json.loads((kit / f"n{n}" / "mwd" / "measures.json").read_text())
+                outputs = {m: NEG if m in make_input.NEGATIVE_WEIGHT_RULINGS else ARR for m in dense["measures"]}
+                rows, bad = judge([record(dense["case"], [], outputs)], expect["mwd/measures.jsonl"], "measures.jsonl",
+                                  tmp)
+                self.assertEqual(bad, [])
+                self.assertEqual(sum(r[3] == "REFUSED" for r in rows), 24)
+                self.assertEqual(len(rows), 1 + 38)
+                # The same record with every measure returned fails exactly the 24 ruled ones.
+                outputs = {m: ARR for m in dense["measures"]}
+                rows, bad = judge([record(dense["case"], [], outputs)], expect["mwd/measures.jsonl"], "measures.jsonl",
+                                  tmp)
+                self.assertEqual(len(bad), 24)
+
+
+def swp(call, option, field="call", error=None, outputs=None):
+    """A small-world propensity record shaped like battery 2's (keys args, call, case, graph, notes, option, outputs);
+    FIELD says which field carries the call's case id: "call" itself, or the record's own "case"."""
+    rec = {"case": f"swp-{option}-{call}" if field == "call" else f"swp-{call}-{option}", "graph": "g", "args": [],
+           "option": option, "notes": {}, "outputs": {"SWP": ARR} if outputs is None else outputs,
+           "call": call if field == "call" else "small_world_propensity"}
+    if error is not None:
+        rec["error"] = error
+    return json.dumps(rec)
+
+
+class Nm2Judging(unittest.TestCase):
+    """Lead ruling Q1 (c): each call's small-world propensity record must return under options a and b; every other
+    record ref_nm2 writes is ANY, one line each under its kind and its own case label."""
+    CALLS = ("g2t-268-nm2-0001-small_world_propensity-g_268_s1", "g2t-268-nm2-0002-small_world_propensity-g_268_s1")
+
+    def expect(self):
+        return {f"{c}#{o}": "RETURNED" for c in self.CALLS for o in ("a", "b")} | {"*": "ANY"}
+
+    def test_a_full_draw_passes_and_shows_every_kind(self):
+        c1, c2 = self.CALLS
+        lines = [json.dumps({"case": "env", "part": "env", "version": "x", "outputs": {}, "notes": ""}),
+                 json.dumps({"case": "state", "part": "state", "outputs": {"state": ARR}, "notes": ""}),
+                 json.dumps({"case": "craft-n2-k1-base", "part": "craft", "n": 2, "k": 1, "u": [0.5], "outputs": {"p": ARR}}),
+                 json.dumps({"case": "seeds-8-2-1", "part": "seeds", "n": 8, "k": 2, "seed": 1, "outputs": {"p": ARR}}),
+                 json.dumps({"case": "seeds-8-2-1", "part": "seeds", "n": 8, "k": 2, "seed": 1, "outputs": {"p": ARR}}),
+                 swp(c1, "a"), swp(c1, "b"),                       # "call" holds the call's case id
+                 swp(c2, "a", field="case"), swp(c2, "b", field="case")]   # or the record's case contains it
+        with tempfile.TemporaryDirectory() as tmp:
+            rows, bad = judge(lines, self.expect(), "nm2.jsonl", tmp)
+        self.assertEqual(bad, [])
+        labels = sorted({r[0] for r in rows})
+        self.assertEqual(labels, ["nm2.jsonl:craft", "nm2.jsonl:env", "nm2.jsonl:seeds", "nm2.jsonl:state",
+                                  "nm2.jsonl:swp"])
+        swp_rows = sorted((r[1], r[2], r[3]) for r in rows if r[0] == "nm2.jsonl:swp")
+        self.assertEqual(swp_rows, [(f"{c}#{o}", "RETURNED", "RETURNED") for c in self.CALLS for o in ("a", "b")])
+        anys = [(r[0], r[1], r[2], r[3]) for r in rows if r[2] == "ANY"]
+        self.assertIn(("nm2.jsonl:env", "env", "ANY", "EMPTY"), anys)          # recorded, not judged
+        self.assertEqual(sum(r[1] == "seeds-8-2-1" for r in rows), 2)          # a repeated label is recorded twice
+
+    def test_a_missing_refused_or_unmatched_option_fails(self):
+        c1, c2 = self.CALLS
+        lines = [swp(c1, "a"),
+                 swp(c1, "b", error={"identifier": "MATLAB:UndefinedFunction", "message": "Undefined function"}),
+                 swp(c2, "a"), swp(c2, "a"),                               # duplicate a, no b
+                 swp("g2t-268-nm2-0009-small_world_propensity-x", "a"),   # no such call
+                 swp(c2, "g"),                                             # an option the kit does not expect
+                 json.dumps({"case": "craft-x", "part": "craft", "outputs": {}, "error": {"identifier": "e", "message": "m"}}),
+                 "{truncated"]
+        with tempfile.TemporaryDirectory() as tmp:
+            rows, bad = judge(lines, self.expect(), "nm2.jsonl", tmp)
+        failing = sorted(" ".join(b.split()[1:3]) for b in bad)
+        self.assertEqual(failing, sorted([
+            f"s/nm2.jsonl:swp {c1}#b", f"s/nm2.jsonl:swp {c2}#a", f"s/nm2.jsonl:swp {c2}#b",
+            "s/nm2.jsonl:swp swp-a-g2t-268-nm2-0009-small_world_propensity-x", f"s/nm2.jsonl:swp swp-g-{c2}",
+            "s/nm2.jsonl:- -"]))
+        # The refused craft record is ANY: recorded with its identifier, not failed.
+        self.assertIn(("nm2.jsonl:craft", "craft-x", "ANY", "REFUSED", 0, "e", "m"), rows)
+
+    def test_no_record_or_no_file_is_missing_for_every_option(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rows = outcomes.judge_file(pathlib.Path(tmp) / "none.jsonl", self.expect(), "nm2.jsonl")
+        self.assertEqual(sorted((r[0], r[3], r[6]) for r in rows), [("nm2.jsonl:swp", "MISSING", "no file")] * 4)
+
+
+class Nm2Times(unittest.TestCase):
+    """Lead ruling Q1 (e): each small-world propensity record's bytes and seconds, per option, from the watch log."""
+
+    def test_record_times_per_run_and_option(self):
+        recs = [json.dumps({"case": "env", "part": "env", "outputs": {}}),
+                json.dumps({"case": "c1", "part": "craft", "outputs": {"p": ARR}}),
+                swp("g2t-268-nm2-0001-x", "a", outputs={"W": {"size": [1, 1], "hex": ["0" * 16] * 1}, "pad": "x" * 3000}),
+                swp("g2t-268-nm2-0001-x", "b", outputs={"W": {"size": [1, 1], "hex": ["0" * 16] * 1}, "pad": "y" * 5000})]
+        data = ("\n".join(recs) + "\n").encode()
+        ends, total = [], 0
+        for r in recs:
+            total += len(r) + 1
+            ends.append(total)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            final = tmp / "g2t" / "n268" / "nm2" / "nm2.jsonl"
+            final.parent.mkdir(parents=True)
+            final.write_bytes(data)
+            f = "results/g2t/n268/nm2/nm2.jsonl"
+            s0, p0 = 10 ** 18, 10 ** 18 + 600 * 10 ** 9
+            log = ["epoch_ns\tfile\tinode\tbytes", f"{s0 - 5}\t{f}\t-\t-",
+                   f"{s0}\t{f}\t11\t0", f"{s0 + 10 ** 9}\t{f}\t11\t{ends[1]}",
+                   f"{s0 + 3 * 10 ** 9}\t{f}\t11\t{ends[2] - 100}",              # a record short of its end ...
+                   f"{s0 + 4 * 10 ** 9}\t{f}\t11\t{ends[2]}",                    # ... is not yet written
+                   f"{s0 + 11 * 10 ** 9}\t{f}\t11\t{ends[3]}",
+                   f"{s0 + 12 * 10 ** 9}\t{f}\t-\t-",                            # sealed away by the pair gate
+                   f"{p0}\t{f}\t29\t{ends[1]}", f"{p0 + 6 * 10 ** 9}\t{f}\t29\t{ends[3]}"]   # probed: a and b at once
+            (tmp / "session" / "timing").mkdir(parents=True)
+            (tmp / "session" / "timing" / "nm2_watch.tsv").write_text("\n".join(log) + "\n")
+            outcomes.nm2_records(tmp / "g2t", tmp / "session")
+            table = [l.split("\t") for l in (tmp / "session" / "timing" / "nm2_records.tsv").read_text().splitlines()]
+        self.assertEqual(tuple(table[0]), outcomes.RECORDS_HEADER)
+        got = {(r[1], r[3], r[4]): (r[6], r[7], r[9], r[10]) for r in table[1:]}
+        size_a, size_b = ends[2] - ends[1], ends[3] - ends[2]
+        self.assertEqual(got[("clean", "swp", "a")], ("1", str(size_a), "4.000", "3.000"))
+        self.assertEqual(got[("clean", "swp", "b")], ("1", str(size_b), "11.000", "7.000"))
+        self.assertEqual(got[("clean", "env", "-")][0], "1")
+        self.assertEqual(got[("clean", "craft", "-")][3], "0.000")
+        self.assertEqual(got[("probed", "swp", "a")][2:], ("6.000", "6.000"))   # written at the end: split unknown
+        self.assertEqual(got[("probed", "swp", "b")][2:], ("6.000", "0.000"))
+        self.assertEqual(len(table), 1 + 2 * 4)
+
+    def test_a_new_file_on_a_reused_inode_starts_a_new_run(self):
+        """The pair gate renames the clean file away, so its inode stays taken; if a filesystem ever reused it, the
+        file shrinking back is still the start of the probed run."""
+        rows = [(1, "7", 10), (2, "7", 500), (3, "7", 900), (9, "7", 40), (10, "7", 900)]
+        self.assertEqual(outcomes.series(rows), [rows[:3], rows[3:]])
+        self.assertEqual(outcomes.series([(1, "7", 10), (2, "8", 20), (3, "8", 20)]),
+                         [[(1, "7", 10)], [(2, "8", 20), (3, "8", 20)]])
+
+    def test_no_watch_log_gives_sizes_and_unknown_times(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            final = tmp / "g2t" / "n379" / "nm2" / "nm2.jsonl"
+            final.parent.mkdir(parents=True)
+            final.write_text(swp("g2t-379-nm2-0001-x", "b") + "\n")
+            outcomes.nm2_records(tmp / "g2t", tmp / "session")
+            table = [l.split("\t") for l in (tmp / "session" / "timing" / "nm2_records.tsv").read_text().splitlines()]
+        self.assertEqual(table[1][:5] + table[1][9:], ["379", "untimed", "1", "swp", "b", "unknown", "unknown"])
+
+    def test_the_watcher_logs_size_changes_and_stops_by_its_pid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            log, watched = tmp / "watch.tsv", tmp / "nm2.jsonl"
+            proc = subprocess.Popen([str(HERE / "watch_nm2.sh"), str(log), str(watched)])
+            try:
+                import time
+                time.sleep(0.8)
+                watched.write_text("x" * 10)
+                time.sleep(1.2)
+                watched.write_text("x" * 25)
+                time.sleep(1.2)
+            finally:
+                proc.terminate()                                          # this test's own child, by its PID
+                proc.wait(timeout=10)
+            rows = [l.split("\t") for l in log.read_text().splitlines()]
+        self.assertEqual(rows[0], ["epoch_ns", "file", "inode", "bytes"])
+        self.assertEqual([r[3] for r in rows[1:]], ["-", "10", "25"])
+        self.assertTrue(all(r[1] == str(watched) and r[0].isdigit() for r in rows[1:]))
+        self.assertTrue(rows[2][2].isdigit() and rows[2][2] == rows[3][2])
+
+
+class G2StepNm2(unittest.TestCase):
+    def test_nm2_calls_ref_nm2_on_its_folder_and_drops_swp_local_before_anything_reads_the_outputs(self):
+        source = (HERE / "g2_step.m").read_text()
+        self.assertIn("calls = {'ref_nm2', @() ref_nm2(bct, gv, fullfile(k, 'nm2'), o), 'nm2.jsonl'};", source)
+        timed, drop = source.index("feval(calls{i, 2});"), source.index("remove_swp_local(o);")
+        count = source.index("count_returned(fullfile(o, calls{i, 3}))")
+        self.assertLess(timed, drop)                                     # outside the timed call
+        self.assertLess(drop, count)                                     # before the step is judged or compared
+        self.assertIn("local = fullfile(o, 'swp_local');", source)
+        self.assertIn("rmdir(local, 's');", source)
+        self.assertEqual(step_calls()["nm2"], [("ref_nm2", "ref_nm2", "nm2", "ref_nm2", "nm2.jsonl")])
 
 
 if __name__ == "__main__":
