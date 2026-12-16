@@ -3,9 +3,10 @@ function ref_nm5(bctDir, gvDir, inDir, outDir)
 % Writes outDir/nm5.jsonl. Parts:
 %   env    version, which() of the community functions with BCT 2019 first and with GraphVar's ext/BCT first
 %   cl     rng(seed); [M, Q] = community_louvain(W, gamma) (BCT 2019 first); after = rand(1, 4). Then rng(seed) again and
-%          cl_trace (community_louvain line for line, logging): B0 (B after symmetrising), perm (every pass's randperm, in
-%          order), passn (n of each pass), moves (1 where the node moved, per visited node), Qlev (Q at each level, the
-%          first is the initial Q), Mt, Qt, after_t. notes.same_as_bct = M, Q and after equal to the untraced call.
+%          nm6_cl_logged (BCT's community_louvain with logging added at run time by tools/nm6_make_logged.py; no BCT code is
+%          committed): B0 (B after symmetrising), perm (every pass's randperm, in order), passn (n of each pass), moves
+%          (1 where the node moved, per visited node), Qlev (Q at each level, the first is the initial Q), Mt, Qt, after_t
+%          (see trace_fields below). notes.same_as_bct = M, Q and after equal to the untraced call.
 %   clgv   GraphVar's ext/BCT community_louvain(W) first on the path (default objective 'negative_asym'): M, Q, after
 %   old    GraphVar's ext/BCT modularity_louvain_und(W): Ci, Q, after
 %   items  a GraphVar menu helper fn(W) with gui/helper on the path and ext/BCT first ("gv") or after BCT 2019 ("bct"):
@@ -22,6 +23,8 @@ src = fullfile(gvDir, 'src');
 gvBCT = fullfile(src, 'ext', 'BCT');
 addpath(fullfile(src, 'gui', 'helper'));
 addpath(bctDir);
+lg = fullfile(getenv('RUNNER_TEMP'), 'logged');    % nm6_cl_logged.m: BCT's community_louvain with logging, generated at run time
+if isfolder(lg), addpath(lg); end                   % (tools/nm6_make_logged.py); nm6_log.m is in drivers/
 fns = {'community_louvain', 'modularity_louvain_und', 'agreement', 'consensus_und', 'modularity_und', ...
        'diversity_coef_sign', 'dummyvar', 'modularity_louvain_QOut_und', 'modularity_louvain_cOut_und', 'hpos_Louvain', ...
        'modularity_cOut_und', 'hpos_Newman'};
@@ -51,8 +54,10 @@ for c = cellify(q.cl)
         after = rand(1, 4);
         rec.outputs.M = M; rec.outputs.Q = Q; rec.outputs.after = after;
         rng(c.seed, 'twister');
-        [Mt, Qt, tr] = cl_trace(W, c.gamma);
+        nm6_log('reset');
+        [Mt, Qt] = nm6_cl_logged(W, c.gamma);
         after_t = rand(1, 4);
+        tr = trace_fields(nm6_log('get'), size(W, 1));
         f = fieldnames(tr);
         for i = 1:numel(f), rec.outputs.(f{i}) = tr.(f{i}); end
         rec.outputs.Mt = Mt; rec.outputs.Qt = Qt; rec.outputs.after_t = after_t;
@@ -146,84 +151,19 @@ end
 rmpath(gvBCT);
 end
 
-% ---------------------------------------------------------------------------------------------------------------------
-% Attribution and licence. cl_trace below is adapted, line for line with logging added, from community_louvain.m in the
-% Brain Connectivity Toolbox (BCT), release 2019-03-03, by Mika Rubinov (U Cambridge, 2015-2016), with the BCT
-% contributors (https://sites.google.com/site/bctnet/). The BCT is distributed under the GNU General Public License, and
-% this adapted function is offered under the same licence. It is kept only so that past nm5 results can be reproduced;
-% later batteries generate such logged copies at run time from the fetched BCT instead of committing them.
-% ---------------------------------------------------------------------------------------------------------------------
-function [M, Q, tr] = cl_trace(W, gamma)
-% BCT 2019 community_louvain(W, gamma) with M0 and B absent ('modularity'), line for line, logging.
-W = double(W);
-n = length(W);
-s = sum(sum(W));
-if min(min(W)) < -1e-10
-    error('nm5:negative', 'negative weights');
-end
-B = (W - gamma * (sum(W, 2) * sum(W, 1)) / s) / s;
-M0 = 1:n;
-[~, ~, Mb] = unique(M0);
-M = Mb;
-B = (B + B.') / 2;
-tr.B0 = B;
-tr.perm = []; tr.passn = []; tr.moves = []; tr.Qlev = [];
-Hnm = zeros(n, n);
-for m = 1:max(Mb)
-    Hnm(:, m) = sum(B(:, Mb == m), 2);
-end
-Q0 = -inf;
-Q = sum(B(bsxfun(@eq, M0, M0.')));
-tr.Qlev(end + 1) = Q;
-first_iteration = true;
-while Q - Q0 > 1e-10
-    flag = true;
-    while flag
-        flag = false;
-        p = randperm(n);
-        tr.perm = [tr.perm, p]; tr.passn(end + 1) = n;
-        for u = p
-            ma = Mb(u);
-            dQ = Hnm(u, :) - Hnm(u, ma) + B(u, u);
-            dQ(ma) = 0;
-            [max_dQ, mb] = max(dQ);
-            if max_dQ > 1e-10
-                flag = true;
-                Mb(u) = mb;
-                Hnm(:, mb) = Hnm(:, mb) + B(:, u);
-                Hnm(:, ma) = Hnm(:, ma) - B(:, u);
-                tr.moves(end + 1) = 1;
-            else
-                tr.moves(end + 1) = 0;
-            end
-        end
-    end
-    [~, ~, Mb] = unique(Mb);
-    M0 = M;
-    if first_iteration
-        M = Mb;
-        first_iteration = false;
-    else
-        for u = 1:n
-            M(M0 == u) = Mb(u);
-        end
-    end
-    n = max(Mb);
-    B1 = zeros(n);
-    for u = 1:n
-        for v = u:n
-            bm = sum(sum(B(Mb == u, Mb == v)));
-            B1(u, v) = bm;
-            B1(v, u) = bm;
-        end
-    end
-    B = B1;
-    Mb = 1:n;
-    Hnm = B;
-    Q0 = Q;
-    Q = trace(B);
-    tr.Qlev(end + 1) = Q;
-end
+function tr = trace_fields(L, n)
+% The fields the first nm5 run recorded, from nm6_log's output (nm6_log.m appends val(:), so every field is a column).
+%   B0     B after symmetrising, n x n            (log B0, once, reshaped)
+%   perm   every pass's visiting order, in order  (log u: the node visited at each step, concatenated)
+%   passn  n of each pass                         (log passn)
+%   moves  1 where the visited node moved         (log mdq: 1 where it is > 1e-10, the move test)
+%   Qlev   Q at each level, the first is the initial Q (log Qlev)
+tr = struct('B0', [], 'perm', [], 'passn', [], 'moves', [], 'Qlev', []);
+if isfield(L, 'B0'), tr.B0 = reshape(L.B0, n, n); end
+if isfield(L, 'u'), tr.perm = L.u.'; end
+if isfield(L, 'passn'), tr.passn = L.passn.'; end
+if isfield(L, 'mdq'), tr.moves = double(L.mdq.' > 1e-10); end
+if isfield(L, 'Qlev'), tr.Qlev = L.Qlev.'; end
 end
 
 function s = clean(w, bctDir, gvDir)
