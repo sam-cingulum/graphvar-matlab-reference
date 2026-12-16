@@ -96,7 +96,7 @@ for c = cellify(q.cases)
             rec.outputs.d = d;
             rec.outputs.idx = idx;
             rec.outputs.vcol = V(:, idx);
-            if n <= 12, rec.outputs.V = V; end
+            rec.outputs.vlast = V(:, n);
         end
     catch err
         rec.error = struct('identifier', err.identifier, 'message', err.message);
@@ -122,7 +122,7 @@ for c = cellify(q.cases)
         rec.outputs.E = E;
         rec.outputs.r = r;
         rec.notes.consistent = isequaln(real(r), rec.outputs.v);
-        if n <= 12, rec.outputs.V = V; end
+        rec.outputs.V = V;
     catch err
         rec.error = struct('identifier', err.identifier, 'message', err.message);
     end
