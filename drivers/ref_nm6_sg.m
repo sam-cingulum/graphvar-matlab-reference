@@ -1,13 +1,20 @@
-function ref_nm6_sg(bctDir, gvDir, inFile, outDir, part)
+function ref_nm6_sg(bctDir, gvDir, inFile, outDir, part, sel)
 % nm6 parts sg and risk: GraphVar's old signed Louvain and fine-tuning items, ext/BCT first on the path (BCT 2019 has no
 % such functions). runs == 1: [Ci, Q] = fn(W) after rng(seed), after = rand(1, 4), then (part sg) the logged copy from the
 % same seed. runs == 100: the QOut helper (the mean of 100 Q on one stream), Q = fn(W). Part risk: inputs that might never
 % return; a 'begin' record comes first.
+% Case selector (battery nm6b): with sel = K, only the K-th case of the part runs and its records go to nm6_<part><K>.jsonl,
+% so that every risky case has its own workflow step, its own timeout and its own file. Without sel the part is unchanged.
 if nargin < 5, part = 'sg'; end
-[q, out, gvBCT] = nm6_util('open', bctDir, gvDir, inFile, outDir, part);
+selected = nargin >= 6 && ~isempty(sel);
+file = part;
+if selected, file = sprintf('%s%d', part, sel); end
+[q, out, gvBCT] = nm6_util('open', bctDir, gvDir, inFile, outDir, file);
 addpath(gvBCT);
 G = nm6_util('graphs', q);
-for c = nm6_util('cellify', q.(part))
+cases = nm6_util('cellify', q.(part));
+if selected, cases = cases(sel); end
+for c = cases
     c = c{1};
     g = G(c.graph);
     W = nm6_util('W', g);
@@ -32,7 +39,7 @@ for c = nm6_util('cellify', q.(part))
         rec.error = nm6_util('err', err);
     end
     rec = nm6_util('warn1', rec);
-    if ok && c.runs == 1 && strcmp(part, 'sg')
+    if ok && c.runs == 1 && (strcmp(part, 'sg') || strcmp(part, 'risk'))
         try
             rng(c.seed, 'twister');
             nm6_log('reset');
