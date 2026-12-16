@@ -146,6 +146,13 @@ end
 rmpath(gvBCT);
 end
 
+% ---------------------------------------------------------------------------------------------------------------------
+% Attribution and licence. cl_trace below is adapted, line for line with logging added, from community_louvain.m in the
+% Brain Connectivity Toolbox (BCT), release 2019-03-03, by Mika Rubinov (U Cambridge, 2015-2016), with the BCT
+% contributors (https://sites.google.com/site/bctnet/). The BCT is distributed under the GNU General Public License, and
+% this adapted function is offered under the same licence. It is kept only so that past nm5 results can be reproduced;
+% later batteries generate such logged copies at run time from the fetched BCT instead of committing them.
+% ---------------------------------------------------------------------------------------------------------------------
 function [M, Q, tr] = cl_trace(W, gamma)
 % BCT 2019 community_louvain(W, gamma) with M0 and B absent ('modularity'), line for line, logging.
 W = double(W);
