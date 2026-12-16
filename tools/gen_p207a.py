@@ -231,7 +231,9 @@ def main(out):
         if k in ("wh30",):
             trs = ["inv", "none", "log"]
         for tr in trs:
-            flo.append({"case": f"p207a-flo-{k}-{tr}", "graph": k, "tr": tr, "pairs": pairs if n < 300 else pairs[:12]})
+            # 'log' on weights above 1 gives negative lengths and about 1e8 hops: no path retrieval there (GBs of memory)
+            pp = [] if (k == "wh30" and tr == "log") else (pairs if n < 300 else pairs[:12])
+            flo.append({"case": f"p207a-flo-{k}-{tr}", "graph": k, "tr": tr, "pairs": pp})
     flo.append({"case": "p207a-flo-w8-bad", "graph": "w8", "tr": "bad", "pairs": []})
     dump(out, "flo", G, fl_graphs, {"cases": flo})
 
