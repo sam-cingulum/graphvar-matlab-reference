@@ -1,0 +1,110 @@
+name: "P2-06 battery nm6c: the two 1000-run consensus helpers at n = 379 (one step each, plus the signed Louvain helper), an Inf label in Ci for the three participation functions (one step each, 10-minute timeout), gated"
+on: workflow_dispatch
+permissions:
+  contents: read
+env:
+  MKL_CBWR: COMPATIBLE
+  MKL_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+jobs:
+  r2026b:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, draw: 1}
+          - {os: ubuntu-22.04, draw: 2}
+          - {os: ubuntu-22.04, draw: 3}
+          - {os: ubuntu-22.04, draw: 4}
+          - {os: ubuntu-22.04, draw: 5}
+          - {os: ubuntu-22.04, draw: 6}
+          - {os: ubuntu-24.04, draw: 1}
+          - {os: ubuntu-24.04, draw: 2}
+          - {os: ubuntu-24.04, draw: 3}
+          - {os: ubuntu-24.04, draw: 4}
+          - {os: ubuntu-24.04, draw: 5}
+          - {os: ubuntu-24.04, draw: 6}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Approved CPU only
+        run: mkdir -p results/nm6c && gate/cpu_guard.sh results/nm6c/cpu.txt
+      - name: Generate synthetic inputs
+        run: python3 -I tools/gen_nm6c.py cases/nm6c
+      - name: Record input hashes
+        run: sha256sum cases/nm6c/nm6c.json tools/gen_nm6.py tools/gen_nm6c.py drivers/ref_nm6c.m drivers/nm6_*.m | tee results/nm6c/inputs_sha256.txt
+      - name: Fetch and verify GraphVar 2.03a from NITRC (never committed)
+        run: tools/fetch_graphvar.sh "$RUNNER_TEMP/gv"
+      - name: Fetch and verify BCT 2019-03-03 (never committed)
+        run: tools/fetch_bct.sh "$RUNNER_TEMP/bct"
+      - id: setup
+        name: Genuine MATLAB R2026b, gated (exact CPU, pinned binaries, ABI preflight, effective-MKL probe)
+        uses: ./gate/open
+        with:
+          products: Statistics_and_Machine_Learning_Toolbox
+          record: results/nm6c/cpu.txt
+          out: results/nm6c/gate
+      - name: "nm6c big 1 of 3: modularity_cOut_und on und-blocks-n379, BCT 2019 first (1000 x modularity_und, agreement, consensus_und; 45-minute timeout, sized from nm6's whole n = 268 step of 90 to 150 seconds)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 45
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_nm6c(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/nm6c/nm6c.json', 'results/nm6c', 'big', 1)
+      - name: "nm6c big 2 of 3: modularity_louvain_cOut_und(W, 1) on und-blocks-n379, BCT 2019 first (1000 x community_louvain; 45-minute timeout)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 45
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_nm6c(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/nm6c/nm6c.json', 'results/nm6c', 'big', 2)
+      - name: "nm6c big 3 of 3: modularity_louvain_cOut_und(W, 1) on und-sgnblocks-n379, GraphVar's copy first (signed, negative_asym; 45-minute timeout)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 45
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_nm6c(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/nm6c/nm6c.json', 'results/nm6c', 'big', 3)
+      - name: "nm6c inf 1 of 3: participation_coef with an Inf label in Ci (10-minute timeout; a begin record without a result means it did not return)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_nm6c(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/nm6c/nm6c.json', 'results/nm6c', 'inf', 1)
+      - name: "nm6c inf 2 of 3: module_degree_zscore with an Inf label in Ci (10-minute timeout; a begin record without a result means it did not return)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_nm6c(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/nm6c/nm6c.json', 'results/nm6c', 'inf', 2)
+      - name: "nm6c inf 3 of 3: diversity_coef_sign with an Inf label in Ci (10-minute timeout; a begin record without a result means it did not return)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_nm6c(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/nm6c/nm6c.json', 'results/nm6c', 'inf', 3)
+      - name: Genuine MATLAB R2026b, gated (closing effective-MKL probe)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        uses: ./gate/close
+        with:
+          out: results/nm6c/gate
+      - name: MATLAB processes still alive at the end (record only)
+        if: ${{ always() && steps.setup.outcome == 'success' }}
+        run: ps -eo pid,etime,pcpu,rss,args | grep -i '[m]atlab' > results/nm6c/matlab_ps_end.txt || true
+      - name: Hash outputs
+        if: ${{ always() && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          (cd results/nm6c && sha256sum nm6_*.jsonl) | tee results/nm6c/outputs_sha256.txt
+      - name: Upload
+        if: ${{ always() && steps.setup.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nm6c-${{ matrix.os }}-${{ matrix.draw }}
+          path: results/nm6c
