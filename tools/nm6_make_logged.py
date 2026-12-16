@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Generate the logged copies used by the nm6 battery, at run time, from the fetched BCT and GraphVar trees.
 
-usage: python3 -I tools/nm6_make_logged.py BCT_DIR GV_DIR OUT_DIR HASH_FILE
+usage: python3 -I tools/nm6_make_logged.py BCT_DIR GV_DIR OUT_DIR HASH_FILE [NAME[,NAME...]]
+
+Without NAME every spec is built (the nm6 battery). With NAMEs (source function names, e.g. community_louvain) only those
+are built; ref-nm5.yml asks for community_louvain alone, so its trace comes from the same pinned source, the same anchors
+and the same nm6_log sink as nm6's.
 
 BCT_DIR is the folder 2019_03_03_BCT, GV_DIR the folder GraphVar_2.03a (both fetched and sha256-pinned by
 tools/fetch_bct.sh and tools/fetch_graphvar.sh; neither is ever committed). Nothing here is BCT or GraphVar code: the
@@ -120,10 +124,18 @@ def build(spec, bct_dir, gv_dir, out_dir):
 
 
 def main():
-    if len(sys.argv) != 5:
-        die("usage: nm6_make_logged.py BCT_DIR GV_DIR OUT_DIR HASH_FILE")
-    bct_dir, gv_dir, out_dir, hash_file = sys.argv[1:]
-    rows = [build(s, bct_dir, gv_dir, out_dir) for s in SPECS]
+    if len(sys.argv) not in (5, 6):
+        die("usage: nm6_make_logged.py BCT_DIR GV_DIR OUT_DIR HASH_FILE [NAME[,NAME...]]")
+    bct_dir, gv_dir, out_dir, hash_file = sys.argv[1:5]
+    specs = SPECS
+    if len(sys.argv) == 6:
+        want = sys.argv[5].split(",")
+        known = [s[0] for s in SPECS]
+        for w in want:
+            if w not in known:
+                die("unknown function %r (known: %s)" % (w, ", ".join(known)))
+        specs = [s for s in SPECS if s[0] in want]
+    rows = [build(s, bct_dir, gv_dir, out_dir) for s in specs]
     os.makedirs(os.path.dirname(os.path.abspath(hash_file)), exist_ok=True)
     with open(hash_file, "w") as f:
         f.write("\n".join(rows) + "\n")
