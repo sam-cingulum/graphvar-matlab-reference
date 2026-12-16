@@ -1,0 +1,116 @@
+name: "P2-07 battery B and 07d stage-0 probe (non-symmetric eig stages, inv, diagonal mldivide, mean first passage time, distance_wei_floyd log, k-core special k), gated"
+on: workflow_dispatch
+permissions:
+  contents: read
+env:
+  MKL_CBWR: COMPATIBLE
+  MKL_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+jobs:
+  r2026b:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, draw: 1}
+          - {os: ubuntu-22.04, draw: 2}
+          - {os: ubuntu-22.04, draw: 3}
+          - {os: ubuntu-24.04, draw: 1}
+          - {os: ubuntu-24.04, draw: 2}
+          - {os: ubuntu-24.04, draw: 3}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 480
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Approved CPU only
+        run: mkdir -p results/p207b && gate/cpu_guard.sh results/p207b/cpu.txt
+      - name: Generate synthetic inputs
+        run: |
+          set -euo pipefail
+          python3 -I tools/gen_p207b.py cases/p207b
+          python3 -I tools/gen_eig268.py cases/eig268
+      - name: Record input hashes
+        run: |
+          set -euo pipefail
+          sha256sum cases/p207b/*.json tools/gen_p207b.py drivers/ref_p207b.m probes/p207d/kp207d.c | tee results/p207b/inputs_sha256.txt
+          sha256sum cases/eig268/eig6.json tools/gen_eig268.py drivers/probe_eig6.m probes/eig/kpeig.c probes/eig/kpeig2.c probes/eig/kpeig3.c probes/eig/kpeig4.c | tee -a results/p207b/inputs_sha256.txt
+          (cd cases/eig268/eig6 && LC_ALL=C ls | xargs cat | sha256sum | sed 's/-$/eig268 eig6\/*.bin (concatenated, sorted by name)/') | tee -a results/p207b/inputs_sha256.txt
+      - name: Fetch and verify GraphVar 2.03a from NITRC (never committed)
+        run: tools/fetch_graphvar.sh "$RUNNER_TEMP/gv"
+      - name: Fetch and verify BCT 2019-03-03 (never committed)
+        run: tools/fetch_bct.sh "$RUNNER_TEMP/bct"
+      - id: setup
+        name: Genuine MATLAB R2026b, gated (exact CPU, pinned binaries, ABI preflight, effective-MKL probe)
+        uses: ./gate/open
+        with:
+          products: Statistics_and_Machine_Learning_Toolbox
+          record: results/p207b/cpu.txt
+          out: results/p207b/gate
+      - name: Battery B, part env
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207b(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p207b', 'results/p207b', 'env')
+      - name: Battery B, part stage
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 120
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207b(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p207b', 'results/p207b', 'stage')
+      - name: Battery B, part inv
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 60
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207b(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p207b', 'results/p207b', 'inv')
+      - name: Battery B, part mld
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207b(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p207b', 'results/p207b', 'mld')
+      - name: Battery B, part mfpt
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 120
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207b(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p207b', 'results/p207b', 'mfpt')
+      - name: Battery B, part log
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207b(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p207b', 'results/p207b', 'log')
+      - name: Battery B, part misc
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207b(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p207b', 'results/p207b', 'misc')
+      - name: Battery B, part eig268 (symmetric eig with every stage, n = 268)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 30
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); probe_eig6('cases/eig268', 'results/p207b/eig268')
+      - name: Genuine MATLAB R2026b, gated (closing effective-MKL probe)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        uses: ./gate/close
+        with:
+          out: results/p207b/gate
+      - name: Hash outputs
+        if: ${{ always() && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          rm -rf results/p207b/mex results/p207b/eig268/mex
+          (cd results/p207b && sha256sum p207b_*.jsonl && find blobs -type f | LC_ALL=C sort | xargs cat | sha256sum | sed 's/-$/ blobs (concatenated, sorted by name)/') | tee results/p207b/outputs_sha256.txt
+          if [ -f results/p207b/eig268/eig6.jsonl ]; then (cd results/p207b/eig268 && sha256sum eig6.jsonl && find blobs -type f | LC_ALL=C sort | xargs cat | sha256sum | sed 's/-$/ eig268 blobs (concatenated, sorted by name)/') | tee -a results/p207b/outputs_sha256.txt; fi
+      - name: Upload
+        if: ${{ always() && steps.setup.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: p207b-${{ matrix.os }}-${{ matrix.draw }}
+          path: results/p207b
