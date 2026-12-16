@@ -2,6 +2,11 @@
  * of `inv` (dgetrf + dgetri + dgecon), so the P2-07d stage-0 probe can find which routines MATLAB uses and model their
  * stages. Only routine names and argument lists are used here. Build: mex -R2018a kp207d.c -lmwlapack -lmwblas
  *
+ * libmwlapack of R2026b Update 1 exports dtrevc_ but NOT dtrevc3_ (battery B run 49880400254: `undefined reference to
+ * dtrevc3_`; the recorded export list has dtrevc_). So the eigenvector stage is called through dtrevc_ (no workspace
+ * argument; work of 3n). The blocked back-transform of dtrevc3 cannot be called on its own; it is covered only end to
+ * end by dgeev_ / dgeevx_ / eig. tools/mex_symcheck.py checks every symbol below against the libraries before any part.
+ *
  *   v                      = kp207d('ilaenv', ispec, name, opts, n1, n2, n3, n4)
  *   v                      = kp207d('iparmq', ispec, name, opts, n, ilo, ihi, lwork)
  *   [wr, wi, VR, info]     = kp207d('geev', A)                       jobvl 'N', jobvr 'V', optimal workspace
@@ -11,8 +16,8 @@
  *   [Ah, tau, info]        = kp207d('gehrd_lw', A, ilo, ihi, lwork)  given workspace
  *   [Q, info]              = kp207d('orghr', Ah, tau, ilo, ihi)
  *   [T, Z, wr, wi, info]   = kp207d('hseqr', H, Z, ilo, ihi, job, compz)   optimal workspace
- *   [VR, m, info]          = kp207d('trevc3', T, Z, howmny, blocked)       side 'R'; blocked 1 = optimal workspace,
- *                                                                          0 = 3n (reference's unblocked path)
+ *   [VR, m, info]          = kp207d('trevc', T, Z, howmny)           dtrevc_ side 'R'; howmny 'B' = back-transform
+ *                                                                          into Z, 'A' = eigenvectors of T (Z unused)
  *   [V, info]              = kp207d('gebak', scale, ilo, ihi, V, side)     job 'B'
  *   [LU, ipiv, info]       = kp207d('getrf', A)
  *   [Ai, info]             = kp207d('getri', LU, ipiv)                optimal workspace
@@ -37,8 +42,8 @@ extern void dgehrd_(const I *, const I *, const I *, double *, const I *, double
 extern void dorghr_(const I *, const I *, const I *, double *, const I *, const double *, double *, const I *, I *);
 extern void dhseqr_(const char *, const char *, const I *, const I *, const I *, double *, const I *, double *, double *, double *,
                     const I *, double *, const I *, I *);
-extern void dtrevc3_(const char *, const char *, I *, const I *, double *, const I *, double *, const I *, double *, const I *,
-                     const I *, I *, double *, const I *, I *);
+extern void dtrevc_(const char *, const char *, I *, const I *, double *, const I *, double *, const I *, double *, const I *,
+                    const I *, I *, double *, I *);
 extern void dgebak_(const char *, const char *, const I *, const I *, const I *, const double *, const I *, double *, const I *, I *);
 extern void dgetrf_(const I *, const I *, double *, const I *, I *, I *);
 extern void dgetri_(const I *, double *, const I *, const I *, double *, const I *, I *);
@@ -194,16 +199,14 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[]) {
         if (nlhs > 4) plhs[4] = mxCreateDoubleScalar((double)info);
         return;
     }
-    if (is(mode, "trevc3")) {
-        NEED(5);
+    if (is(mode, "trevc")) {
+        NEED(4);
         str(prhs[3], c1, sizeof c1, "howmny");
         mxArray *T = square(prhs[1], &n, "T"), *Z = square(prhs[2], &n, "Z");
-        I lda = n > 0 ? n : 1, mm = n, m = 0, blocked = (I)num(prhs[4], "blocked");
+        I lda = n > 0 ? n : 1, mm = n, m = 0;
         I sel = 0;
-        dtrevc3_("R", c1, &sel, &n, mxGetPr(T), &lda, &wq, &lda, mxGetPr(Z), &lda, &mm, &m, &wq, &lw, &info);
-        lw = blocked ? (I)wq : 3 * n;
-        double *work = mxMalloc((size_t)(lw > 1 ? lw : 1) * sizeof(double));
-        dtrevc3_("R", c1, &sel, &n, mxGetPr(T), &lda, &wq, &lda, mxGetPr(Z), &lda, &mm, &m, work, &lw, &info);
+        double *work = mxMalloc((size_t)(3 * n > 1 ? 3 * n : 1) * sizeof(double));
+        dtrevc_("R", c1, &sel, &n, mxGetPr(T), &lda, &wq, &lda, mxGetPr(Z), &lda, &mm, &m, work, &info);
         plhs[0] = Z;
         if (nlhs > 1) plhs[1] = mxCreateDoubleScalar((double)m);
         if (nlhs > 2) plhs[2] = mxCreateDoubleScalar((double)info);

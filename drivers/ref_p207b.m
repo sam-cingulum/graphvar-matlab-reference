@@ -5,7 +5,7 @@ function ref_p207b(bctDir, gvDir, inDir, outDir, part)
 % BCT 2019-03-03 is first on the path; GraphVar's own helpers (src/gui/helper) are also on it.
 %   env    versions; ilaenv (DGEHRD, DORGHR, DTREVC, DGEBAL) and iparmq tables for DHSEQR, n = 2..400
 %   stage  real non-symmetric eig, stage by stage (07d stage 0, stages A to G): eig, dgeev, dgeevx, dgebal, dgehrd, dorghr,
-%          dhseqr, dtrevc3 (blocked and 3n workspace), dgebak
+%          dhseqr, dtrevc (libmwlapack has no dtrevc3_; 'B' back-transforms into Z, 'A' gives the eigenvectors of T), dgebak
 %   inv    inv, dgetrf, dgecon, dgetri, lu, rcond, M\eye, and the warnings (stage H)
 %   mld    diag(d)\A against A./d and A.*(1./d), with special values (stage I)
 %   mfpt   BCT mean_first_passage_time and GraphVar mean_first_passage_time2, with diag\W and eig(P.') recorded
@@ -13,6 +13,8 @@ function ref_p207b(bctDir, gvDir, inDir, outDir, part)
 %          error text with one argument and with an identifier
 %   misc   kcore_bu / kcore_bd at special k (NaN, negative, non-integer, Inf, -0)
 % Notes are recorded; nothing here is a copy of BCT or GraphVar code. The kp207d MEX calls LAPACK routines by name only.
+% The MEX files are built once, before any part, by build_mex_all (drivers/build_mex_all.m) into outDir/mex; a part never
+% compiles, it only finds them and stops loudly if they are missing.
 gvHelp = fullfile(gvDir, 'src', 'gui', 'helper');
 addpath(gvHelp);
 addpath(bctDir);
@@ -22,9 +24,9 @@ out = fullfile(outDir, ['p207b_' part '.jsonl']);
 if isfile(out), delete(out); end
 q = jsondecode(fileread(fullfile(inDir, ['p207b_' part '.json'])));
 switch part
-    case 'env', build_mex(outDir); do_env(out, outDir);
-    case 'stage', build_mex(outDir); do_stage(out, outDir, q);
-    case 'inv', build_mex(outDir); do_inv(out, outDir, q);
+    case 'env', use_mex(outDir); do_env(out, outDir);
+    case 'stage', use_mex(outDir); do_stage(out, outDir, q);
+    case 'inv', use_mex(outDir); do_inv(out, outDir, q);
     case 'mld', do_mld(out, outDir, q);
     case 'mfpt', do_mfpt(out, outDir, q);
     case 'log', do_log(out, outDir, q);
@@ -33,11 +35,12 @@ switch part
 end
 end
 
-function build_mex(outDir)
+function use_mex(outDir)
 mexDir = fullfile(outDir, 'mex');
-if ~isfolder(mexDir), mkdir(mexDir); end
-mex('-R2018a', '-silent', '-outdir', mexDir, fullfile('probes', 'p207d', 'kp207d.c'), '-lmwlapack', '-lmwblas');
 addpath(mexDir);
+if exist('kp207d', 'file') ~= 3
+    error('ref_p207b:nomex', 'kp207d MEX not found in %s (build_mex_all must run before every part)', mexDir);
+end
 end
 
 function do_env(out, outDir)
@@ -115,12 +118,10 @@ for k = 1:numel(mats)
         [T, Z, wr, wi, info] = kp207d('hseqr', H, Qm, ilo, ihi, 'S', 'V');
         rec.outputs.hseqr_T = T; rec.outputs.hseqr_Z = Z; rec.outputs.hseqr_wr = wr; rec.outputs.hseqr_wi = wi;
         rec.notes.hseqr_info = info;
-        [VRt, mm, info] = kp207d('trevc3', T, Z, 'B', 1);
-        rec.outputs.trevc3_VR = VRt; rec.notes.trevc3_m = mm; rec.notes.trevc3_info = info;
-        if n >= 4
-            [VRu, ~, ~] = kp207d('trevc3', T, Z, 'B', 0);
-            rec.outputs.trevc3u_VR = VRu;
-        end
+        [VRt, mm, info] = kp207d('trevc', T, Z, 'B');
+        rec.outputs.trevc_VR = VRt; rec.notes.trevc_m = mm; rec.notes.trevc_info = info;
+        [VRx, ~, info] = kp207d('trevc', T, zeros(n), 'A');
+        rec.outputs.trevc_X = VRx; rec.notes.trevc_X_info = info;
         [Vb, info] = kp207d('gebak', sc, ilo, ihi, VRt, 'R');
         rec.outputs.gebak_V = Vb; rec.notes.gebak_info = info;
     catch err
