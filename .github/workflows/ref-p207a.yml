@@ -1,0 +1,113 @@
+name: "P2-07 battery A (eigenvector and subgraph centrality, exp, strengths, k-core, GTOM, flow coefficient, Floyd, route efficiency), gated"
+on: workflow_dispatch
+permissions:
+  contents: read
+env:
+  MKL_CBWR: COMPATIBLE
+  MKL_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+jobs:
+  r2026b:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, draw: 1}
+          - {os: ubuntu-22.04, draw: 2}
+          - {os: ubuntu-22.04, draw: 3}
+          - {os: ubuntu-22.04, draw: 4}
+          - {os: ubuntu-22.04, draw: 5}
+          - {os: ubuntu-22.04, draw: 6}
+          - {os: ubuntu-24.04, draw: 1}
+          - {os: ubuntu-24.04, draw: 2}
+          - {os: ubuntu-24.04, draw: 3}
+          - {os: ubuntu-24.04, draw: 4}
+          - {os: ubuntu-24.04, draw: 5}
+          - {os: ubuntu-24.04, draw: 6}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 600
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Approved CPU only
+        run: mkdir -p results/p207a && gate/cpu_guard.sh results/p207a/cpu.txt
+      - name: Generate synthetic inputs
+        run: python3 -I tools/gen_p207a.py cases/p207a
+      - name: Record input hashes
+        run: sha256sum cases/p207a/*.json tools/gen_p207a.py drivers/ref_p207a.m | tee results/p207a/inputs_sha256.txt
+      - name: Fetch and verify GraphVar 2.03a from NITRC (never committed)
+        run: tools/fetch_graphvar.sh "$RUNNER_TEMP/gv"
+      - name: Fetch and verify BCT 2019-03-03 (never committed)
+        run: tools/fetch_bct.sh "$RUNNER_TEMP/bct"
+      - id: setup
+        name: Genuine MATLAB R2026b, gated (exact CPU, pinned binaries, ABI preflight, effective-MKL probe)
+        uses: ./gate/open
+        with:
+          products: Statistics_and_Machine_Learning_Toolbox
+          record: results/p207a/cpu.txt
+          out: results/p207a/gate
+      - name: Battery A, part env
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207a(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p207a', 'results/p207a', 'env')
+      - name: Battery A, part eig
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 60
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207a(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p207a', 'results/p207a', 'eig')
+      - name: Battery A, part expv
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207a(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p207a', 'results/p207a', 'expv')
+      - name: Battery A, part small
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 60
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207a(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p207a', 'results/p207a', 'small')
+      - name: Battery A, part flow
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 60
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207a(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p207a', 'results/p207a', 'flow')
+      - name: Battery A, part flo
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 60
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207a(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p207a', 'results/p207a', 'flo')
+      - name: Battery A, part rout
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 120
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207a(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p207a', 'results/p207a', 'rout')
+      - name: Battery A, part big
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 40
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207a(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p207a', 'results/p207a', 'big')
+      - name: Genuine MATLAB R2026b, gated (closing effective-MKL probe)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        uses: ./gate/close
+        with:
+          out: results/p207a/gate
+      - name: Hash outputs
+        if: ${{ always() && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          (cd results/p207a && sha256sum p207a_*.jsonl) | tee results/p207a/outputs_sha256.txt
+      - name: Upload
+        if: ${{ always() && steps.setup.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: p207a-${{ matrix.os }}-${{ matrix.draw }}
+          path: results/p207a

@@ -140,7 +140,7 @@ step 0c; `ref-phase1-gated.yml` also adds `maxNumCompThreads(1)` to its three ba
 never set, so it measures under one thread like every other gated battery),
 `ref-nm.yml`, `ref-nm2.yml` (its R2026b job; the `old` job is evidence on R2021b-R2023a, so it has no CPU gate or pins, but
 its actions are SHA-pinned), `ref-nm3.yml`, `ref-nm4.yml`, `ref-nm5.yml`, `ref-nm-rank.yml`, `ref-p2.yml`, `ref-p2b.yml`,
-`ref-p2c.yml`, `ref-p2d.yml`. In each, the battery commands, inputs, drivers and timeouts are unchanged. The changes
+`ref-p2c.yml`, `ref-p2d.yml`, and (16 Dec 2026, new) `ref-p207a.yml`, the P2-07 battery A (eigenvector and subgraph centrality, vector `exp`, strengths, k-core, GTOM, flow coefficient, Floyd, route efficiency; one MATLAB step per part, each skipped only on cancellation). In each, the battery commands, inputs, drivers and timeouts are unchanged. The changes
 are: the gate steps, the release check at the start of each command, SHA-pinned actions, `persist-credentials: false`,
 and the gate directory added to the upload where the upload did not already take the whole results folder.
 
