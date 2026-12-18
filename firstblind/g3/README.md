@@ -46,15 +46,15 @@ patient data, no libm in any word. `python3 -I -B firstblind/g3/make_input.py --
 
 | File | What it is |
 |---|---|
-| `.github/workflows/ref-g3-timing.yml` | the timing smoke (not scored): profile `timing` (the g3 kit plus the part `fn`), label `TIMING_SEED`, 12 draws per OS, every part twice (clean, probed) through the paired session. Seed and manifest are `firstblind/g3-timing/SEED` and `MANIFEST.txt` (change both together; the gate self-test rebuilds the kit and compares). Leaves, per draw: `timing/outcomes.tsv` (each job's outcome against `expect.json`), `timing/observed.tsv` (per job: outcome, identifier, counts, dialog titles, `item_e` totals, SI1 NaN counts; no word), `timing/steps.tsv`, and the clean run's `g3_*.jsonl` without blobs as `records-<os>-<draw>` (disclosed-seed data) |
+| `.github/workflows/ref-g3-timing.yml` | the timing smoke (not scored): profile `timing` (the g3 kit plus the part `fn`), label `TIMING_SEED`, 40 draws per OS (run 50319345983 refused 9 of 24 draws for their CPU; `register` needs at least 12 approved draws per OS), every part twice (clean, probed) through the paired session. Seed and manifest are `firstblind/g3-timing/SEED` and `MANIFEST.txt` (change both together; the gate self-test rebuilds the kit and compares). Leaves, per draw: `timing/outcomes.tsv` (each job's outcome against `expect.json`), `timing/observed.tsv` (per job: outcome, identifier, counts, dialog titles, `item_e` totals, SI1 NaN counts; no word), `timing/steps.tsv`, `timing/matlab_orphans.tsv` (see below), and the clean run's `g3_*.jsonl` without blobs as `records-<os>-<draw>` (disclosed-seed data) |
 | `.github/workflows/ref-g3-firstblind.yml` | the kit smoke (`kit = smoke`, `firstblind/g3/SMOKE`, label `SMOKE_SEED`) and G3 itself (`kit = holdout`, `firstblind/g3/HOLDOUT`, label `SEED`); main only, attempt 1 only; matrix jobs `reference (<os>, <draw>)`, records `draw-<os>-<draw>-a1`, words `words-<os>-<draw>-a1-<k>`; the verdict job is `gate/run_verdict.py` plus `words.py check-sizes` |
-| `words.py` | `plan`, `kit-txt`, `pack` (the clean run's `results/g3`, bytes unchanged, into parts of at most 1.4e9 bytes with `words/manifest.tsv`), `check-tree` and `pack` (with the kit: also refuse a `g3_<part>.jsonl` of a part the kit does not run), `check-parts` (the kit's RUNNABLE parts, those with at least one matlab job, and their timeouts equal the workflow's steps), `steps` (writes `timing/steps.tsv`), `check-sizes`; `STEPS` is the table of the 20 steps (and `fn`) with the paired session's step names and timeouts. F14 is all engine-only (the driver skips it): it has no step and no file |
+| `words.py` | `plan`, `kit-txt`, `pack` (the clean run's `results/g3`, bytes unchanged, into parts of at most 1.4e9 bytes with `words/manifest.tsv`), `check-tree` and `pack` (with the kit: also refuse a `g3_<part>.jsonl` of a part the kit does not run), `check-parts` (the kit's RUNNABLE parts, those with at least one matlab job, and their timeouts equal the workflow's steps), `steps` (writes `timing/steps.tsv`), `check-sizes`; `STEPS` is the table of the 20 steps (and `fn`) with the paired session's step names and timeouts, `budget` prints the timeout arithmetic. F14 is all engine-only (the driver skips it): it has no step and no file |
 | `g3_outcomes.py` | each job's outcome, read from its record (`RETURNED`, `REFUSED:<identifier>`, `MISSING`, ...), as the table `gate/run_verdict.py --outcomes` judges. The timing profile may expect `ANY` (never accepting EMPTY); the kit smoke and the holdout have NO `ANY`: every matlab job has an exact outcome, from `expect.json` or from `TIMING_OUTCOMES.json` (`--registered`, required), and a job without one is an error. `check` (before any MATLAB step), `plan` (the timing run's draw record: run, head sha, each draw's CPU, gate line and `observed.tsv` sha256, from the provider's listings and digest-checked archives; the timing workflow uploads it as `timing-plan-a<attempt>`) and `register` (writes `TIMING_OUTCOMES.json`, and `TIMING_RUN.json` beside it with the run id, head sha, the approved draws and each `observed.tsv` sha256, from that record and exactly one `observed.tsv` per approved draw, named `<os>/<draw>=FILE`: at least 12 approved draws per OS, no missing, extra or repeated draw or file, each file the sha256 the record holds; a lost draw or any job whose outcome, identifier or dialog differs between draws refuses, listing it, and writes nothing) |
 | `test_words.py`, `test_g3_outcomes.py`, `test_workflow.py` | tests; the gate self-test runs them and the plan job of the firstblind workflow runs the first two |
 
 - One step per part of the kit, except `inj`: the driver writes the `env` and the `inj` records in one run of the part `env`
   (`g3_env.jsonl`; `ref_g3.m` has no code for a part `inj`, which would write nothing and fail `G3:nothing_returned`), so the
-  step `env` stands for both and its timeout is their `timeout_s` together (90 minutes). The paired session wants step names `^[a-z][a-z0-9_]{0,31}$`, so `F10-268` runs as session step `f10_268`
+  step `env` stands for both. The kit budgets 90 minutes for them together (`timeout_s` 30 + 60), the step has 150 (`words.py` `ENV_STEP_MINUTES`; run 50319345983's env took 110 minutes and hit the old 90). `check-parts` still requires the kit's env + inj to be 90 (`KIT_STEP_MINUTES`) and every other step's timeout to equal the kit's, so `make_input.py` (pinned by the private repository) and the kits' manifests are unchanged. The paired session wants step names `^[a-z][a-z0-9_]{0,31}$`, so `F10-268` runs as session step `f10_268`
   and the driver gets the part's own name (`g3_step('clean', 'F10-268')`). A step's `timeout-minutes` is the kit's `timeout_s`
   for the part divided by 60.
 - The driver's scratch folder (`G3_WORK`) is `$RUNNER_TEMP/g3work`, outside `results/g3`. After the clean run
@@ -72,3 +72,32 @@ patient data, no libm in any word. `python3 -I -B firstblind/g3/make_input.py --
   manifest of the outcomes-built kit, which exists only after the timing smoke.
 - H10: the public kit's pins (`PUBLIC.sha256` in the private repository) are the sha256 of `make_input.py` and
   `menu_arm_table.tsv` here (unchanged by this work); `gate/pins.tsv` is unchanged.
+
+## No MATLAB process outlives its step; the budget (both workflows)
+
+- `gate/matlab_reaper.py` brackets every MATLAB step, clean and probed. A step before it (`pre_<id>`, `check`) asserts that no
+  process named `MATLAB` or `matlab` is running (it waits up to 20 s for one that is still exiting), and the MATLAB step runs only
+  if that passed. A step after it (`post_<id>`, `reap`, `always()`, so also after a failure or a timeout) finds every MATLAB process
+  still running, sends TERM, waits 10 s, sends KILL to what is left, and fails the job if it found any (the probed run then does not
+  start, like after any failed clean step). Before it signals anything, `reap` waits up to 20 s for a MATLAB that is still exiting
+  normally to leave by itself: one that left is not recorded and does not fail the step. It signals only inside GitHub Actions and
+  reads `comm`, never a command line.
+- The census: after `gate/open` (step id `setup`) a `reap` with role `gate` and step `open` (`gate_open`, `always()` and approved)
+  records and kills whatever the gate's probes left behind. It fails the job only when something survives KILL (exit 2); exit 1
+  (found, gone) is recorded and does not fail. `check` never takes role `gate`.
+  `matlab_reaper.py` never uses exit 1 for its own failures: usage, a refusal (bad role or step, `GITHUB_ACTIONS` not true, a
+  malformed log) and any unexpected exception end with exit 3 (message or traceback on stderr), so `|| [ $? -eq 1 ]` accepts only
+  "found and gone". The module is also kept free of Python 3.12-only syntax (ubuntu-22.04 runs 3.10); a test checks it.
+- `results/session/timing/matlab_orphans.tsv` (first line `matlab-orphans-v1`; one line per process found:
+  `phase  role  step  pid  comm  kill_needed  result`, phase `before` or `after`, role `clean`, `probed` or `gate`, result `present`, `terminated`, `killed` or
+  `survived`) is uploaded with the timing records, is a member of the draw record and of the run verdict, and is in
+  `g3_outcomes.TIMING_MEMBERS`. It exists only if a process was found.
+- `timing/steps.tsv` keeps the scorer's format exactly (3 columns, the four outcomes, `timed_out` 1 only for `cancelled`). The one
+  change: a clean step that GitHub reports as `success` but that left a process behind (an `after` line of the clean role in
+  `matlab_orphans.tsv`) is written as `failure` (`words.py steps ... --orphans results/session/timing/matlab_orphans.tsv`). A step
+  that did not succeed keeps its own outcome. The scorer then treats that part as a step that did not succeed (INCONCLUSIVE, not an
+  engine failure); the process itself is in `matlab_orphans.tsv`.
+- Budget: the job `timeout-minutes` is 360, the most GitHub-hosted runners allow (was 330). The step `Timeout arithmetic (recorded)`
+  writes `words.py budget` to `results/session/budget.txt`: the step timeouts sum to 525 minutes per run for G3 (555 with `fn` for
+  the timing smoke), 1,050 (1,110) for clean plus probed, against 360. The step timeouts are ceilings, not an estimate: the job
+  fits only while the steps' actual times stay below them. A draw that hits the 360-minute cap is a measured result, not a harness fault.

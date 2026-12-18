@@ -12,6 +12,9 @@ FIRSTBLIND = (REPO / ".github" / "workflows" / "ref-g3-firstblind.yml").read_tex
 TIMING = (REPO / ".github" / "workflows" / "ref-g3-timing.yml").read_text()
 sys.path.insert(0, str(HERE))
 import words  # noqa: E402
+import g3_outcomes  # noqa: E402
+
+LOG = "results/session/timing/matlab_orphans.tsv"
 
 ALL = list(words.STEPS)
 TIMING_STEPS = ALL + [words.FN_STEP]
@@ -77,9 +80,104 @@ class Both(unittest.TestCase):
     def test_step_outcomes_are_listed_for_every_part_in_order(self):
         for text, steps, kind in ((FIRSTBLIND, ALL, "g3"), (TIMING, TIMING_STEPS, "timing")):
             line = re.search(r"words\.py steps results/session/timing/steps\.tsv " + kind + r" ([^\n]*)\n", text)[1]
+            self.assertTrue(line.endswith(f" --orphans {LOG}"), line)       # the reaper's record marks a clean step that left MATLAB
+            line = line[:-len(f" --orphans {LOG}")]
             self.assertEqual(re.findall(r"([A-Za-z0-9-]+)=\$\{\{ steps\.(c_[a-z0-9_]+)\.outcome \}\}", line),
                              [(p, f"c_{s}") for p, s, _ in steps])
             self.assertEqual(re.sub(r"[A-Za-z0-9-]+=\$\{\{ steps\.c_[a-z0-9_]+\.outcome \}\}", "", line).strip(), "")
+
+    def test_no_matlab_process_outlives_its_step(self):
+        """Every MATLAB step, clean and probed, is bracketed by gate/matlab_reaper.py: a check before (the step runs only if it
+        passed) and a reap after, even after a failure or a timeout; the record is a member of the draw record."""
+        for text, steps in ((FIRSTBLIND, ALL), (TIMING, TIMING_STEPS)):
+            for role in ("clean", "probed"):
+                begin = "begin_" + role
+                n = 0
+                for step, part, minutes, sid in role_steps(text, role):
+                    n += 1
+                    blocks = re.search(
+                        r"      - id: pre_" + sid + r"\n        name: \"No MATLAB process running before: [^\n]*\"\n        if: \$\{\{ ([^\n]*) \}\}\n"
+                        r"        run: python3 -I -B gate/matlab_reaper\.py check " + re.escape(LOG) + " " + role + " " + step + r"\n"
+                        r"      - id: " + sid + r"\n        name: \"[^\n]*\"\n        if: \$\{\{ ([^\n]*) \}\}\n        timeout-minutes: " + str(minutes) + r"\n"
+                        r"        uses: matlab-actions/run-command@[0-9a-f]{40}\n        with:\n          command: [^\n]*\n"
+                        r"      - id: post_" + sid + r"\n        name: \"No MATLAB process left after: [^\n]*\"\n        if: \$\{\{ ([^\n]*) \}\}\n"
+                        r"        run: python3 -I -B gate/matlab_reaper\.py reap " + re.escape(LOG) + " " + role + " " + step + r"\n", text)
+                    self.assertIsNotNone(blocks, (role, sid))
+                    pre_if, step_if, post_if = blocks.groups()
+                    self.assertEqual(step_if, pre_if + f" && steps.pre_{sid}.outcome == 'success'")      # the step runs only after a clear check
+                    self.assertIn("!cancelled()", pre_if)                     # a failed earlier step does not stop the check (or the next step)
+                    self.assertIn(f"steps.{begin}.outcome == 'success'", pre_if)
+                    self.assertEqual(post_if, f"always() && steps.cpu.outputs.approved == 'true' && steps.{begin}.outcome == 'success'")
+                self.assertEqual(n, len(steps))
+                self.assertEqual(text.count(f"gate/matlab_reaper.py check {LOG} {role} "), len(steps))
+                self.assertEqual(text.count(f"gate/matlab_reaper.py reap {LOG} {role} "), len(steps))
+            # the last reap is before the pair gate reopens the sealed run and the gate closes: no MATLAB runs while they judge
+            self.assertLess(text.rindex("gate/matlab_reaper.py reap"), text.index('name: "Pair: reopen the sealed clean run'))
+            self.assertLess(text.index("- id: post_c_" + ALL[-1][1] + "\n") if text is FIRSTBLIND else text.index("- id: post_c_fn\n"),
+                            text.index("- id: tree\n"))
+            self.assertLess(text.index("- id: begin_probed"), text.index("- id: pre_p_env\n"))
+            # the reaper's record is kept: uploaded with the timing folder, a member of the draw record and of the verdict
+            self.assertIn("            results/session/timing/\n", text)
+            self.assertIn("            results/session/timing/matlab_orphans.tsv\n", text.split("- name: Draw record", 1)[1])
+            self.assertIn("--member timing/matlab_orphans.tsv", text.split("  verdict:\n", 1)[1])
+            self.assertIn("python3 -I -B gate/matlab_reaper.py", text)
+            self.assertNotIn("pkill", text)
+            self.assertNotIn("killall", text)
+        self.assertIn("timing/matlab_orphans.tsv", g3_outcomes.TIMING_MEMBERS)
+
+    def test_the_gate_census_runs_after_gate_open_and_fails_only_when_a_process_survives_kill(self):
+        """After gate/open (step id setup) a reap with role gate and step open records and kills what the gate's probes left; it runs
+        if always() && approved, exit 1 (found, gone) does not fail the step, exit 2 (survived KILL) does."""
+        for text in (FIRSTBLIND, TIMING):
+            census = re.search(
+                r"      - id: setup\n(?:        [^\n]*\n)+?          out: results/session/gate\n"
+                r"      - id: gate_open\n        name: \"[^\n]*\"\n        if: \$\{\{ always\(\) && steps\.cpu\.outputs\.approved == 'true' \}\}\n"
+                r"        run: python3 -I -B gate/matlab_reaper\.py reap " + re.escape(LOG) + r" gate open \|\| \[ \$\? -eq 1 \]\n"
+                r"      - id: begin_clean\n", text)
+            self.assertIsNotNone(census)
+            self.assertEqual(text.count("matlab_reaper.py reap " + LOG + " gate open"), 1)
+            self.assertEqual(text.count("matlab_reaper.py check " + LOG + " gate"), 0)       # check never takes the gate role
+            self.assertIn("A draw that hits the job's 360-minute cap is a measured result, not a harness fault.", text)
+
+    def test_the_gate_open_line_accepts_exit_1_only_and_fails_on_2_and_3(self):
+        """The shell line of gate_open (run by bash -e, as GitHub runs a step): exit 0 and 1 pass, 2 (survived KILL) and 3 (usage,
+        refusal, an exception in the tool) fail; and the real tool refusing its arguments fails the line."""
+        import subprocess
+        import tempfile
+        for text in (FIRSTBLIND, TIMING):
+            line = re.search(r"      - id: gate_open\n(?:        [^\n]*\n)*?        run: ([^\n]*)\n", text)[1]
+            tool = "python3 -I -B gate/matlab_reaper.py"
+            self.assertTrue(line.startswith(tool + " reap "), line)
+            for code, ok in ((0, True), (1, True), (2, False), (3, False)):
+                stub = line.replace(tool, f"sh -c 'exit {code}' --", 1)
+                got = subprocess.run(["bash", "-e", "-c", stub], capture_output=True, text=True).returncode
+                self.assertEqual(got == 0, ok, (code, got))
+            with tempfile.TemporaryDirectory(dir=str(pathlib.Path(__file__).resolve().parent)) as d:
+                bad = line.replace(" gate open", " nogate open").replace(LOG, d + "/x.tsv")
+                real = subprocess.run(["bash", "-e", "-c", bad], capture_output=True, text=True,
+                                      cwd=str(pathlib.Path(__file__).resolve().parents[2]))
+                self.assertNotEqual(real.returncode, 0, real.stdout + real.stderr)           # the step fails (bash's own status of the || test)
+                self.assertIn("ROLE is clean or probed or gate", real.stderr)
+
+    def test_the_env_step_has_150_minutes_and_the_job_360(self):
+        for text, kind in ((FIRSTBLIND, "g3"), (TIMING, "timing")):
+            for role in ("clean", "probed"):
+                self.assertEqual([m for p, s, m, sid in role_steps(text, role) if p == "env"], [150])
+            jobs = re.findall(r"\n  reference:\n(?:    [^\n]*\n|\n)*?    timeout-minutes: ([0-9]+)\n", text)
+            self.assertEqual(jobs, ["360"])
+            self.assertLessEqual(int(jobs[0]), 360)                            # GitHub-hosted runners allow at most 360 minutes
+            self.assertEqual(int(jobs[0]), words.JOB_MINUTES)
+            self.assertIn(f"run: python3 -I -B firstblind/g3/words.py budget {kind} 360 | tee results/session/budget.txt\n", text)
+            # the arithmetic, from the workflow's own steps: it is words.py's, and it is recorded in the job
+            steps = ALL + ([words.FN_STEP] if kind == "timing" else [])
+            per_run = sum(m for _, _, m in steps)
+            for role in ("clean", "probed"):
+                self.assertEqual(sum(m for _, _, m, _ in role_steps(text, role)), per_run)
+            sums = words.budget_text(kind, int(jobs[0]))
+            self.assertIn(f"step timeouts sum to {per_run} min", sums)
+            self.assertIn(f"2 x {per_run} = {2 * per_run} min", sums)
+            if type(self) is Both:                                           # once, not once per profile class
+                print(f"\n{kind}: " + sums.replace("\n", "\n    "), file=sys.stderr)
 
 
 class FirstblindShape(Both):
@@ -183,13 +281,20 @@ class TimingShape(Both):
         self.assertTrue(manifest and all(re.fullmatch(r"[0-9a-f]{64}  \S+", l) for l in manifest))
         self.assertEqual([l.split("  ")[1] for l in manifest], sorted(l.split("  ")[1] for l in manifest))
 
-    def test_twelve_draws_per_os_and_the_records_are_kept(self):
+    def test_forty_draws_per_os_and_the_records_are_kept(self):
+        # Run 50319345983 refused 9 of 24 draws for their CPU (a 35-45% approved yield was expected); the registration needs
+        # g3_outcomes.MIN_DRAWS approved draws on each OS, so the matrix has 40 per OS, numbered 1..40 with no gap.
+        self.assertEqual(g3_outcomes.MIN_DRAWS, 12)
         for os_ in words.OSES:
-            self.assertEqual(len(re.findall(r"- \{os: " + re.escape(os_) + r", draw: [0-9]+\}", TIMING)), 12)
+            self.assertEqual([int(d) for d in re.findall(r"- \{os: " + re.escape(os_) + r", draw: ([0-9]+)\}", TIMING)], list(range(1, 41)))
+        self.assertEqual(len(re.findall(r"- \{os: [^,]+, draw: [0-9]+\}", TIMING)), 80)
+        self.assertGreaterEqual(40 * 0.30, g3_outcomes.MIN_DRAWS)             # 12 approved even at a 30% yield (the measured run: 15 of 24 approved, 24.04 alone 6 of 12)
+        # the kit smoke and G3's own draws are not the timing smoke's: they keep their rulings
+        self.assertEqual((words.SMOKE_MAX_DRAWS, words.HOLDOUT_DRAWS), (12, 60))
         self.assertIn("name: records-${{ matrix.os }}-${{ matrix.draw }}", TIMING)
         self.assertIn("name: draw-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}", TIMING)
         verdict = TIMING.split("  verdict:\n", 1)[1]
-        self.assertIn("--member timing/observed.tsv --member timing/steps.tsv --outcomes timing/outcomes.tsv", verdict)
+        self.assertIn("--member timing/observed.tsv --member timing/steps.tsv --member timing/matlab_orphans.tsv --outcomes timing/outcomes.tsv", verdict)
         # the run's draw record for g3_outcomes.py register, written from the same fetched listings and archives the verdict judged
         tail = verdict.split("--outcomes timing/outcomes.tsv", 1)[1]
         self.assertIn('g3_outcomes.py plan "$RUNNER_TEMP/verdict/jobs.jsonl" "$RUNNER_TEMP/verdict/artifacts.jsonl"', tail)
@@ -199,6 +304,9 @@ class TimingShape(Both):
         self.assertNotRegex(tail, r"name: (draw|words)-")
         record = TIMING.split("- name: Draw record", 1)[1].split("if-no-files-found", 1)[0]
         self.assertIn("results/session/timing/observed.tsv", record)
+        # the plan reads exactly the members the timing workflow's draw record holds (g3_outcomes.TIMING_MEMBERS)
+        members = {"cpu.txt", "refused.txt", "gate/gate_open.txt", "gate/gate_close.txt", "pair/pair_verdict.txt", "pair/side_effects.txt"}
+        self.assertEqual(set(g3_outcomes.TIMING_MEMBERS), {m[len("results/session/"):] for m in re.findall(r"results/session/[a-z_/]+\.(?:txt|tsv)", record)})
         self.assertNotIn("words/manifest.tsv", record)
 
 

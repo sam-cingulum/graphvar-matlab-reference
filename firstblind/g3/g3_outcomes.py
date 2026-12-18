@@ -478,7 +478,7 @@ def run(kit, results, registered_path=None):
 
 TIMING_MEMBERS = ("cpu.txt", "refused.txt", "gate/gate_open.txt", "gate/gate_close.txt", "pair/pair_verdict.txt",
                   "pair/side_effects.txt", "timing/clean.tsv", "timing/probed.tsv", "timing/outputs.tsv", "timing/outcomes.tsv",
-                  "timing/observed.tsv", "timing/steps.tsv")     # what ref-g3-timing.yml uploads in a draw record
+                  "timing/observed.tsv", "timing/steps.tsv", "timing/matlab_orphans.tsv")     # what ref-g3-timing.yml uploads in a draw record
 
 
 def load_run_verdict():

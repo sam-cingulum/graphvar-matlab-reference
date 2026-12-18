@@ -11,6 +11,19 @@ name: "G3 TIMING SMOKE (not a firstblind, not scored): paired clean/probed sessi
 # What the timing smoke leaves for the lead: timing/outcomes.tsv (each job's outcome against the kit's expect.json), timing/observed.tsv (per
 # job: outcome, identifier, counts, dialog titles, the item-e totals and the SI1 NaN count; no word), timing/steps.tsv, and the clean run's
 # record files (g3_*.jsonl, no blobs: the K7 and K8 evidence and the disclosed-seed data, records-<os>-<draw>).
+#
+# No MATLAB process outlives its step (gate/matlab_reaper.py). Before every MATLAB step a step asserts that none is running (the MATLAB
+# step then runs only if it passed); after every MATLAB step, even one that failed or timed out, a step finds any MATLAB process still
+# running, sends it TERM, then KILL after a grace of 10 s, and records it (phase, role, step, pid, command name, whether KILL was needed,
+# result) in results/session/timing/matlab_orphans.tsv, which is uploaded with the timing records and is a member of the draw record. A
+# step that left one behind fails (so the probed run does not start), and its clean step is written as failure in timing/steps.tsv
+# (firstblind/g3/words.py steps --orphans): the columns and values are the ones the private scorer reads. Run 50319345983: env hit its
+# timeout and its MATLAB went on running while the later steps ran. The env step has 150 minutes (that run's env took 110), the job
+# 360 (the most GitHub-hosted runners allow); the step "Timeout arithmetic (recorded)" writes the sums to results/session/budget.txt.
+# A draw that hits the job's 360-minute cap is a measured result, not a harness fault.
+# A reap also waits up to 20 s for a MATLAB that is still exiting normally to leave by itself before it counts anything (one that left
+# is not recorded). The same reap runs once after gate/open with role "gate" and step "open" (the census of what the gate's probes left
+# behind): it kills and records what it finds, and fails only when something survives KILL (exit 2; exit 1 is recorded and does not fail).
 on:
   workflow_dispatch:
 permissions:
@@ -37,6 +50,34 @@ jobs:
           - {os: ubuntu-22.04, draw: 10}
           - {os: ubuntu-22.04, draw: 11}
           - {os: ubuntu-22.04, draw: 12}
+          - {os: ubuntu-22.04, draw: 13}
+          - {os: ubuntu-22.04, draw: 14}
+          - {os: ubuntu-22.04, draw: 15}
+          - {os: ubuntu-22.04, draw: 16}
+          - {os: ubuntu-22.04, draw: 17}
+          - {os: ubuntu-22.04, draw: 18}
+          - {os: ubuntu-22.04, draw: 19}
+          - {os: ubuntu-22.04, draw: 20}
+          - {os: ubuntu-22.04, draw: 21}
+          - {os: ubuntu-22.04, draw: 22}
+          - {os: ubuntu-22.04, draw: 23}
+          - {os: ubuntu-22.04, draw: 24}
+          - {os: ubuntu-22.04, draw: 25}
+          - {os: ubuntu-22.04, draw: 26}
+          - {os: ubuntu-22.04, draw: 27}
+          - {os: ubuntu-22.04, draw: 28}
+          - {os: ubuntu-22.04, draw: 29}
+          - {os: ubuntu-22.04, draw: 30}
+          - {os: ubuntu-22.04, draw: 31}
+          - {os: ubuntu-22.04, draw: 32}
+          - {os: ubuntu-22.04, draw: 33}
+          - {os: ubuntu-22.04, draw: 34}
+          - {os: ubuntu-22.04, draw: 35}
+          - {os: ubuntu-22.04, draw: 36}
+          - {os: ubuntu-22.04, draw: 37}
+          - {os: ubuntu-22.04, draw: 38}
+          - {os: ubuntu-22.04, draw: 39}
+          - {os: ubuntu-22.04, draw: 40}
           - {os: ubuntu-24.04, draw: 1}
           - {os: ubuntu-24.04, draw: 2}
           - {os: ubuntu-24.04, draw: 3}
@@ -49,9 +90,37 @@ jobs:
           - {os: ubuntu-24.04, draw: 10}
           - {os: ubuntu-24.04, draw: 11}
           - {os: ubuntu-24.04, draw: 12}
+          - {os: ubuntu-24.04, draw: 13}
+          - {os: ubuntu-24.04, draw: 14}
+          - {os: ubuntu-24.04, draw: 15}
+          - {os: ubuntu-24.04, draw: 16}
+          - {os: ubuntu-24.04, draw: 17}
+          - {os: ubuntu-24.04, draw: 18}
+          - {os: ubuntu-24.04, draw: 19}
+          - {os: ubuntu-24.04, draw: 20}
+          - {os: ubuntu-24.04, draw: 21}
+          - {os: ubuntu-24.04, draw: 22}
+          - {os: ubuntu-24.04, draw: 23}
+          - {os: ubuntu-24.04, draw: 24}
+          - {os: ubuntu-24.04, draw: 25}
+          - {os: ubuntu-24.04, draw: 26}
+          - {os: ubuntu-24.04, draw: 27}
+          - {os: ubuntu-24.04, draw: 28}
+          - {os: ubuntu-24.04, draw: 29}
+          - {os: ubuntu-24.04, draw: 30}
+          - {os: ubuntu-24.04, draw: 31}
+          - {os: ubuntu-24.04, draw: 32}
+          - {os: ubuntu-24.04, draw: 33}
+          - {os: ubuntu-24.04, draw: 34}
+          - {os: ubuntu-24.04, draw: 35}
+          - {os: ubuntu-24.04, draw: 36}
+          - {os: ubuntu-24.04, draw: 37}
+          - {os: ubuntu-24.04, draw: 38}
+          - {os: ubuntu-24.04, draw: 39}
+          - {os: ubuntu-24.04, draw: 40}
     name: reference (${{ matrix.os }}, ${{ matrix.draw }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 330
+    timeout-minutes: 360
     steps:
       # Attempt 1 only, never a rerun: the timing numbers are of one dispatch.
       - name: Attempt 1 only (never a rerun)
@@ -85,6 +154,11 @@ jobs:
       - name: Disk free (recorded)
         if: ${{ steps.cpu.outputs.approved == 'true' }}
         run: df -k --output=target,size,avail . "$RUNNER_TEMP" /mnt 2>/dev/null | tee results/session/disk.txt
+      # The timeout arithmetic, recorded: the step timeouts of both runs against the job's timeout-minutes (the 360 GitHub-hosted runners allow).
+      # The step timeouts are ceilings, not an estimate: the job fits only while the steps' actual times stay below them.
+      - name: Timeout arithmetic (recorded)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: python3 -I -B firstblind/g3/words.py budget timing 360 | tee results/session/budget.txt
       - name: Build the smoke kit from the committed seed; it must equal the committed manifest byte for byte
         if: ${{ steps.cpu.outputs.approved == 'true' }}
         run: |
@@ -114,159 +188,331 @@ jobs:
           products: Statistics_and_Machine_Learning_Toolbox
           record: results/session/cpu.txt
           out: results/session/gate
+      - id: gate_open
+        name: "No MATLAB process left after: gate/open (the gate's probes; any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv gate open || [ $? -eq 1 ]
       - id: begin_clean
         name: "Pair: start record of the clean run (machine, job, pinned MATLAB, watched inputs)"
         if: ${{ steps.cpu.outputs.approved == 'true' }}
         run: >-
           python3 -I gate/pair_gate.py begin-clean results/session/pair results/g3 results/session/gate
           "${{ matrix.os }}" "${{ matrix.draw }}" "$G3_KIT" drivers gate tools firstblind "$RUNNER_TEMP/bct" "$RUNNER_TEMP/gv"
+      - id: pre_c_env
+        name: "No MATLAB process running before: Clean run: env"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean env
       - id: c_env
         name: "Clean run: env"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
-        timeout-minutes: 90
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && steps.pre_c_env.outcome == 'success' }}
+        timeout-minutes: 150
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'env', @() g3_step('clean', 'env'))
+      - id: post_c_env
+        name: "No MATLAB process left after: Clean run: env (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean env
+      - id: pre_c_f1
+        name: "No MATLAB process running before: Clean run: F1"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean f1
       - id: c_f1
         name: "Clean run: F1"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && steps.pre_c_f1.outcome == 'success' }}
         timeout-minutes: 15
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f1', @() g3_step('clean', 'F1'))
+      - id: post_c_f1
+        name: "No MATLAB process left after: Clean run: F1 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean f1
+      - id: pre_c_f2
+        name: "No MATLAB process running before: Clean run: F2"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean f2
       - id: c_f2
         name: "Clean run: F2"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && steps.pre_c_f2.outcome == 'success' }}
         timeout-minutes: 10
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f2', @() g3_step('clean', 'F2'))
+      - id: post_c_f2
+        name: "No MATLAB process left after: Clean run: F2 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean f2
+      - id: pre_c_f3
+        name: "No MATLAB process running before: Clean run: F3"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean f3
       - id: c_f3
         name: "Clean run: F3"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && steps.pre_c_f3.outcome == 'success' }}
         timeout-minutes: 10
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f3', @() g3_step('clean', 'F3'))
+      - id: post_c_f3
+        name: "No MATLAB process left after: Clean run: F3 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean f3
+      - id: pre_c_f4
+        name: "No MATLAB process running before: Clean run: F4"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean f4
       - id: c_f4
         name: "Clean run: F4"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && steps.pre_c_f4.outcome == 'success' }}
         timeout-minutes: 50
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f4', @() g3_step('clean', 'F4'))
+      - id: post_c_f4
+        name: "No MATLAB process left after: Clean run: F4 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean f4
+      - id: pre_c_f4u
+        name: "No MATLAB process running before: Clean run: F4u"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean f4u
       - id: c_f4u
         name: "Clean run: F4u"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && steps.pre_c_f4u.outcome == 'success' }}
         timeout-minutes: 15
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f4u', @() g3_step('clean', 'F4u'))
+      - id: post_c_f4u
+        name: "No MATLAB process left after: Clean run: F4u (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean f4u
+      - id: pre_c_f5
+        name: "No MATLAB process running before: Clean run: F5"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean f5
       - id: c_f5
         name: "Clean run: F5"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && steps.pre_c_f5.outcome == 'success' }}
         timeout-minutes: 60
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f5', @() g3_step('clean', 'F5'))
+      - id: post_c_f5
+        name: "No MATLAB process left after: Clean run: F5 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean f5
+      - id: pre_c_f5u
+        name: "No MATLAB process running before: Clean run: F5u"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean f5u
       - id: c_f5u
         name: "Clean run: F5u"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && steps.pre_c_f5u.outcome == 'success' }}
         timeout-minutes: 10
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f5u', @() g3_step('clean', 'F5u'))
+      - id: post_c_f5u
+        name: "No MATLAB process left after: Clean run: F5u (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean f5u
+      - id: pre_c_f6
+        name: "No MATLAB process running before: Clean run: F6"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean f6
       - id: c_f6
         name: "Clean run: F6"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && steps.pre_c_f6.outcome == 'success' }}
         timeout-minutes: 35
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f6', @() g3_step('clean', 'F6'))
+      - id: post_c_f6
+        name: "No MATLAB process left after: Clean run: F6 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean f6
+      - id: pre_c_f7
+        name: "No MATLAB process running before: Clean run: F7"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean f7
       - id: c_f7
         name: "Clean run: F7"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && steps.pre_c_f7.outcome == 'success' }}
         timeout-minutes: 10
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f7', @() g3_step('clean', 'F7'))
+      - id: post_c_f7
+        name: "No MATLAB process left after: Clean run: F7 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean f7
+      - id: pre_c_f8
+        name: "No MATLAB process running before: Clean run: F8"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean f8
       - id: c_f8
         name: "Clean run: F8"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && steps.pre_c_f8.outcome == 'success' }}
         timeout-minutes: 35
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f8', @() g3_step('clean', 'F8'))
+      - id: post_c_f8
+        name: "No MATLAB process left after: Clean run: F8 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean f8
+      - id: pre_c_f9
+        name: "No MATLAB process running before: Clean run: F9"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean f9
       - id: c_f9
         name: "Clean run: F9"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && steps.pre_c_f9.outcome == 'success' }}
         timeout-minutes: 10
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f9', @() g3_step('clean', 'F9'))
+      - id: post_c_f9
+        name: "No MATLAB process left after: Clean run: F9 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean f9
+      - id: pre_c_f9b
+        name: "No MATLAB process running before: Clean run: F9b"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean f9b
       - id: c_f9b
         name: "Clean run: F9b"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && steps.pre_c_f9b.outcome == 'success' }}
         timeout-minutes: 10
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f9b', @() g3_step('clean', 'F9b'))
+      - id: post_c_f9b
+        name: "No MATLAB process left after: Clean run: F9b (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean f9b
+      - id: pre_c_f10_268
+        name: "No MATLAB process running before: Clean run: F10-268"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean f10_268
       - id: c_f10_268
         name: "Clean run: F10-268"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && steps.pre_c_f10_268.outcome == 'success' }}
         timeout-minutes: 30
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f10_268', @() g3_step('clean', 'F10-268'))
+      - id: post_c_f10_268
+        name: "No MATLAB process left after: Clean run: F10-268 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean f10_268
+      - id: pre_c_f10_64
+        name: "No MATLAB process running before: Clean run: F10-64"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean f10_64
       - id: c_f10_64
         name: "Clean run: F10-64"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && steps.pre_c_f10_64.outcome == 'success' }}
         timeout-minutes: 10
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f10_64', @() g3_step('clean', 'F10-64'))
+      - id: post_c_f10_64
+        name: "No MATLAB process left after: Clean run: F10-64 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean f10_64
+      - id: pre_c_f11
+        name: "No MATLAB process running before: Clean run: F11"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean f11
       - id: c_f11
         name: "Clean run: F11"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && steps.pre_c_f11.outcome == 'success' }}
         timeout-minutes: 10
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f11', @() g3_step('clean', 'F11'))
+      - id: post_c_f11
+        name: "No MATLAB process left after: Clean run: F11 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean f11
+      - id: pre_c_f12_b
+        name: "No MATLAB process running before: Clean run: F12-B"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean f12_b
       - id: c_f12_b
         name: "Clean run: F12-B"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && steps.pre_c_f12_b.outcome == 'success' }}
         timeout-minutes: 15
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f12_b', @() g3_step('clean', 'F12-B'))
+      - id: post_c_f12_b
+        name: "No MATLAB process left after: Clean run: F12-B (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean f12_b
+      - id: pre_c_f12_w
+        name: "No MATLAB process running before: Clean run: F12-W"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean f12_w
       - id: c_f12_w
         name: "Clean run: F12-W"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && steps.pre_c_f12_w.outcome == 'success' }}
         timeout-minutes: 20
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f12_w', @() g3_step('clean', 'F12-W'))
+      - id: post_c_f12_w
+        name: "No MATLAB process left after: Clean run: F12-W (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean f12_w
+      - id: pre_c_f13
+        name: "No MATLAB process running before: Clean run: F13"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean f13
       - id: c_f13
         name: "Clean run: F13"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && steps.pre_c_f13.outcome == 'success' }}
         timeout-minutes: 10
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f13', @() g3_step('clean', 'F13'))
+      - id: post_c_f13
+        name: "No MATLAB process left after: Clean run: F13 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean f13
+      - id: pre_c_f14p
+        name: "No MATLAB process running before: Clean run: F14p"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean f14p
       - id: c_f14p
         name: "Clean run: F14p"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && steps.pre_c_f14p.outcome == 'success' }}
         timeout-minutes: 10
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f14p', @() g3_step('clean', 'F14p'))
+      - id: post_c_f14p
+        name: "No MATLAB process left after: Clean run: F14p (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean f14p
+      - id: pre_c_fn
+        name: "No MATLAB process running before: Clean run: fn"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean fn
       - id: c_fn
         name: "Clean run: fn"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && steps.pre_c_fn.outcome == 'success' }}
         timeout-minutes: 30
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'fn', @() g3_step('clean', 'fn'))
+      - id: post_c_fn
+        name: "No MATLAB process left after: Clean run: fn (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean fn
       # The driver's results folder holds g3_<part>.jsonl and blobs/ and nothing else (the work folder, G3_WORK, is outside it);
       # anything more stops the probed run before it spends hours and is a failed step in the draw's record.
       - id: tree
@@ -277,153 +523,321 @@ jobs:
         name: "Pair: seal the clean run outside the checkout (mode 000), start record of the probed run"
         if: ${{ steps.cpu.outputs.approved == 'true' && steps.tree.outcome == 'success' }}
         run: python3 -I gate/pair_gate.py begin-probed results/session/pair results/g3 results/session/gate "$RUNNER_TEMP/clean_run_sealed"
+      - id: pre_p_env
+        name: "No MATLAB process running before: Probed run: env"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed env
       - id: p_env
         name: "Probed run: env"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
-        timeout-minutes: 90
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && steps.pre_p_env.outcome == 'success' }}
+        timeout-minutes: 150
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'env', @() g3_step('probed', 'env'))
+      - id: post_p_env
+        name: "No MATLAB process left after: Probed run: env (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed env
+      - id: pre_p_f1
+        name: "No MATLAB process running before: Probed run: F1"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed f1
       - id: p_f1
         name: "Probed run: F1"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && steps.pre_p_f1.outcome == 'success' }}
         timeout-minutes: 15
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f1', @() g3_step('probed', 'F1'))
+      - id: post_p_f1
+        name: "No MATLAB process left after: Probed run: F1 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed f1
+      - id: pre_p_f2
+        name: "No MATLAB process running before: Probed run: F2"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed f2
       - id: p_f2
         name: "Probed run: F2"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && steps.pre_p_f2.outcome == 'success' }}
         timeout-minutes: 10
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f2', @() g3_step('probed', 'F2'))
+      - id: post_p_f2
+        name: "No MATLAB process left after: Probed run: F2 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed f2
+      - id: pre_p_f3
+        name: "No MATLAB process running before: Probed run: F3"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed f3
       - id: p_f3
         name: "Probed run: F3"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && steps.pre_p_f3.outcome == 'success' }}
         timeout-minutes: 10
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f3', @() g3_step('probed', 'F3'))
+      - id: post_p_f3
+        name: "No MATLAB process left after: Probed run: F3 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed f3
+      - id: pre_p_f4
+        name: "No MATLAB process running before: Probed run: F4"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed f4
       - id: p_f4
         name: "Probed run: F4"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && steps.pre_p_f4.outcome == 'success' }}
         timeout-minutes: 50
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f4', @() g3_step('probed', 'F4'))
+      - id: post_p_f4
+        name: "No MATLAB process left after: Probed run: F4 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed f4
+      - id: pre_p_f4u
+        name: "No MATLAB process running before: Probed run: F4u"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed f4u
       - id: p_f4u
         name: "Probed run: F4u"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && steps.pre_p_f4u.outcome == 'success' }}
         timeout-minutes: 15
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f4u', @() g3_step('probed', 'F4u'))
+      - id: post_p_f4u
+        name: "No MATLAB process left after: Probed run: F4u (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed f4u
+      - id: pre_p_f5
+        name: "No MATLAB process running before: Probed run: F5"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed f5
       - id: p_f5
         name: "Probed run: F5"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && steps.pre_p_f5.outcome == 'success' }}
         timeout-minutes: 60
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f5', @() g3_step('probed', 'F5'))
+      - id: post_p_f5
+        name: "No MATLAB process left after: Probed run: F5 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed f5
+      - id: pre_p_f5u
+        name: "No MATLAB process running before: Probed run: F5u"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed f5u
       - id: p_f5u
         name: "Probed run: F5u"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && steps.pre_p_f5u.outcome == 'success' }}
         timeout-minutes: 10
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f5u', @() g3_step('probed', 'F5u'))
+      - id: post_p_f5u
+        name: "No MATLAB process left after: Probed run: F5u (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed f5u
+      - id: pre_p_f6
+        name: "No MATLAB process running before: Probed run: F6"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed f6
       - id: p_f6
         name: "Probed run: F6"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && steps.pre_p_f6.outcome == 'success' }}
         timeout-minutes: 35
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f6', @() g3_step('probed', 'F6'))
+      - id: post_p_f6
+        name: "No MATLAB process left after: Probed run: F6 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed f6
+      - id: pre_p_f7
+        name: "No MATLAB process running before: Probed run: F7"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed f7
       - id: p_f7
         name: "Probed run: F7"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && steps.pre_p_f7.outcome == 'success' }}
         timeout-minutes: 10
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f7', @() g3_step('probed', 'F7'))
+      - id: post_p_f7
+        name: "No MATLAB process left after: Probed run: F7 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed f7
+      - id: pre_p_f8
+        name: "No MATLAB process running before: Probed run: F8"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed f8
       - id: p_f8
         name: "Probed run: F8"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && steps.pre_p_f8.outcome == 'success' }}
         timeout-minutes: 35
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f8', @() g3_step('probed', 'F8'))
+      - id: post_p_f8
+        name: "No MATLAB process left after: Probed run: F8 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed f8
+      - id: pre_p_f9
+        name: "No MATLAB process running before: Probed run: F9"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed f9
       - id: p_f9
         name: "Probed run: F9"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && steps.pre_p_f9.outcome == 'success' }}
         timeout-minutes: 10
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f9', @() g3_step('probed', 'F9'))
+      - id: post_p_f9
+        name: "No MATLAB process left after: Probed run: F9 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed f9
+      - id: pre_p_f9b
+        name: "No MATLAB process running before: Probed run: F9b"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed f9b
       - id: p_f9b
         name: "Probed run: F9b"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && steps.pre_p_f9b.outcome == 'success' }}
         timeout-minutes: 10
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f9b', @() g3_step('probed', 'F9b'))
+      - id: post_p_f9b
+        name: "No MATLAB process left after: Probed run: F9b (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed f9b
+      - id: pre_p_f10_268
+        name: "No MATLAB process running before: Probed run: F10-268"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed f10_268
       - id: p_f10_268
         name: "Probed run: F10-268"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && steps.pre_p_f10_268.outcome == 'success' }}
         timeout-minutes: 30
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f10_268', @() g3_step('probed', 'F10-268'))
+      - id: post_p_f10_268
+        name: "No MATLAB process left after: Probed run: F10-268 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed f10_268
+      - id: pre_p_f10_64
+        name: "No MATLAB process running before: Probed run: F10-64"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed f10_64
       - id: p_f10_64
         name: "Probed run: F10-64"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && steps.pre_p_f10_64.outcome == 'success' }}
         timeout-minutes: 10
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f10_64', @() g3_step('probed', 'F10-64'))
+      - id: post_p_f10_64
+        name: "No MATLAB process left after: Probed run: F10-64 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed f10_64
+      - id: pre_p_f11
+        name: "No MATLAB process running before: Probed run: F11"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed f11
       - id: p_f11
         name: "Probed run: F11"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && steps.pre_p_f11.outcome == 'success' }}
         timeout-minutes: 10
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f11', @() g3_step('probed', 'F11'))
+      - id: post_p_f11
+        name: "No MATLAB process left after: Probed run: F11 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed f11
+      - id: pre_p_f12_b
+        name: "No MATLAB process running before: Probed run: F12-B"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed f12_b
       - id: p_f12_b
         name: "Probed run: F12-B"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && steps.pre_p_f12_b.outcome == 'success' }}
         timeout-minutes: 15
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f12_b', @() g3_step('probed', 'F12-B'))
+      - id: post_p_f12_b
+        name: "No MATLAB process left after: Probed run: F12-B (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed f12_b
+      - id: pre_p_f12_w
+        name: "No MATLAB process running before: Probed run: F12-W"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed f12_w
       - id: p_f12_w
         name: "Probed run: F12-W"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && steps.pre_p_f12_w.outcome == 'success' }}
         timeout-minutes: 20
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f12_w', @() g3_step('probed', 'F12-W'))
+      - id: post_p_f12_w
+        name: "No MATLAB process left after: Probed run: F12-W (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed f12_w
+      - id: pre_p_f13
+        name: "No MATLAB process running before: Probed run: F13"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed f13
       - id: p_f13
         name: "Probed run: F13"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && steps.pre_p_f13.outcome == 'success' }}
         timeout-minutes: 10
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f13', @() g3_step('probed', 'F13'))
+      - id: post_p_f13
+        name: "No MATLAB process left after: Probed run: F13 (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed f13
+      - id: pre_p_f14p
+        name: "No MATLAB process running before: Probed run: F14p"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed f14p
       - id: p_f14p
         name: "Probed run: F14p"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && steps.pre_p_f14p.outcome == 'success' }}
         timeout-minutes: 10
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f14p', @() g3_step('probed', 'F14p'))
+      - id: post_p_f14p
+        name: "No MATLAB process left after: Probed run: F14p (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed f14p
+      - id: pre_p_fn
+        name: "No MATLAB process running before: Probed run: fn"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed fn
       - id: p_fn
         name: "Probed run: fn"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && steps.pre_p_fn.outcome == 'success' }}
         timeout-minutes: 30
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'fn', @() g3_step('probed', 'fn'))
+      - id: post_p_fn
+        name: "No MATLAB process left after: Probed run: fn (any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed fn
       - name: "Pair: reopen the sealed clean run (records whether the seal held)"
         if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && (steps.begin_probed.outcome == 'success' || steps.begin_probed.outcome == 'failure') }}
         run: python3 -I gate/pair_gate.py reopen results/session/pair results/g3 "$RUNNER_TEMP/clean_run_sealed"
@@ -440,7 +854,7 @@ jobs:
       - id: tstep
         name: "Step outcomes of the clean run (timing/steps.tsv)"
         if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
-        run: python3 -I -B firstblind/g3/words.py steps results/session/timing/steps.tsv timing env=${{ steps.c_env.outcome }} F1=${{ steps.c_f1.outcome }} F2=${{ steps.c_f2.outcome }} F3=${{ steps.c_f3.outcome }} F4=${{ steps.c_f4.outcome }} F4u=${{ steps.c_f4u.outcome }} F5=${{ steps.c_f5.outcome }} F5u=${{ steps.c_f5u.outcome }} F6=${{ steps.c_f6.outcome }} F7=${{ steps.c_f7.outcome }} F8=${{ steps.c_f8.outcome }} F9=${{ steps.c_f9.outcome }} F9b=${{ steps.c_f9b.outcome }} F10-268=${{ steps.c_f10_268.outcome }} F10-64=${{ steps.c_f10_64.outcome }} F11=${{ steps.c_f11.outcome }} F12-B=${{ steps.c_f12_b.outcome }} F12-W=${{ steps.c_f12_w.outcome }} F13=${{ steps.c_f13.outcome }} F14p=${{ steps.c_f14p.outcome }} fn=${{ steps.c_fn.outcome }}
+        run: python3 -I -B firstblind/g3/words.py steps results/session/timing/steps.tsv timing env=${{ steps.c_env.outcome }} F1=${{ steps.c_f1.outcome }} F2=${{ steps.c_f2.outcome }} F3=${{ steps.c_f3.outcome }} F4=${{ steps.c_f4.outcome }} F4u=${{ steps.c_f4u.outcome }} F5=${{ steps.c_f5.outcome }} F5u=${{ steps.c_f5u.outcome }} F6=${{ steps.c_f6.outcome }} F7=${{ steps.c_f7.outcome }} F8=${{ steps.c_f8.outcome }} F9=${{ steps.c_f9.outcome }} F9b=${{ steps.c_f9b.outcome }} F10-268=${{ steps.c_f10_268.outcome }} F10-64=${{ steps.c_f10_64.outcome }} F11=${{ steps.c_f11.outcome }} F12-B=${{ steps.c_f12_b.outcome }} F12-W=${{ steps.c_f12_w.outcome }} F13=${{ steps.c_f13.outcome }} F14p=${{ steps.c_f14p.outcome }} fn=${{ steps.c_fn.outcome }} --orphans results/session/timing/matlab_orphans.tsv
       - name: Job outcomes and timing (firstblind/g3/g3_outcomes.py)
         if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
         run: |
@@ -491,6 +905,7 @@ jobs:
             results/session/timing/outcomes.tsv
             results/session/timing/observed.tsv
             results/session/timing/steps.tsv
+            results/session/timing/matlab_orphans.tsv
           if-no-files-found: error
   # The run's verdict (gate/run_verdict.py, shared with ref-g3-firstblind.yml): every approved draw must close the gate GRAPH_GATE_PASS
   # and pass the pair gate. Archives are checked against the provider's SHA-256 digest before any record is read. The timing records are
@@ -534,7 +949,7 @@ jobs:
           "G3 timing smoke (not scored)" --require gate/gate_close.txt=GRAPH_GATE_PASS
           --require pair/side_effects.txt=NO_OBSERVED_WORD_EFFECT --member pair/pair_verdict.txt
           --member timing/clean.tsv --member timing/probed.tsv --member timing/outputs.tsv
-          --member timing/observed.tsv --member timing/steps.tsv --outcomes timing/outcomes.tsv
+          --member timing/observed.tsv --member timing/steps.tsv --member timing/matlab_orphans.tsv --outcomes timing/outcomes.tsv
       - name: The run's draw record for g3_outcomes.py register (run, head sha, each draw's CPU, gate line and observed.tsv sha256)
         if: ${{ always() }}
         run: >-

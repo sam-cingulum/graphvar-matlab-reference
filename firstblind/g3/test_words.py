@@ -1,5 +1,7 @@
 """Tests of firstblind/g3/words.py (fabricated trees only). Python 3 stdlib; python3 -I -B firstblind/g3/test_words.py"""
+import contextlib
 import hashlib
+import io
 import json
 import os
 import pathlib
@@ -214,6 +216,85 @@ class WordsTests(unittest.TestCase):
         out = self.dir / "r" / "steps.tsv"
         self.assertEqual(words.main(["words.py", "steps", str(out), "g3"] + pairs), 0)
         self.assertEqual(out.read_text(), words.steps_tsv("g3", pairs))
+
+    def test_the_env_step_has_150_minutes_and_no_other_step_exceeds_the_kit(self):
+        steps = {p: m for p, _, m in words.STEPS}
+        self.assertEqual((words.ENV_STEP_MINUTES, steps["env"], words.FN_STEP[2]), (150, 150, 30))
+        self.assertEqual(words.KIT_STEP_MINUTES, {"env": 90})                    # the kit (make_input.py, pinned) budgets 90
+        self.assertLessEqual(words.JOB_MINUTES, 360)                             # what GitHub-hosted runners allow
+
+        def kit(env, inj):
+            d = self.dir / f"k{len(list(self.dir.glob('k*')))}"
+            d.mkdir()
+            parts = [{"name": "env", "timeout_s": env}, {"name": "inj", "timeout_s": inj}]
+            parts += [{"name": n, "timeout_s": 60 * m} for n, _, m in words.STEPS if n != "env"]
+            (d / "jobs.json").write_text(json.dumps({"parts": parts}))
+            return d
+        self.assertEqual(words.check_parts(kit(1800, 3600), "g3"), [])
+        for env, inj in ((1800, 3600 + 60), (1800 - 60, 3600), (5400, 3600)):    # a kit that grows to the step's 150 minutes is refused too
+            self.assertTrue(any("step env" in x for x in words.check_parts(kit(env, inj), "g3")), (env, inj))
+
+    def test_the_timeout_arithmetic(self):
+        self.assertEqual(sum(m for _, _, m in words.STEPS), 525)
+        text = words.budget_text("g3", 360)
+        self.assertIn("step timeouts sum to 525 min (env 150, others 375)", text)
+        self.assertIn("2 x 525 = 1050 min", text)
+        self.assertIn("exceed the job's by 690 min", text)
+        timing = words.budget_text("timing", 360)
+        self.assertIn("21 MATLAB steps per run, step timeouts sum to 555 min", timing)
+        self.assertIn("2 x 555 = 1110 min", timing)
+        self.assertIn("worst case fits with 90 min to spare", words.budget_text("g3", 1140))
+        with self.assertRaises(SystemExit):
+            words.budget_text("other", 360)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(words.main(["words.py", "budget", "timing", "360"]), 0)
+        self.assertEqual(out.getvalue(), timing)
+
+    def test_a_clean_step_that_left_a_matlab_process_is_not_a_success_and_nothing_else_changes(self):
+        pairs = [f"{p}=success" for p, _, _ in words.STEPS] + ["fn=success"]
+        base = words.steps_tsv("timing", pairs)
+        self.assertEqual(words.steps_tsv("timing", pairs, ()), base)
+        text = words.steps_tsv("timing", pairs, {"F10-268", "env"})
+        self.assertEqual(text.splitlines()[0], "g3-steps-v1")
+        changed = [(a, b) for a, b in zip(base.splitlines(), text.splitlines()) if a != b]
+        self.assertEqual(changed, [("env\tsuccess\t0", "env\tfailure\t0"), ("F10-268\tsuccess\t0", "F10-268\tfailure\t0")])
+        for line in text.splitlines()[1:]:                                       # the scorer's own format: 3 fields, its 4 outcomes
+            f = line.split("\t")
+            self.assertEqual(len(f), 3)
+            self.assertIn(f[1], words.STEP_OUTCOMES)
+            self.assertEqual(f[2], str(int(f[1] == "cancelled")))
+        # a step that did not succeed keeps its own outcome (cancelled stays cancelled, timed_out 1; skipped stays skipped)
+        pairs[0], pairs[5] = "env=cancelled", "F4u=skipped"
+        text = words.steps_tsv("timing", pairs, {"env", "F4u"})
+        self.assertIn("env\tcancelled\t1\n", text)
+        self.assertIn("F4u\tskipped\t0\n", text)
+        with self.assertRaises(SystemExit):
+            words.steps_tsv("g3", pairs[:-1], {"fn"})                           # fn is not a part of the g3 profile
+
+    def test_steps_reads_the_reapers_log(self):
+        pairs = [f"{p}=success" for p, _, _ in words.STEPS] + ["fn=success"]
+        out = self.dir / "s" / "steps.tsv"
+        log = self.dir / "matlab_orphans.tsv"
+        # no log (no MATLAB step ran): the file is the plain one
+        self.assertEqual(words.main(["words.py", "steps", str(out), "timing"] + pairs + ["--orphans", str(log)]), 0)
+        self.assertEqual(out.read_text(), words.steps_tsv("timing", pairs))
+        # an "after" line of the clean role marks its part; "before" lines and the probed role do not
+        log.write_text("matlab-orphans-v1\nafter\tclean\tf10_268\t4242\tMATLAB\t1\tkilled\n"
+                       "after\tprobed\tf4\t4300\tMATLAB\t0\tterminated\nbefore\tclean\tf5\t4400\tMATLAB\t0\tpresent\n")
+        self.assertEqual(words.main(["words.py", "steps", str(out), "timing"] + pairs + ["--orphans", str(log)]), 0)
+        self.assertEqual(out.read_text(), words.steps_tsv("timing", pairs, {"F10-268"}))
+        self.assertIn("F10-268\tfailure\t0\n", out.read_text())
+        self.assertIn("F4\tsuccess\t0\n", out.read_text())
+        self.assertIn("F5\tsuccess\t0\n", out.read_text())
+        # a log that is not exactly the reaper's format, or names a step this workflow does not have, is refused
+        for bad in ("matlab-orphans-v1\nafter\tclean\tf99\t1\tMATLAB\t0\tterminated\n", "other\n",
+                    "matlab-orphans-v1\nafter\tclean\tf1\t1\tMATLAB\t0\n", "matlab-orphans-v1\nafter\tclean\tf1\t1\tMATLAB\t0\tterminated"):
+            log.write_text(bad)
+            with self.assertRaises(SystemExit, msg=bad):
+                words.main(["words.py", "steps", str(out), "timing"] + pairs + ["--orphans", str(log)])
+        with self.assertRaises(SystemExit):                                      # --orphans comes last
+            words.main(["words.py", "steps", str(out), "timing", "--orphans", str(log)] + pairs)
 
     @staticmethod
     def generator():
