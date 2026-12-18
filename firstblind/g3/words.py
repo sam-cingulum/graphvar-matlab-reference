@@ -25,11 +25,19 @@ usage:
       check the kit's runnable parts (jobs.json "parts" with at least one matlab job, plus env, inj and fn) against this file's
       STEPS (names, with the part inj run by the step env, and every part's timeout_s equal to its step's timeout-minutes);
       KIND is g3 or timing (the timing profile adds the part fn). A part of engine-only jobs has no step.
-  words.py steps OUT KIND PART=OUTCOME...
+  words.py steps OUT KIND PART=OUTCOME... [--orphans LOG]
       write OUT, the draw record's timing/steps.tsv: the first line "g3-steps-v1", then one line "<part><TAB><outcome><TAB>
       <timed_out>" per part of STEPS (and fn for the timing profile) in STEPS order, the outcome of that part's CLEAN step
       (GitHub's steps.<id>.outcome: success, failure, cancelled or skipped; timed_out is 1 when it is cancelled, which is
       what a step's timeout-minutes makes of it). Refuses a part missing, repeated or unknown and any other outcome.
+      With --orphans LOG (gate/matlab_reaper.py's timing/matlab_orphans.tsv): a clean step that GitHub reports as success
+      but that left a MATLAB process behind (an "after" line of the clean role) is written as failure, because a step that
+      did not end alone is not a success (its later steps' times and outputs are suspect). The columns and the four values
+      are the ones the private scorer reads; nothing else in the file changes, and LOG names the process.
+  words.py budget KIND JOB_MINUTES
+      print the timeout arithmetic of KIND's workflow (g3 or timing): the sum of the steps' timeout-minutes per run, for the
+      clean and the probed run together, against the job's timeout-minutes JOB_MINUTES (which GitHub-hosted runners cap at
+      360). Always exits 0: the workflow records it, the jobs' own timeouts judge.
   words.py check-sizes ARTIFACTS.jsonl RUN ATTEMPT
       the run's words archives (words-<os>-<draw>-a<attempt>-<k>) in the provider's listing: every one at most
       MAX_ARCHIVE bytes, parts 1..k with no gap per draw. Exit 0 only if all hold.
@@ -54,17 +62,22 @@ KINDS = ("holdout", "smoke")
 OSES = ("ubuntu-22.04", "ubuntu-24.04")
 HOLDOUT_DRAWS = 60                # per OS (lead ruling, 15 Dec)
 SMOKE_MAX_DRAWS = 12
+JOB_MINUTES = 360                          # the job's timeout-minutes: the most GitHub-hosted runners allow
+ENV_STEP_MINUTES = 150                     # the step env (the parts env and inj together): run 50319345983's env took 110 minutes
+# The kit (make_input.py, pinned by the private repository: PUBLIC.sha256) gives env and inj 30 + 60 minutes. The step env is
+# allowed more than the kit's budget, nothing else is: check_parts requires every other step's timeout to equal the kit's.
+KIT_STEP_MINUTES = {"env": 90}
 # The workflow's steps, one per RUNNABLE part of the kit's jobs.json except inj: (part, paired-session step name, timeout-minutes).
 # A part is runnable when the driver writes a file for it: it has at least one job of mode matlab (or it is env, inj or fn). A part
 # whose jobs are all engine-only (F14 today: the forecast and the engine CI assert them, MATLAB never runs them) has NO step:
 # ref_g3.m writes no file for it and a step would fail G3:nothing_returned. runnable_parts() derives that from the generated kit,
 # and check-parts refuses a kit whose runnable parts are not these steps. The driver writes the env and the inj records in one run
 # of the part env (part_env.m: g3_env.jsonl), so the step env stands for the kit's two parts env and inj (ref_g3.m has no code for a
-# part inj: a step for it would write no record and fail G3:nothing_returned), and its timeout is the two parts' timeout_s together.
+# part inj: a step for it would write no record and fail G3:nothing_returned), and its timeout is the two parts' timeout_s together (KIT_STEP_MINUTES), or ENV_STEP_MINUTES: the one step whose timeout is more than the kit's.
 # The session
 # step name is lower-case with '-' as '_' (gate/session/graph_session_entry.m: ^[a-z][a-z0-9_]{0,31}$); the driver gets the
 # part name itself. A part's timeout-minutes is the kit's timeout_s / 60 (firstblind/g3/make_input.py parts()).
-STEPS = (("env", "env", 90), ("F1", "f1", 15), ("F2", "f2", 10), ("F3", "f3", 10), ("F4", "f4", 50),
+STEPS = (("env", "env", ENV_STEP_MINUTES), ("F1", "f1", 15), ("F2", "f2", 10), ("F3", "f3", 10), ("F4", "f4", 50),
          ("F4u", "f4u", 15), ("F5", "f5", 60), ("F5u", "f5u", 10), ("F6", "f6", 35), ("F7", "f7", 10), ("F8", "f8", 35),
          ("F9", "f9", 10), ("F9b", "f9b", 10), ("F10-268", "f10_268", 30), ("F10-64", "f10_64", 10), ("F11", "f11", 10),
          ("F12-B", "f12_b", 15), ("F12-W", "f12_w", 20), ("F13", "f13", 10), ("F14p", "f14p", 10))
@@ -211,8 +224,9 @@ def check_parts(kit, kind):
     timeout = {p["name"]: p.get("timeout_s", 1 << 30) for p in parts}
     for name, step, minutes in want:
         total = timeout[name] + sum(timeout[part] for part, s in SHARED_STEPS.items() if s == name)
-        if total != 60 * minutes:
-            problems.append(f"step {name}: the kit's timeout_s {total} is not the step's {minutes} minutes")
+        kit_minutes = KIT_STEP_MINUTES.get(name, minutes)
+        if total != 60 * kit_minutes or minutes < kit_minutes:
+            problems.append(f"step {name}: the kit's timeout_s {total} is not the {kit_minutes} minutes the workflow's {minutes}-minute step is checked against")
     steps = [w[1] for w in want]
     if any(session_step(w[0]) != w[1] or not SESSION_STEP.fullmatch(w[1]) for w in want) or len(set(steps)) != len(steps):
         problems.append("the session step names are not a one-to-one lower-case mapping of the part names")
@@ -222,8 +236,26 @@ def check_parts(kit, kind):
 STEP_OUTCOMES = ("success", "failure", "cancelled", "skipped")
 
 
-def steps_tsv(kind, pairs):
-    """The text of timing/steps.tsv from PART=OUTCOME pairs (the contract the cingulum-cpm scorer reads)."""
+def orphan_parts(log):
+    """The parts whose CLEAN step left a MATLAB process behind, from gate/matlab_reaper.py's LOG ([] for a missing LOG)."""
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "gate"))
+    try:
+        import matlab_reaper
+    finally:
+        sys.path.pop(0)
+    by_session = {w[1]: w[0] for w in list(STEPS) + [FN_STEP]}
+    parts = set()
+    for phase, role, step, _pid, _comm, _kill, _result in matlab_reaper.read_log(log):
+        if phase == "after" and role == "clean":
+            if step not in by_session:
+                raise SystemExit(f"words.py: {log}: {step!r} is not a session step of this workflow")
+            parts.add(by_session[step])
+    return parts
+
+
+def steps_tsv(kind, pairs, orphans=()):
+    """The text of timing/steps.tsv from PART=OUTCOME pairs (the contract the cingulum-cpm scorer reads). A part in ORPHANS
+    (its clean step left a MATLAB process) whose outcome is success is written as failure: no new column, no new value."""
     if kind not in ("g3", "timing"):
         raise SystemExit("words.py: steps KIND is g3 or timing")
     want = [w[0] for w in STEPS] + ([FN_STEP[0]] if kind == "timing" else [])
@@ -235,7 +267,31 @@ def steps_tsv(kind, pairs):
         got[part] = outcome
     if sorted(got) != sorted(want):
         raise SystemExit(f"words.py: steps: missing {sorted(set(want) - set(got))}")
+    if not set(orphans) <= set(want):
+        raise SystemExit(f"words.py: steps: orphans of {sorted(set(orphans) - set(want))} are not parts of this profile")
+    for part in orphans:
+        if got[part] == "success":
+            got[part] = "failure"
     return "g3-steps-v1\n" + "".join(f"{p}\t{got[p]}\t{int(got[p] == 'cancelled')}\n" for p in want)
+
+
+def budget_text(kind, job_minutes):
+    """The timeout arithmetic of a workflow's job: the sum of the steps' timeout-minutes, per run and for both runs."""
+    if kind not in ("g3", "timing"):
+        raise SystemExit("words.py: budget KIND is g3 or timing")
+    steps = list(STEPS) + ([FN_STEP] if kind == "timing" else [])
+    run = sum(m for _, _, m in steps)
+    both = 2 * run
+    lines = [f"timeout budget ({kind}): {len(steps)} MATLAB steps per run, step timeouts sum to {run} min "
+             f"(env {ENV_STEP_MINUTES}, others {run - ENV_STEP_MINUTES})",
+             f"clean + probed: 2 x {run} = {both} min of step timeouts against the job's timeout-minutes {job_minutes} "
+             f"(GitHub-hosted runners allow at most {JOB_MINUTES})"]
+    if both > job_minutes:
+        lines.append(f"worst case does NOT fit: the step timeouts exceed the job's by {both - job_minutes} min; the job fits only "
+                     f"if the steps' actual times stay below their timeouts (both runs together under {job_minutes} min, setup included)")
+    else:
+        lines.append(f"worst case fits with {job_minutes - both} min to spare")
+    return "\n".join(lines) + "\n"
 
 
 def plan(kind, path):
@@ -327,8 +383,18 @@ def main(argv):
         print(f"words.py: the kit's parts {'match' if not problems else 'DO NOT match'} the workflow's steps")
         return 0 if not problems else 1
     if cmd == "steps" and len(args) >= 3:
+        pairs, orphans = args[2:], ()
+        if "--orphans" in pairs:
+            i = pairs.index("--orphans")
+            if i != len(pairs) - 2:
+                raise SystemExit("words.py: steps: --orphans LOG comes last")
+            orphans = orphan_parts(pairs[i + 1])
+            pairs = pairs[:i]
         pathlib.Path(args[0]).parent.mkdir(parents=True, exist_ok=True)
-        pathlib.Path(args[0]).write_text(steps_tsv(args[1], args[2:]))
+        pathlib.Path(args[0]).write_text(steps_tsv(args[1], pairs, orphans))
+        return 0
+    if cmd == "budget" and len(args) == 2 and args[1].isdigit():
+        print(budget_text(args[0], int(args[1])), end="")
         return 0
     if cmd == "check-sizes" and len(args) == 3:
         artifacts = [json.loads(l) for l in pathlib.Path(args[0]).read_text().splitlines() if l.strip()]

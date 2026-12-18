@@ -474,6 +474,48 @@ class ExactOutcomeTests(unittest.TestCase):
         self.assertEqual(go.kit_expectations(jobs_doc, expect, registered, exact),
                          {"A": "RETURNED", "B": "REFUSED:GV:b:c", "C": "REFUSED:GV:x:y", "D": "RETURNED"})
 
+    def test_forty_draws_per_os_register_when_the_cpu_refuses_a_share_and_twelve_draws_could_not(self):
+        """Timing run 50319345983: 22.04 refused 3 of 12 draws and 24.04 6 of 12, so 12 draws per OS gave 9 and 6 approved draws,
+        fewer than the 12 the registration needs. The timing smoke runs 40 draws per OS; the registration binds to the draws that
+        were approved, whatever the matrix size, and still needs at least 12 of them on each OS."""
+        kit = self.mini("timing")
+        out = self.dir / "TIMING_OUTCOMES.json"
+
+        def run(draws, refuses, name):
+            rows, files = self.timing_run(n=draws)
+            for r in rows:
+                if refuses(r["os"], r["draw"]):
+                    r.update(state="refused CPU", cpu=None, gate_close=None, observed_sha256=None)
+                    del files[(r["os"], r["draw"])]
+            return self.write_plan(rows, name), files
+
+        # the measured yield (22.04: 3 of 12 refused, 24.04: 6 of 12) on 12 draws: 9 and 6 approved, the registration refuses
+        refuses = lambda o, d: (o == "ubuntu-22.04" and d in (2, 5, 9)) or (o == "ubuntu-24.04" and d % 2 == 0)
+        plan, files = run(12, refuses, "twelve.json")
+        code, err = self.cli(["register", str(kit), str(plan), str(out)] + self.register_args(files))
+        self.assertEqual(code, 1, err)
+        self.assertIn("ubuntu-24.04: 6 approved draw(s), fewer than 12", err)
+        self.assertFalse(out.exists())
+        # the same yield on 40 draws per OS: 30 and 20 approved, the registration writes TIMING_RUN.json with exactly those
+        refuses = lambda o, d: (o == "ubuntu-22.04" and d % 4 == 0) or (o == "ubuntu-24.04" and d % 2 == 0)
+        plan, files = run(40, refuses, "forty.json")
+        self.assertEqual((sum(1 for o, _ in files if o == "ubuntu-22.04"), sum(1 for o, _ in files if o == "ubuntu-24.04")), (30, 20))
+        code, err = self.cli(["register", str(kit), str(plan), str(out)] + self.register_args(files))
+        self.assertEqual(code, 0, err)
+        drawn = json.loads((out.parent / "TIMING_RUN.json").read_text())["draws"]
+        self.assertEqual([(d["os"], d["draw"]) for d in drawn], sorted(files))
+        # a draw the plan refused takes no file (a file for it is extra), and 11 approved on one OS is still too few
+        code, err = self.cli(["register", str(kit), str(plan), str(self.dir / "again.json")] + self.register_args(files)
+                             + ["ubuntu-24.04/2=" + files[("ubuntu-24.04", 1)]])
+        self.assertEqual(code, 1, err)
+        self.assertIn("ubuntu-24.04/2: not an approved draw", err)
+        refuses = lambda o, d: o == "ubuntu-24.04" and d > 11
+        plan, files = run(40, refuses, "eleven.json")
+        self.assertEqual(sum(1 for o, _ in files if o == "ubuntu-24.04"), 11)
+        code, err = self.cli(["register", str(kit), str(plan), str(self.dir / "eleven.out")] + self.register_args(files))
+        self.assertEqual(code, 1, err)
+        self.assertIn("ubuntu-24.04: 11 approved draw(s), fewer than 12", err)
+
     def test_registration_refuses_what_is_not_exactly_the_approved_draws(self):
         kit = self.mini("timing")
         out = self.dir / "TIMING_OUTCOMES.json"
