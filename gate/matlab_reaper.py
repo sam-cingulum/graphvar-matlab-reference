@@ -12,6 +12,8 @@ usage:
       GRACE_S seconds, default 10) KILL if it is still there, and is recorded in LOG (phase "after"). Exit 0 when none was
       there, 1 when at least one was found and is gone, 2 when one survived KILL. It refuses to signal anything outside
       GitHub Actions (GITHUB_ACTIONS must be "true"), so it can never kill a process on a workstation.
+      Exit 3 is never a result: usage, a refusal (bad role or step, GITHUB_ACTIONS not true, a malformed LOG) and any unexpected
+      exception (printed to stderr) end with 3, so exit 1 means only "found" and nothing a workflow accepts hides a failure.
       ROLE "gate" (STEP "open") is the census of what gate/open's probes left behind: the workflow runs it after gate/open and
       treats exit 1 as recorded-and-fine, exit 2 as failure. check never takes ROLE "gate".
 
@@ -33,6 +35,7 @@ import re
 import signal
 import sys
 import time
+import traceback
 
 HEADER = "matlab-orphans-v1"
 COMMS = ("MATLAB", "matlab")
@@ -96,7 +99,8 @@ def append(log, phase, role, step, rows):
 
 def check_args(role, step, roles=ROLES):
     if role not in roles or not STEP_NAME.fullmatch(step):
-        raise SystemExit(f"matlab_reaper.py: ROLE is {" or ".join(roles)} and STEP a lower-case session step name, got {role!r} {step!r}")
+        names = " or ".join(roles)
+        raise SystemExit(f"matlab_reaper.py: ROLE is {names} and STEP a lower-case session step name, got {role!r} {step!r}")
 
 
 def gone(proc, pids):
@@ -199,7 +203,7 @@ def read_log(path):
     return rows
 
 
-def main(argv):
+def run(argv):
     cmd, args = (argv[1], argv[2:]) if len(argv) > 1 else (None, [])
     try:
         extra = float(args[3]) if len(args) in (4, 5) else None
@@ -215,6 +219,22 @@ def main(argv):
         return reap(args[0], args[1], args[2], DEFAULT_GRACE_S if extra is None else extra,
                     wait_s=DEFAULT_WAIT_S if wait is None else wait)
     raise SystemExit(__doc__)
+
+
+def main(argv):
+    """The exit code: 0 nothing found, 1 found (check: still running; reap: found and gone), 2 a process survived KILL (reap), and
+    3 for anything that is not a result: usage, a refusal (bad role or step, GITHUB_ACTIONS not true, a bad LOG) and any unexpected
+    exception. So a workflow that accepts reap's exit 1 never swallows a failure of the tool itself (a SystemExit message or an
+    uncaught exception would otherwise be exit 1)."""
+    try:
+        return run(argv)
+    except SystemExit as e:
+        if e.code is not None and not isinstance(e.code, int):
+            print(e.code, file=sys.stderr)
+        return 3
+    except Exception:                                                     # noqa: BLE001 - every other failure is exit 3, never 1
+        traceback.print_exc()
+        return 3
 
 
 if __name__ == "__main__":

@@ -85,6 +85,9 @@ patient data, no libm in any word. `python3 -I -B firstblind/g3/make_input.py --
 - The census: after `gate/open` (step id `setup`) a `reap` with role `gate` and step `open` (`gate_open`, `always()` and approved)
   records and kills whatever the gate's probes left behind. It fails the job only when something survives KILL (exit 2); exit 1
   (found, gone) is recorded and does not fail. `check` never takes role `gate`.
+  `matlab_reaper.py` never uses exit 1 for its own failures: usage, a refusal (bad role or step, `GITHUB_ACTIONS` not true, a
+  malformed log) and any unexpected exception end with exit 3 (message or traceback on stderr), so `|| [ $? -eq 1 ]` accepts only
+  "found and gone". The module is also kept free of Python 3.12-only syntax (ubuntu-22.04 runs 3.10); a test checks it.
 - `results/session/timing/matlab_orphans.tsv` (first line `matlab-orphans-v1`; one line per process found:
   `phase  role  step  pid  comm  kill_needed  result`, phase `before` or `after`, role `clean`, `probed` or `gate`, result `present`, `terminated`, `killed` or
   `survived`) is uploaded with the timing records, is a member of the draw record and of the run verdict, and is in

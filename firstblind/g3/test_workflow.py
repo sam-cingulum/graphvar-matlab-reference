@@ -139,6 +139,26 @@ class Both(unittest.TestCase):
             self.assertEqual(text.count("matlab_reaper.py check " + LOG + " gate"), 0)       # check never takes the gate role
             self.assertIn("A draw that hits the job's 360-minute cap is a measured result, not a harness fault.", text)
 
+    def test_the_gate_open_line_accepts_exit_1_only_and_fails_on_2_and_3(self):
+        """The shell line of gate_open (run by bash -e, as GitHub runs a step): exit 0 and 1 pass, 2 (survived KILL) and 3 (usage,
+        refusal, an exception in the tool) fail; and the real tool refusing its arguments fails the line."""
+        import subprocess
+        import tempfile
+        for text in (FIRSTBLIND, TIMING):
+            line = re.search(r"      - id: gate_open\n(?:        [^\n]*\n)*?        run: ([^\n]*)\n", text)[1]
+            tool = "python3 -I -B gate/matlab_reaper.py"
+            self.assertTrue(line.startswith(tool + " reap "), line)
+            for code, ok in ((0, True), (1, True), (2, False), (3, False)):
+                stub = line.replace(tool, f"sh -c 'exit {code}' --", 1)
+                got = subprocess.run(["bash", "-e", "-c", stub], capture_output=True, text=True).returncode
+                self.assertEqual(got == 0, ok, (code, got))
+            with tempfile.TemporaryDirectory(dir=str(pathlib.Path(__file__).resolve().parent)) as d:
+                bad = line.replace(" gate open", " nogate open").replace(LOG, d + "/x.tsv")
+                real = subprocess.run(["bash", "-e", "-c", bad], capture_output=True, text=True,
+                                      cwd=str(pathlib.Path(__file__).resolve().parents[2]))
+                self.assertNotEqual(real.returncode, 0, real.stdout + real.stderr)           # the step fails (bash's own status of the || test)
+                self.assertIn("ROLE is clean or probed or gate", real.stderr)
+
     def test_the_env_step_has_150_minutes_and_the_job_360(self):
         for text, kind in ((FIRSTBLIND, "g3"), (TIMING, "timing")):
             for role in ("clean", "probed"):

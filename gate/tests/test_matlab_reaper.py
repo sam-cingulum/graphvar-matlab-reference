@@ -284,8 +284,68 @@ class ReaperTests(unittest.TestCase):
                      ["x", "reap", "a", "clean", "f1", "soon"], ["x", "check", "a", "clean", "f1", "1", "2"],
                      ["x", "reap", "a", "clean", "f1", "1", "-2"], ["x", "reap", "a", "clean", "f1", "1", "soon"],
                      ["x", "reap", "a", "clean", "f1", "1", "2", "3"], ["x", "check", "a", "gate", "open"]):
-            with self.assertRaises(SystemExit, msg=argv), contextlib.redirect_stderr(io.StringIO()):
-                mr.main(argv)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(mr.main(argv), 3, msg=argv)                  # usage and refusals are exit 3, never 1
+            self.assertNotEqual(err.getvalue(), "", argv)
+
+    def test_exit_1_means_only_found_so_refusals_and_exceptions_are_exit_3(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            for argv in (["x", "reap", str(self.log), "other", "open"], ["x", "reap", str(self.log), "gate", "Open"],
+                         ["x", "check", str(self.log), "gate", "open"]):
+                self.assertEqual(mr.main(argv), 3, msg=argv)
+            with mock_env(GITHUB_ACTIONS="false"):                              # a refusal to signal
+                self.assertEqual(mr.main(["x", "reap", str(self.log), "gate", "open"]), 3)
+        self.assertIn("only inside GitHub Actions", err.getvalue())
+        self.assertFalse(self.log.exists())
+        err = io.StringIO()
+        real = mr.scan
+        try:
+            mr.scan = lambda *a, **k: 1 // 0                                    # an unexpected exception
+            with contextlib.redirect_stderr(err), mock_env(GITHUB_ACTIONS="true"):
+                self.assertEqual(mr.main(["x", "reap", str(self.log), "gate", "open", "1", "0"]), 3)
+        finally:
+            mr.scan = real
+        self.assertIn("ZeroDivisionError", err.getvalue())
+        bad = self.dir / "bad.tsv"                                              # a malformed log is a refusal as well
+        bad.write_text("nonsense\n")
+        with self.assertRaises(SystemExit):
+            mr.read_log(bad)
+
+    @staticmethod
+    def nested_same_quote(src):
+        """The f-strings of SRC that reuse their own quote inside a replacement field (Python 3.12 syntax; 3.10 and 3.11 cannot
+        import it). Python 3.12+ tokenizes f-strings in parts, older ones as one STRING token that already failed to compile."""
+        import tokenize
+        if sys.version_info < (3, 12):
+            try:
+                compile(src, "x", "exec")
+            except SyntaxError as e:
+                return [f"SyntaxError on this Python: {e.msg}"]
+            return []
+        bad, stack = [], []
+        for tok in tokenize.generate_tokens(io.StringIO(src).readline):
+            name = tokenize.tok_name[tok.type]
+            if name == "FSTRING_START":
+                if stack and tok.string[-1] == stack[-1]:
+                    bad.append(tok.line.strip())
+                stack.append(tok.string[-1])
+            elif name == "FSTRING_END":
+                stack.pop()
+            elif name == "STRING" and stack and tok.string[-1] == stack[-1] and tok.string[:1] in "\"'bBrRuU":
+                bad.append(tok.line.strip())
+        return bad
+
+    def test_the_module_is_python_3_10_clean_for_the_ubuntu_22_04_runners(self):
+        """ubuntu-22.04 runs Python 3.10: an f-string that reuses its own quote inside a replacement field is a SyntaxError there,
+        at import, and every check and reap would then exit 1. The checker finds the pattern, and the module has none."""
+        import ast
+        self.assertEqual(len(self.nested_same_quote('x = f"a {" or ".join(r)} b"\n')), 1)
+        self.assertEqual(self.nested_same_quote("x = f\"a {', '.join(r)} b\"\n"), [])
+        src = (GATE / "matlab_reaper.py").read_text()
+        self.assertEqual(self.nested_same_quote(src), [])
+        ast.parse(src, feature_version=(3, 10))
 
     def test_the_tool_reads_comm_only_and_the_log_holds_no_command_line(self):
         text = (GATE / "matlab_reaper.py").read_text()
