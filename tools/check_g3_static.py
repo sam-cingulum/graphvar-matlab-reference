@@ -3,7 +3,7 @@
 
 Checks, per .m file under drivers/g3: the first line declares a function whose name is the file name; the header comment names the
 spec section it follows ("P2-11 section ..." or "P2-10 section ..."); no /tmp path; no call of `rng` or `rand` in any code line (the seeding is
-only in drivers/p210/common/p210_call.m); every arm E wrapper calls g3_wrap with its own name. Prints one line per file and exits 1 on any failure.
+only in drivers/p210/common/p210_call.m); every arm E wrapper calls g3_wrap with its own name. g3_guard.m counts empties apart (item_e_empty). Prints one line per file and exits 1 on any failure.
 """
 import pathlib
 import re
@@ -34,6 +34,15 @@ for f in files:
     if f.parent.name == "wrapE" and f.stem != "graphallshortestpaths":
         if "g3_wrap('%s', nargout" % f.stem not in text:
             errs.append("does not call g3_wrap with its own name")
+    if f.name == "g3_guard.m":
+        # lead ruling 3 (18 Dec): item_e counts non-empty entries only; the empty pass-throughs go to item_e_empty
+        if text.count("P210.item_e_empty.(name)") < 2 or "if isEmpty" not in text:
+            errs.append("item_e_empty is not counted separately (ruling 3)")
+        else:
+            i = text.index("if isEmpty")
+            j = text.index("else", i)
+            if "item_e.(name) = P210.item_e.(name) + 1" in text[i:j]:
+                errs.append("item_e counts an empty entry (ruling 3)")
     print("%-60s %s" % (f.relative_to(ROOT.parent.parent), "FAIL: " + "; ".join(errs) if errs else "ok"))
     bad += bool(errs)
 print("%d file(s), %d failure(s)" % (len(files), bad))
