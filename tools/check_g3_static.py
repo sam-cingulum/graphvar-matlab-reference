@@ -69,5 +69,20 @@ for f in files:
             errs.append("P210.cur is set (ruling 4)")
     print("%-60s %s" % (f.relative_to(ROOT.parent.parent), "FAIL: " + "; ".join(errs) if errs else "ok"))
     bad += bool(errs)
-print("%d file(s), %d failure(s)" % (len(files), bad))
+# K8 hooks (P2-11 section 0, classes (b) to (d); lead ruling of 18 Dec): the G3-only additions to drivers/p210 are guarded by G3LV being a
+# struct, so that the P2-10 log is unchanged, and they exist
+P2 = DRIVERS / "p210"
+hooks = []
+call = (P2 / "common" / "p210_call.m").read_text()
+hooks.append(("p210_call.m: fn = func2str(fh) only with lv", "e.fn = func2str(fh)" in call and call.count("if ~isempty(lv0), e.lv") == 2))
+for nm in ("route_efficiency2", "route_efficiency_Erout", "route_efficiency_Eloc"):
+    w = (P2 / "wrapE" / (nm + ".m")).read_text()
+    ok = ("isstruct(G3LV) && g3_guard('%s')" % nm) in w and ("g3_guard('%s', varargin{1}" % nm) in w
+    hooks.append(("p210/wrapE/%s.m: item-e entry only when G3LV is a struct" % nm, ok))
+gi = (ROOT / "g3_input.m").read_text()
+hooks.append(("g3_input.m: words file (words_file), n_edges strict upper triangle", "words_file" in gi and "nnz(triu(O, 1) ~= 0)" in gi))
+for label, ok in hooks:
+    print("%-60s %s" % (label, "ok" if ok else "FAIL"))
+    bad += (not ok)
+print("%d file(s), %d hook check(s), %d failure(s)" % (len(files), len(hooks), bad))
 sys.exit(1 if bad else 0)

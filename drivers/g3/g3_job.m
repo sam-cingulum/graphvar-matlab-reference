@@ -36,7 +36,7 @@ subs = cell(1, nSub);
 for k = 1:nSub
     sb = S.subjects{job.subjects(k)};
     subs{k} = g3_input('subject', ctx.kit, S, sb);
-    files{k} = fullfile(wd, 'subjects', [sb.name '.mat']);
+    files{k} = fullfile(wd, 'subjects', sb.file);   % the subject's .mat name as the kit gives it (P2-11 section 3.1)
     g3_input('mat', files{k}, S, subs{k});
 end
 P210 = struct('J', job.J, 'kNet', 0, 'kMeas', 0, 'depth', 0, 'log', {{}}, 'dlg', {{}}, 'warn', {{}}, 'nwb', 0, 'arm', 'G3', ...
@@ -95,7 +95,7 @@ if isempty(wmsg) && isempty(wid) && ~isempty(P210.warn)
     wid = P210.warn{end}.id;
 end
 rec.notes.lastwarn = struct('id', wid, 'msg', wmsg);
-rec.notes.warn_each = P210.warn;
+rec.notes.warn_each = P210.warn;   % evidence only, never a scored word (lead, 18 Dec; P2-11 section 3.6 item 5)
 rec.notes.stdout = g3_record('clip', g3_record('read', dfile), 6000);
 rec.notes.dialogs = P210.dlg;
 rec.notes.wraplog = g3_record('log', P210.log);

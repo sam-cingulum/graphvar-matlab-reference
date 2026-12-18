@@ -44,7 +44,7 @@ try
 catch err
     P210.depth = 0;
     e.err = [err.identifier ' | ' err.message];
-    if ~isempty(lv0), e.lv = g3_lv(G3LV) - lv0; end
+    if ~isempty(lv0), e.lv = g3_lv(G3LV) - lv0; e.fn = func2str(fh); end
     P210.log{end+1} = e;
     rethrow(err);
 end
@@ -53,14 +53,15 @@ s = rng;
 e.after = rand(1, 4);
 rng(s);
 if isnumeric(varargout{1}), e.odig = p210_dig(varargout{1}); end
-if ~isempty(lv0), e.lv = g3_lv(G3LV) - lv0; end
+if ~isempty(lv0), e.lv = g3_lv(G3LV) - lv0; e.fn = func2str(fh); end
 P210.log{end+1} = e;
 end
 
 function v = g3_lv(L)
 % G3 battery (P2-11 section 3.6 item 3): [signed pass pass3] of the signed Louvain wrapper's branch counters (global G3LV, set by the
 % G3 driver); [] when there is none (the P2-10 battery), so that the P2-10 log is unchanged. A seeded entry then carries lv = the difference
-% over the evaluation.
+% over the evaluation, and fn = func2str of the function it called (K8 classes (b) and (c), P2-11 section 0: the p210_core_* name for
+% C2, C7, C9, C10 and C11).
 v = [];
 if isstruct(L) && isfield(L, 'signed'), v = [L.signed L.pass L.pass3]; end
 end
