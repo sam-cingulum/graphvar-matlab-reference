@@ -30,7 +30,16 @@ for f in files:
         errs.append("mentions /tmp")
     if True:
         code = "\n".join(l for l in lines if not l.lstrip().startswith("%"))
-        if re.search(r"\b(rng|rand|randn|randi|randperm)\s*\(", code):
+        if f.name == "part_env.m":
+            # H7: the inj part compares a wrapper with a direct call after the same seed, so it sets and reads the stream itself; only
+            # rng(seed, 'twister'), the restore rng(state), rng(7, 'twister') and rand(1, 4) are allowed, no other random call
+            for m_ in re.finditer(r"\brng\s*\(([^)]*)\)", code):
+                a_ = m_.group(1).strip()
+                if not (re.fullmatch(r"\w+", a_) or re.fullmatch(r"[\w()+ ^*.-]+,\s*'twister'", a_)):
+                    errs.append("rng call other than rng(seed, 'twister') or a restore: rng(%s)" % a_)
+            if re.search(r"\b(randn|randi|randperm)\s*\(", code) or re.search(r"\brand\s*\((?!1, 4\))", code):
+                errs.append("random draw other than rand(1, 4)")
+        elif re.search(r"\b(rng|rand|randn|randi|randperm)\s*\(", code):
             errs.append("touches a random stream")
     if f.parent.name == "wrapE" and f.stem != "graphallshortestpaths":
         if "g3_wrap('%s', nargout" % f.stem not in text:
@@ -62,6 +71,32 @@ for f in files:
             errs.append("P210.item_e_empty is not initialised")
         if "'cur'" in text.split("function capture_originals")[0].replace("'curr'", ""):
             errs.append("P210.cur must stay unset (ruling 4)")
+    if f.name == "part_env.m":
+        # H7 (P2-11 section 5): the three env records, the inj records of sections 4.1 to 4.3, outputs never empty, nothing read from GraphVar
+        if not re.match(r"function part_env\(ctx\)", lines[0]):
+            errs.append("part_env is called as part_env(ctx)")
+        for need in ("'g3-env0'", "'g3-envB'", "'g3-envW'", "g3-inj-cl-", "g3-inj-swp-", "g3-inj-h3-"):
+            if need not in text:
+                errs.append("record %s is not written" % need)
+        if "isempty(fieldnames(rec.outputs))" not in text or "g3_record('emit'" not in text:
+            errs.append("records are not emitted with a guard against an empty outputs")
+        if re.search(r"\b(fileread|textscan|importdata)\s*\(", text) or "ref_nm2" in text:
+            errs.append("reads a file as text or names ref_nm2")
+        # every arm E wrapper name of section 1.4 (the files of wrapE but the stand-in) is compared, and so are SWP and community_louvain
+        names = {x.stem for x in (ROOT / "wrapE").glob("*.m") if x.stem != "graphallshortestpaths"}
+        names |= {"small_world_propensity", "community_louvain"}
+        miss = sorted(n_ for n_ in names if ("'%s'" % n_) not in text)
+        if miss:
+            errs.append("inj does not name " + ", ".join(miss))
+        # the originals are the handles the driver captured: a direct call goes through P210O, never through a name
+        if "P210O" not in text:
+            errs.append("no direct call through the captured originals (P210O)")
+        # the name lists of ref_g3.capture_originals must hold every name part_env calls directly
+        rg = (DRIVERS / "ref_g3.m").read_text()
+        cap = set(re.findall(r"'(\w+)'", rg[rg.index("function capture_originals"):]))
+        miss = sorted(n_ for n_ in names if n_ not in cap)
+        if miss:
+            errs.append("ref_g3 does not capture " + ", ".join(miss))
     if f.name == "g3_job.m":
         if "item_e_empty" not in text or "G3LV = struct('calls', 0, 'signed', 0, 'pass', 0, 'pass3', 0, 'first', '')" not in text:
             errs.append("job start does not initialise item_e_empty and G3LV")
