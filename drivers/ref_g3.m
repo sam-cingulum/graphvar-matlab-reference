@@ -9,6 +9,12 @@ function ref_g3(bctDir, gvDir, kitDir, outDir, part, role)
 %   1. path as P2-10 section 1.2: GraphVar's folders, then BCT 2019-03-03 in front of them, GraphVar's bundled BCT last.
 %   2. driver duty (handover of 18 Dec): BEFORE any wrapper folder is on the path, P210O.<name> = str2func(name) for the 22 arm E wrapper names
 %      of P2-11 section 1.4, small_world_propensity, community_louvain and the eleven names drivers/p210/wrapE and wrapG keep (P2-10 section 4).
+%      Erratum E1 (P2-11 v0.2d, end of section 4.2) adds three things around it. Point 1: after the path of item 1, the one folder
+%      ext/Network Community Toolbox of the GraphVar tree is added at the END of the path (not recursively). Point 2: the name
+%      small_world_propensity must then resolve (which) to that folder's file, else the stop g3:path:swp_file. Point 3: every captured handle
+%      is checked, functions(h).file non-empty and not under drivers/, and one stop g3:capture:unbound names every failing name. Point 4: after
+%      the wrapper folders and rehash, which -all of small_world_propensity must list the seeding wrapper (g3/wrapG) first, GraphVar's file
+%      second and nothing else, else the stop g3:path:swp_order (not run for part fn, which has no wrapper folder, P2-11 section 3.8 point 1).
 %   3. wrapper folders (not for part fn, which calls the menu functions with no wrapper folder on the path, P2-11 section 3.8 point 1): in
 %      front order g3/wrapE, p210/wrapE, g3/wrapG, p210/wrapG, g3/stubs, p210/stubs, then the common folders. Arm E and arm G are chosen by
 %      the function name alone: no function name is in both arms (P2-11 section 1.5).
@@ -24,7 +30,11 @@ warning('off', 'MATLAB:dispatcher:nameConflict');
 addpath(fullfile(gvs, 'gui', 'helper'), fullfile(gvs, 'calc'), fullfile(gvs, 'gui'), gvs);
 addpath(bctDir);
 addpath(fullfile(gvs, 'ext', 'BCT'), '-end');
+% E1 point 1 (P2-11 v0.2d section 4.2): GraphVar's own small_world_propensity lives in this one folder; added at the end, like ext/BCT, and not
+% as a recursive path (its three file names are shared with no other folder, so no other name resolves differently).
+addpath(fullfile(gvs, 'ext', 'Network Community Toolbox'), '-end');
 here = fileparts(mfilename('fullpath'));
+check_swp_file(gvDir, bctDir, here);   % E1 point 2
 D = struct('g3', fullfile(here, 'g3'), 'g3stubs', fullfile(here, 'g3', 'stubs'), 'g3common', fullfile(here, 'g3', 'common'), ...
     'g3wrapE', fullfile(here, 'g3', 'wrapE'), 'g3wrapG', fullfile(here, 'g3', 'wrapG'), 'stubs', fullfile(here, 'p210', 'stubs'), ...
     'common', fullfile(here, 'p210', 'common'), 'wrapE', fullfile(here, 'p210', 'wrapE'), 'wrapG', fullfile(here, 'p210', 'wrapG'));
@@ -37,12 +47,13 @@ global P210 P210O G3LV workspacePath running %#ok<NUSED>
 P210 = struct('J', 0, 'kNet', 0, 'kMeas', 0, 'depth', 0, 'log', {{}}, 'dlg', {{}}, 'warn', {{}}, 'nwb', 0, 'arm', '', ...
     'guard_passed', 0, 'item_e', struct(), 'item_e_empty', struct());
 G3LV = struct('calls', 0, 'signed', 0, 'pass', 0, 'pass3', 0, 'first', '');
-capture_originals(D);
+capture_originals(D, gvDir, bctDir);   % E1 point 3: checked capture, before any wrapper folder is on the path
 addpath(D.g3, D.g3common, D.common, D.g3stubs, D.stubs);   % addpath puts its arguments in front in the order given
 if ~strcmp(part, 'fn')
     addpath(D.g3wrapE, D.wrapE, D.g3wrapG, D.wrapG);
 end
 rehash;
+if ~strcmp(part, 'fn'), check_swp_order(D, gvDir, bctDir); end   % E1 point 4
 if strcmp(part, 'env')
     if exist('part_env', 'file') ~= 2, error('g3:part:env', 'drivers/g3/part_env.m (H7) is not part of this build'); end
     part_env(ctx);
@@ -69,9 +80,12 @@ end
 if isfolder(tmp), rmdir(tmp, 's'); end
 end
 
-function capture_originals(D) %#ok<INUSD>
+function capture_originals(D, gvDir, bctDir)
 % P2-11 handover duty: handles to the original functions, taken before any wrapper folder is on the path (a handle keeps the file it
-% resolved to). The 22 arm E wrapper names are those of P2-11 section 1.4.
+% resolved to). The 22 arm E wrapper names are those of P2-11 section 1.4. E1 point 3 (P2-11 v0.2d section 4.2): the capture covers 35 names, and
+% before any wrapper folder is on the path every handle is checked: functions(handle).file is non-empty and not under the harness's drivers/
+% folder. One stop (g3:capture:unbound) names every name that fails, with its file when it has one. A handle made from a name that
+% resolves to no file is not a capture.
 global P210O
 names = {'degrees_dir', 'strengths_dir', 'get_components', 'charpath_B', 'charpath_B_ecc', 'charpath_B_radius', 'charpath_B_diameter', ...
     'nodalpath_bin', 'matching_ind_Min', 'matching_ind_Mout', 'matching_ind_Mall', 'rich_club_bu2', 'rich_club_bd2', ...
@@ -84,6 +98,83 @@ P210O = struct();
 for k = 1:numel(names)
     P210O.(names{k}) = str2func(names{k});
 end
+drv = norm_dir(fileparts(D.g3));
+bad = {};
+for k = 1:numel(names)
+    f = '';
+    try
+        s = functions(P210O.(names{k}));
+        if isfield(s, 'file') && ischar(s.file), f = s.file; end
+    catch
+        f = '';
+    end
+    if isempty(f)
+        bad{end + 1} = sprintf('%s (no file)', names{k}); %#ok<AGROW>
+    elseif strncmp(f, [drv filesep], numel(drv) + 1)
+        bad{end + 1} = sprintf('%s (file %s is under drivers/)', names{k}, clean_gv(f, gvDir, bctDir, D.g3)); %#ok<AGROW>
+    end
+end
+if ~isempty(bad)
+    error('g3:capture:unbound', 'E1 point 3: %d of %d captured names do not resolve to a GraphVar or BCT file: %s', numel(bad), numel(names), ...
+        strjoin(bad, '; '));
+end
+end
+
+function check_swp_file(gvDir, bctDir, here)
+% E1 point 2 (P2-11 v0.2d section 4.2): right after the folder is added, which of small_world_propensity must give exactly the file in
+% ext/Network Community Toolbox; otherwise the stop g3:path:swp_file is raised with the file found (none is said as "no file").
+want = fullfile(gvDir, 'src', 'ext', 'Network Community Toolbox', 'small_world_propensity.m');
+got = which('small_world_propensity');
+if ~same_file(got, want)
+    g3 = fullfile(here, 'g3');
+    error('g3:path:swp_file', 'E1 point 2: which small_world_propensity gives %s, expected %s', no_file(clean_gv(got, gvDir, bctDir, g3)), ...
+        clean_gv(want, gvDir, bctDir, g3));
+end
+end
+
+function check_swp_order(D, gvDir, bctDir)
+% E1 point 4 (P2-11 v0.2d section 4.2): after the wrapper folders are added and rehash, which -all of small_world_propensity lists the seeding
+% wrapper (the file in g3/wrapG) first, GraphVar's file second, and no other entry. The stop g3:path:swp_order names the list found.
+want = {fullfile(D.g3wrapG, 'small_world_propensity.m'), fullfile(gvDir, 'src', 'ext', 'Network Community Toolbox', 'small_world_propensity.m')};
+got = which('small_world_propensity', '-all');
+if ischar(got), got = {got}; end
+got = got(:)';
+ok = numel(got) == 2;
+for k = 1:min(numel(got), 2)
+    ok = ok && same_file(got{k}, want{k});
+end
+if ~ok
+    cl = cellfun(@(s) clean_gv(s, gvDir, bctDir, D.g3), got, 'UniformOutput', false);
+    error('g3:path:swp_order', 'E1 point 4: which -all small_world_propensity lists %d entries [%s]; expected the seeding wrapper %s first, then GraphVar''s %s, and nothing else', ...
+        numel(got), strjoin(cl, '; '), clean_gv(want{1}, gvDir, bctDir, D.g3), clean_gv(want{2}, gvDir, bctDir, D.g3));
+end
+end
+
+function tf = same_file(a, b)
+% which -all may append a note after a shadowed entry; only the leading path counts
+tf = false;
+if ~ischar(a) || isempty(a), return; end
+a = regexprep(a, '\s+%.*$', '');
+tf = strcmp(a, b);
+end
+
+function s = norm_dir(s)
+while numel(s) > 1 && (s(end) == '/' || s(end) == '\')
+    s = s(1:end - 1);
+end
+end
+
+function s = no_file(s)
+if isempty(s), s = 'no file'; end
+end
+
+function p = clean_gv(p, gvDir, bctDir, g3Dir)
+% the form of part_env's clean_path (<GV>, <BCT>, <DRV>, <MATLABROOT>), so no runner path is in an error message or a record
+if isempty(p), return; end
+p = strrep(p, norm_dir(gvDir), '<GV>');
+p = strrep(p, norm_dir(bctDir), '<BCT>');
+p = strrep(p, fileparts(g3Dir), '<DRV>');
+p = strrep(p, matlabroot, '<MATLABROOT>');
 end
 
 function job = find_job(q, id)

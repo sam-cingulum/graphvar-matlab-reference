@@ -7,6 +7,9 @@ function part_env(ctx)
 % ctx.out through g3_record: g3-env0, g3-envB, g3-envW (part env), then the inj records (part inj). Every record has a non-empty outputs
 % (g3_step fails a part with none); the text facts are in notes. A compared call that raises is data (notes), not a record error.
 % ctx fields used: menu, D, out, outDir, bct, gv. Inputs of the inj part are built here by closed formulas (no stream is drawn for them).
+% Erratum E1 (P2-11 v0.2d, end of section 4.2, points 4 and 5; H7): g3-env0 also records which -all of small_world_propensity as the job path
+% has it (the driver stops before this part if the list is not the seeding wrapper, then GraphVar's file), and which nanmean and which -all
+% nanmean (whether nanmean resolves on the runner is unmeasured; the record answers it). Every path in these records goes through clean_path.
 global P210 G3LV
 P210.J = 1218;                               % the part's own job constant (the seeds of the inj part are mod(J + 2^31 + k' - 1, 2^32))
 run_rec(ctx, 'g3-env0', 'env', @(r) rec_env0(ctx, r));
@@ -86,6 +89,7 @@ rec.outputs.path_index = idx;
 rec.notes.path_index_folders = cellfun(@(s) clean_path(s, ctx), fixed, 'UniformOutput', false);
 rec.outputs.path_length = numel(parts);
 rec.notes.path = cellfun(@(s) clean_path(s, ctx), parts, 'UniformOutput', false);
+rec = env_e1(ctx, rec);
 % the digests of the archives the workflow fetched (next to the unpacked folders)
 zb = fullfile(fileparts(strip_sep(ctx.bct)), '2019_03_03_BCT.zip');
 zg = fullfile(fileparts(strip_sep(ctx.gv)), 'GraphVar_2.03a.zip');
@@ -93,6 +97,38 @@ hb = sha256_file(zb);
 hg = sha256_file(zg);
 rec.outputs.archive_digest_found = [double(~isempty(hb)), double(~isempty(hg))];
 rec.notes.archive_sha256 = struct('bct_2019_03_03', hb, 'graphvar_2_03a', hg);
+end
+
+function rec = env_e1(ctx, rec)
+% E1 point 4 (P2-11 v0.2d section 4.2): the which -all list of small_world_propensity, in path order, through clean_path. E1 point 5: which and
+% which -all of nanmean (GraphVar's function calls it; GraphVar's tree does not hold it, so it must come from MATLAB's own toolboxes).
+% Each part is guarded: a failure is data in notes, and the other fields are still written.
+try
+    w = which_list('small_world_propensity');
+    rec.outputs.swp_n_which = numel(w);
+    rec.notes.swp_which_all = cellfun(@(s) clean_path(s, ctx), w, 'UniformOutput', false);
+catch err
+    rec.outputs.swp_n_which = NaN;
+    rec.notes.swp_which_all_error = g3_record('errs', err);
+end
+try
+    w = which_list('nanmean');
+    rec.outputs.nanmean_n_which = numel(w);
+    rec.notes.nanmean_which_all = cellfun(@(s) clean_path(s, ctx), w, 'UniformOutput', false);
+    rec.notes.nanmean_which = clean_path(which('nanmean'), ctx);
+    rec.outputs.nanmean_exist = exist('nanmean');
+catch err
+    rec.outputs.nanmean_n_which = NaN;
+    rec.outputs.nanmean_exist = NaN;
+    rec.notes.nanmean_which_error = g3_record('errs', err);
+end
+end
+
+function w = which_list(name)
+% which -all as a cell row of char ({} when the name resolves to nothing)
+w = which(name, '-all');
+if ischar(w), w = {w}; end
+w = w(:)';
 end
 
 function e = bare_exist(ctx, names)
