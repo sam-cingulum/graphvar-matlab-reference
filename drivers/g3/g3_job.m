@@ -1,4 +1,4 @@
-function rec = g3_job(ctx, job)
+function [rec, secs] = g3_job(ctx, job)
 % G3 battery driver (P2-10 section 1 to section 4 and section 6; P2-11 section 3.4 and section 3.6). Follows the spec wording only; contains no
 % copy of GraphVar code. Builds the workspace and the subject files of one job, sets the globals the wrappers read, runs CalcVars with the
 % arguments GraphVar_calc builds (P2-10 section 1.1), and returns the record of everything the job left (section 3.6 items 1 to 7).
@@ -86,8 +86,7 @@ try
 catch err
     rec.error = g3_record('errs', err);
 end
-rec.notes.seconds_x1000 = round(1000 * toc(t0));
-rec.notes.vmhwm_kb = g3_record('peak');
+secs = round(1000 * toc(t0)) / 1000;   % lead ruling E2: seconds (and VmHWM, taken by g3_record 'timing') never enter the record
 diary off;
 [wmsg, wid] = lastwarn;
 if isempty(wmsg) && isempty(wid) && ~isempty(P210.warn)

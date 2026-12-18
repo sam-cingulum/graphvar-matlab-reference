@@ -37,6 +37,12 @@ calls this script outside MATLAB, in this order:
                 clean run's battery wrote is a file of the probed run's battery with the same bytes, and the other
                 way round. Then it writes PAIR/clean_receipt.json and, last of all, PAIR/side_effects.txt.
 
+When the two runs' files differ, the refusal (and PAIR/pair_verdict.txt) lists EVERY differing file by name (up to DIFF_FILE_CAP, then
+"and N more"), with both sizes; for a .jsonl also the line number, the record's case and the JSON key paths that differ (up to DIFF_RECORD_CAP
+records per file and DIFF_PATH_CAP paths per record, then "and N more"); never a value. The first line keeps the form
+"WORD_EFFECT_OBSERVED: <file> differs between the clean and the probed run" (or "files in one run only: [...]"), which is all the run
+verdict reads; the lines after it are the diagnosis.
+
 It prints and records only verdicts, names, sizes and digests, never a battery word. No part computes a result. It
 fails closed (PAIR_REFUSED, exit 1); PAIR/pair_verdict.txt says why. side_effects.txt says nothing about other
 steps' checks, so a verdict must never rely on it alone.
@@ -85,6 +91,13 @@ SESSION_KEYS = {"role", "step", "release", "blas", "lapack", "matlabroot", "maxN
 PROBED_SESSION_KEYS = SESSION_KEYS | {"provider", "dynamic"}
 # MATLAB may report the BLAS/LAPACK text before or after it maps mkl.so, so they are records only (as in CPM).
 RECORD_ONLY = {"blas", "lapack", "role"}
+
+
+DIFF_FILE_CAP = 40       # differing files listed in a refusal
+DIFF_RECORD_CAP = 10     # differing records listed per .jsonl file
+DIFF_PATH_CAP = 12       # differing key paths listed per record
+ONLY_CAP = 20            # file names listed per side for files in one run only
+PATH_SCAN_CAP = 10000    # most key paths found in one record before counting stops
 
 
 class GateError(Exception):
@@ -151,6 +164,111 @@ def tree(folder):
         require(stat.S_ISREG(info.st_mode), f"{folder.name}/{rel} is not a regular file")
         found[rel] = path
     return found
+
+
+def safe_name(text, limit=60):
+    """A key or case name for a refusal: word characters and . : - [ ] only, at most LIMIT characters. Names only, never values."""
+    return re.sub(r"[^\w.:\-\[\]]", "?", str(text))[:limit]
+
+
+def differing_paths(clean, probed, prefix, found):
+    """Append to FOUND (at most PATH_SCAN_CAP + 1 items) the key paths where the two parsed JSON values differ. No value is kept."""
+    if len(found) > PATH_SCAN_CAP:
+        return
+    here = prefix or "(record)"
+    if isinstance(clean, dict) and isinstance(probed, dict):
+        for key in sorted(clean.keys() | probed.keys(), key=str):
+            path = f"{prefix}.{safe_name(key)}" if prefix else safe_name(key)
+            if key not in probed:
+                found.append(f"{path} (clean run only)")
+            elif key not in clean:
+                found.append(f"{path} (probed run only)")
+            else:
+                differing_paths(clean[key], probed[key], path, found)
+    elif isinstance(clean, list) and isinstance(probed, list):
+        if len(clean) != len(probed):
+            found.append(f"{here} (list lengths {len(clean)} and {len(probed)})")
+        common = min(len(clean), len(probed))
+        nested = [i for i in range(common) if isinstance(clean[i], (dict, list)) or isinstance(probed[i], (dict, list))]
+        flat = [i for i in range(common) if i not in set(nested) and (clean[i] != probed[i] or type(clean[i]) is not type(probed[i]))]
+        if flat:
+            found.append(f"{here}: {len(flat)} of {common} elements differ, the first at index {flat[0]}")
+        for i in nested:
+            differing_paths(clean[i], probed[i], f"{prefix}[{i}]", found)
+    elif clean != probed or type(clean) is not type(probed):
+        found.append(here)
+
+
+def describe_jsonl(clean_path, probed_path):
+    """Lines (names only) saying which records of two .jsonl files differ: line number, the record's case and the key paths."""
+    lines, differ, listed, total_lines = [], 0, 0, 0
+    with open(clean_path, "rb") as a, open(probed_path, "rb") as b:
+        longer = 0
+        while True:
+            x, y = a.readline(), b.readline()
+            if not x and not y:
+                break
+            total_lines += 1
+            if not x or not y:
+                longer = 1 if x else 2
+                differ += 1
+                continue
+            if x == y:
+                continue
+            differ += 1
+            if listed >= DIFF_RECORD_CAP:
+                continue
+            listed += 1
+            head, paths = f"line {total_lines}", []
+            try:
+                left, right = json.loads(x.decode("utf-8")), json.loads(y.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                lines.append(f"{head}: not valid JSON in one of the two runs")
+                continue
+            if isinstance(left, dict) and isinstance(left.get("case"), str):
+                head += f" case {safe_name(left['case'], 80)}"
+            differing_paths(left, right, "", paths)
+            if not paths:
+                lines.append(f"{head}: the same JSON in different bytes (spacing or key order)")
+                continue
+            shown = ", ".join(paths[:DIFF_PATH_CAP])
+            more = len(paths) - DIFF_PATH_CAP
+            if more > 0:
+                shown += f", and {more}{'+' if len(paths) > PATH_SCAN_CAP else ''} more"
+            lines.append(f"{head}: {shown}")
+    if longer:
+        lines.append(f"one run has more lines: the {'clean' if longer == 1 else 'probed'} run's file is longer")
+    if differ > listed:
+        lines.append(f"... and {differ - listed} more differing line(s)")
+    return differ, total_lines, lines
+
+
+def refusal_text(only, differing, compared, clean_files, probed_files):
+    """The refusal for files that differ: a first line in the form the run verdict reads, then every differing file by name."""
+    if only:
+        first = f"WORD_EFFECT_OBSERVED: files in one run only: {only[:ONLY_CAP]}"
+    else:
+        first = f"WORD_EFFECT_OBSERVED: {differing[0]} differs between the clean and the probed run"
+    out = [first, f"differing files: {len(differing)} of {compared} compared, {len(only)} in one run only (names, sizes and key paths; no value)"]
+    for side, files, other in (("clean", clean_files, probed_files), ("probed", probed_files, clean_files)):
+        names = sorted(set(files) - set(other))
+        if names:
+            out.append(f"only in the {side} run: {', '.join(names[:ONLY_CAP])}" + (f", and {len(names) - ONLY_CAP} more" if len(names) > ONLY_CAP else ""))
+    for rel in differing[:DIFF_FILE_CAP]:
+        sizes = f"clean {clean_files[rel].stat().st_size} bytes, probed {probed_files[rel].stat().st_size} bytes"
+        if rel.endswith(".jsonl"):
+            try:
+                count, total, detail = describe_jsonl(clean_files[rel], probed_files[rel])
+                out.append(f"  {rel}: {sizes}, {count} of {total} lines differ")
+            except OSError as exc:
+                out.append(f"  {rel}: {sizes}, lines not read ({type(exc).__name__})")
+                continue
+            out += [f"    {line}" for line in detail]
+        else:
+            out.append(f"  {rel}: {sizes}")
+    if len(differing) > DIFF_FILE_CAP:
+        out.append(f"  ... and {len(differing) - DIFF_FILE_CAP} more differing file(s)")
+    return "\n".join(out)
 
 
 def watched_hashes(watched):
@@ -441,13 +559,14 @@ def finish(pair, run, gate_out):
     clean_files, probed_files = tree(pair / "clean_run"), tree(run)
     require(clean_files, "the clean run's battery wrote nothing")
     only = sorted(set(clean_files) ^ set(probed_files))
-    require(not only, f"WORD_EFFECT_OBSERVED: files in one run only: {only[:20]}")
-    for rel in clean_files:
+    common = sorted(set(clean_files) & set(probed_files))
+    for rel in common:
         for path in (clean_files[rel], probed_files[rel]):
             require(path.lstat().st_nlink == 1, f"{rel} shares its data with another file")
-        require(clean_files[rel].stat().st_size == probed_files[rel].stat().st_size and
-                sha256(clean_files[rel]) == sha256(probed_files[rel]),
-                f"WORD_EFFECT_OBSERVED: {rel} differs between the clean and the probed run")
+    differing = [rel for rel in common if clean_files[rel].stat().st_size != probed_files[rel].stat().st_size or
+                 sha256(clean_files[rel]) != sha256(probed_files[rel])]
+    if only or differing:
+        raise GateError(refusal_text(only, differing, len(common), clean_files, probed_files))
     write_json(pair / "clean_receipt.json", {
         "effective_mkl_settings": "NOT_PROVEN_BY_THE_CLEAN_RUN", "release": release, "cpu_model": model,
         "steps": [s for s, _ in order["clean"]], "argv_census": json.loads(censuses.pop()),

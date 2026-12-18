@@ -3,11 +3,17 @@
 
 Checks, per .m file under drivers/g3: the first line declares a function whose name is the file name; the header comment names the
 spec section it follows ("P2-11 section ..." or "P2-10 section ..."); no /tmp path; no call of `rng` or `rand` in any code line (the seeding is
-only in drivers/p210/common/p210_call.m); every arm E wrapper calls g3_wrap with its own name. g3_guard.m counts empties apart (item_e_empty). Prints one line per file and exits 1 on any failure.
+only in drivers/p210/common/p210_call.m); every arm E wrapper calls g3_wrap with its own name. g3_guard.m counts empties apart (item_e_empty). Lead ruling E2 (19 Dec): per file under drivers/g3, drivers/ref_g3.m and drivers/p210, no record
+(rec, P210, G3LV, or anything built into them) is assigned from a time, a memory peak, a process or host name, or an unclean which(...) path
+(tools/g3_record_taint.py), and the timing lines are still written from locals. Prints one line per file and exits 1 on any failure.
 """
 import pathlib
 import re
 import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))   # python3 -I does not put the script's folder on the path
+import g3_record_taint  # noqa: E402  (lead ruling E2: nothing that changes from run to run may reach a record)
 
 # Erratum E1 (P2-11 v0.2d, end of section 4.2; H2 = ref_g3.m points 1 to 4, H7 = part_env.m points 4 and 5). The 35 captured names, in order.
 CAPTURE35 = [
@@ -141,6 +147,27 @@ def e1_part_env(text):
     return errs
 
 
+def e2_file(path, text):
+    """Lead ruling E2 (19 Dec): the record-leak findings of one driver file, and for the three files that write timing lines the
+    proof that the timing lines are still written from locals (the same seconds, the same VmHWM reader)."""
+    timing = ("timing", "peak_kb") if path.name == "g3_record.m" else ()
+    errs = g3_record_taint.record_leaks(text, path.name, timing)
+    if path.name == "ref_g3.m" and "g3_record('timing', role, part, job.id, secs)" not in text:
+        errs.append("E2: ref_g3.m does not write the job's timing line from the local secs")
+    if path.name == "g3_fn.m" and "g3_record('timing', ctx.role, prow.name, c.id, secs)" not in text:
+        errs.append("E2: g3_fn.m does not write the call's timing line from the local secs")
+    if path.name == "g3_job.m" and not re.match(r"function \[rec, secs\] = g3_job\(ctx, job\)", text):
+        errs.append("E2: g3_job does not return its seconds as the second output")
+    if path.name == "g3_record.m":
+        for need in ("line = sprintf('G3\\t%s\\t%s\\t%s\\t%.3f\\t%s', role, part, job, seconds, peak_kb());",
+                     "fullfile('results', 'session', 'timing')"):
+            if need not in text:
+                errs.append("E2: g3_record.m timing writer changed: %s is missing" % need)
+    if path.name == "g3_step.m" and "g3_record('timing', role, step, '*', toc(t));" not in text:
+        errs.append("E2: g3_step.m does not write the part's timing line")
+    return errs
+
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent / "drivers" / "g3"
 bad = 0
 DRIVERS = ROOT.parent
@@ -236,8 +263,16 @@ for f in files:
             errs.append("job start does not initialise item_e_empty and G3LV")
         if re.search(r"P210\.cur\s*=", text):
             errs.append("P210.cur is set (ruling 4)")
+    errs += e2_file(f, text)
     print("%-60s %s" % (f.relative_to(ROOT.parent.parent), "FAIL: " + "; ".join(errs) if errs else "ok"))
     bad += bool(errs)
+# E2 (lead ruling of 19 Dec): the wrappers and cores of drivers/p210 feed the same wrapper log, so they are held to the same rule
+for f in sorted((DRIVERS / "p210").rglob("*.m")):
+    errs = e2_file(f, f.read_text(encoding="utf-8"))
+    if errs:
+        print("%-60s %s" % (f.relative_to(ROOT.parent.parent), "FAIL: " + "; ".join(errs)))
+        bad += 1
+print("E2: %d p210 file(s) read for time, memory, process and host values that could reach a record" % len(list((DRIVERS / "p210").rglob("*.m"))))
 # H6 (P2-11 section 6, row H6; K8 class (c)): the four arm E core bodies drivers/p210/common/p210_core_c2, c7, c10, c11. Per file: the
 # name and signature are unchanged (K8 class (c) reads the logged fn, so the wrapper must still pass @p210_core_cN and ref_p210 still names
 # it), the header names the spec sections and DEVIATIONS rows it follows and says it was written from them alone, and the code holds

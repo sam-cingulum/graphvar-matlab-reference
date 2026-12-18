@@ -73,9 +73,9 @@ for k = 1:numel(prow.jobs)
     job = find_job(q, prow.jobs{k});
     if strcmp(job.mode, 'engine-only'), continue; end
     g3_record('emit', out, outDir, g3_record('new', [job.id '-begin'], 'begin'));
-    rec = g3_job(ctx, job);
+    [rec, secs] = g3_job(ctx, job);
     g3_record('emit', out, outDir, rec);
-    if ~isempty(role), g3_record('timing', role, part, job.id, rec.notes.seconds_x1000 / 1000); end
+    if ~isempty(role), g3_record('timing', role, part, job.id, secs); end   % lead ruling E2: time and memory go to the timing file only
 end
 if isfolder(tmp), rmdir(tmp, 's'); end
 end

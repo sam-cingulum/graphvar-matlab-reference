@@ -1155,6 +1155,7 @@ FAKE_SHA256SUM = r"""#!/usr/bin/env bash
 read -r want path
 [ "$(cat "$path")" = "GOOD-ZIP" ] && [ "$want" = "81d6a889aa8ec5a4c4604edfd98f2388d71cbba8cc93ce3ca982b3309894fb88" ]
 """
+FAKE_SLEEP = "#!/usr/bin/env bash\n:\n"      # the retry pauses (5 s, 20 s) are not waited for in these tests
 FAKE_UNZIP = r"""#!/usr/bin/env bash
 echo "unzip $*" >> "$FAKE_LOG"
 mkdir -p "$4/GraphVar_2.03a/src"
@@ -1175,7 +1176,7 @@ class FetchGraphvarTest(unittest.TestCase):
             tmp = pathlib.Path(tmp)
             bin_ = tmp / "bin"
             bin_.mkdir()
-            fakes = {"curl": FAKE_CURL, "unzip": FAKE_UNZIP}
+            fakes = {"curl": FAKE_CURL, "unzip": FAKE_UNZIP, "sleep": FAKE_SLEEP}
             if fake_sha:
                 fakes["sha256sum"] = FAKE_SHA256SUM
             for name, body in fakes.items():
@@ -1202,10 +1203,12 @@ class FetchGraphvarTest(unittest.TestCase):
         self.assertIn("no source gave GraphVar_2.03a.zip", run.stderr)
 
     def test_failed_or_wrong_sources_fail_closed(self):
+        # a failed transfer is tried 3 times before the next source; a wrong page (bad hash) is not tried again
+        tries = {"fail": 3, "html": 1}
         for mirror, nitrc in [("fail", "fail"), ("fail", "html"), ("html", "fail")]:
             run, calls, left = self.fetch(mirror, nitrc)
             self.assertNotEqual(run.returncode, 0, (mirror, nitrc))
-            self.assertEqual(calls, [MIRROR, NITRC], (mirror, nitrc))
+            self.assertEqual(calls, [MIRROR] * tries[mirror] + [NITRC] * tries[nitrc], (mirror, nitrc))
             self.assertEqual(left, [], (mirror, nitrc))
 
     def test_the_mirror_is_tried_first_and_nitrc_only_after_it_is_refused(self):
@@ -1214,10 +1217,10 @@ class FetchGraphvarTest(unittest.TestCase):
         self.assertEqual(calls[:1], [MIRROR])
         self.assertNotIn(NITRC, calls)
         self.assertTrue(calls[1].startswith("unzip "))
-        for mirror in ("html", "fail"):
+        for mirror, tries in (("html", 1), ("fail", 3)):
             run, calls, _ = self.fetch(mirror, "good")
             self.assertEqual(run.returncode, 0, run.stderr)
-            self.assertEqual(calls[:2], [MIRROR, NITRC])
+            self.assertEqual(calls[:tries + 1], [MIRROR] * tries + [NITRC])
             self.assertIn(f"from {NITRC}: sha256 81d6a889", run.stdout)
 
     def test_the_pin_and_sources_are_fixed_in_the_script(self):
@@ -1400,10 +1403,10 @@ class PairGateTest(unittest.TestCase):
            "gemm": {"gemm.jsonl": b"[1]\n"}}
 
     def cycle(self, probed_out=None, clean_extra=None, probed_mapped=None, open_seal=False, touch=False,
-              probed_start=20001):
+              probed_start=20001, clean_out=None, finish=True):
         pair_gate.begin_clean(self.pair, self.run, self.gate_out, "ubuntu-24.04", "3", str(self.kit))
-        self.session("clean", "construct", 10001, self.OUT["construct"], **(clean_extra or {}))
-        self.session("clean", "gemm", 10002, self.OUT["gemm"])
+        self.session("clean", "construct", 10001, (clean_out or self.OUT)["construct"], **(clean_extra or {}))
+        self.session("clean", "gemm", 10002, (clean_out or self.OUT)["gemm"])
         pair_gate.begin_probed(self.pair, self.run, self.gate_out, self.sealed)
         self.assertEqual(stat.S_IMODE(self.sealed.lstat().st_mode), 0)
         self.assertEqual(list(self.run.iterdir()), [])
@@ -1414,6 +1417,8 @@ class PairGateTest(unittest.TestCase):
         if touch:
             (self.kit / "matrices.json").write_text("{ }")
         pair_gate.reopen(self.pair, self.run, self.sealed)
+        if not finish:
+            return None
         return pair_gate.finish(self.pair, self.run, self.gate_out)
 
     def refused(self, why, **kw):
@@ -1435,6 +1440,116 @@ class PairGateTest(unittest.TestCase):
     def test_a_different_word_is_refused(self):
         changed = {"construct": {"construct.jsonl": b"{}\n", "blobs/c1.bin": b"\0" * 15 + b"\1"}, "gemm": self.OUT["gemm"]}
         self.refused("WORD_EFFECT_OBSERVED: blobs/c1.bin differs", probed_out=changed)
+
+    @staticmethod
+    def records(rows):
+        """A .jsonl of records {case, notes: {...}} as the driver writes them: one JSON object per line."""
+        return b"".join(json.dumps(row).encode() + b"\n" for row in rows)
+
+    def refusal(self, clean_out, probed_out):
+        """The text of the refusal of a pair whose runs wrote clean_out and probed_out."""
+        with self.assertRaises(pair_gate.GateError) as caught:
+            self.cycle(clean_out=clean_out, probed_out=probed_out)
+        self.assertFalse((self.pair / "side_effects.txt").exists())
+        return str(caught.exception)
+
+    def test_a_refusal_lists_every_differing_file_with_the_key_paths_of_a_record_and_no_value(self):
+        clean_rows = [{"case": "J1-begin", "part": "begin", "outputs": {}},
+                      {"case": "J1", "outputs": {"res": {"size": [1, 3], "hex": ["3ff0", "4000", "4008"]}},
+                       "notes": {"seconds_x1000": 8123, "vmhwm_kb": "SECRETRSS111", "job": "J1", "which": "SECRETPATH/a.m"}},
+                      {"case": "J2", "outputs": {"res": {"size": [1, 1], "hex": ["3ff0"]}}, "notes": {"seconds_x1000": 77}}]
+        probed_rows = [clean_rows[0],
+                       {"case": "J1", "outputs": {"res": {"size": [1, 3], "hex": ["3ff0", "4001", "4009"]}},
+                        "notes": {"seconds_x1000": 9999, "vmhwm_kb": "SECRETRSS222", "job": "J1", "which": "SECRETPATH/a.m", "extra": 1}},
+                      {"case": "J2", "outputs": {"res": {"size": [1, 1], "hex": ["3ff0"]}}, "notes": {"seconds_x1000": 78}}]
+        clean = {"construct": {"construct.jsonl": self.records(clean_rows), "blobs/c1.bin": b"\0" * 16}, "gemm": {"gemm.jsonl": b"[1]\n"}}
+        probed = {"construct": {"construct.jsonl": self.records(probed_rows), "blobs/c1.bin": b"\0" * 15 + b"\1"},
+                  "gemm": {"gemm.jsonl": b"[2]\n"}}
+        text = self.refusal(clean, probed)
+        lines = text.split("\n")
+        self.assertEqual(lines[0], "WORD_EFFECT_OBSERVED: blobs/c1.bin differs between the clean and the probed run")
+        self.assertIn("differing files: 3 of 3 compared, 0 in one run only (names, sizes and key paths; no value)", lines[1])
+        for name in ("blobs/c1.bin", "construct.jsonl", "gemm.jsonl"):
+            self.assertIn(f"  {name}: clean ", text)
+        self.assertIn("  blobs/c1.bin: clean 16 bytes, probed 16 bytes", text)
+        self.assertIn("2 of 3 lines differ", text)
+        self.assertIn("line 2 case J1: notes.extra (probed run only), notes.seconds_x1000, notes.vmhwm_kb, "
+                      "outputs.res.hex: 2 of 3 elements differ, the first at index 1", text)
+        self.assertIn("line 3 case J2: notes.seconds_x1000", text)
+        for value in ("SECRETRSS", "SECRETPATH", "8123", "9999", "4001", "4009"):
+            self.assertNotIn(value, text)
+
+    def test_the_verdict_file_keeps_its_first_line_and_holds_the_whole_diagnosis(self):
+        clean_rows = [{"case": "J1", "notes": {"seconds_x1000": 1}}]
+        clean = {"construct": {"construct.jsonl": self.records(clean_rows), "blobs/c1.bin": b"\0" * 16}, "gemm": self.OUT["gemm"]}
+        probed = {"construct": {"construct.jsonl": self.records([{"case": "J1", "notes": {"seconds_x1000": 2}}]),
+                                "blobs/c1.bin": b"\0" * 16}, "gemm": self.OUT["gemm"]}
+        self.cycle(clean_out=clean, probed_out=probed, finish=False)
+        with self.assertRaises(pair_gate.GateError):
+            pair_gate.main(["pair_gate.py", "finish", str(self.pair), str(self.run), str(self.gate_out)])
+        verdict = (self.pair / "pair_verdict.txt").read_text()
+        self.assertEqual(verdict.split("\n")[0], "PAIR_REFUSED: GateError: WORD_EFFECT_OBSERVED: construct.jsonl differs between the clean and the probed run")
+        self.assertIn("    line 1 case J1: notes.seconds_x1000\n", verdict)
+        self.assertTrue(verdict.endswith("\n"))
+        first = [line for line in verdict.splitlines() if line][0]
+        self.assertRegex(first, r"^PAIR_REFUSED: [A-Za-z]+: WORD_EFFECT_OBSERVED: \S+ differs between the clean and the probed run$")
+
+    def test_one_differing_file_keeps_the_old_first_line(self):
+        changed = {"construct": {"construct.jsonl": b"{}\n", "blobs/c1.bin": b"\0" * 15 + b"\1"}, "gemm": self.OUT["gemm"]}
+        text = self.refusal(self.OUT, changed)
+        self.assertEqual(text.split("\n")[0], "WORD_EFFECT_OBSERVED: blobs/c1.bin differs between the clean and the probed run")
+        self.assertIn("differing files: 1 of 3 compared", text)
+
+    def test_files_in_one_run_only_and_differing_files_are_both_listed(self):
+        probed = {"construct": {"construct.jsonl": b"{}\n", "blobs/c1.bin": b"\1" * 16, "extra.txt": b"t"}, "gemm": self.OUT["gemm"]}
+        text = self.refusal(self.OUT, probed)
+        self.assertEqual(text.split("\n")[0], "WORD_EFFECT_OBSERVED: files in one run only: ['extra.txt']")
+        self.assertIn("only in the probed run: extra.txt", text)
+        self.assertIn("  blobs/c1.bin: clean 16 bytes, probed 16 bytes", text)
+        self.assertIn("1 in one run only", text)
+
+    def test_the_lists_are_capped_and_say_how_many_more(self):
+        n = pair_gate.DIFF_FILE_CAP + 5
+        clean = {"construct": {f"blobs/b{i:03d}.bin": b"a" for i in range(n)}, "gemm": self.OUT["gemm"]}
+        probed = {"construct": {f"blobs/b{i:03d}.bin": b"b" for i in range(n)}, "gemm": self.OUT["gemm"]}
+        text = self.refusal(clean, probed)
+        self.assertEqual(text.count("bytes, probed 1 bytes"), pair_gate.DIFF_FILE_CAP)
+        self.assertIn(f"differing files: {n} of {n + 1} compared", text)
+        self.assertIn("  ... and 5 more differing file(s)", text)
+        self.setUp()
+        rows = lambda tag: [{"case": f"J{i}", "notes": {f"k{j:02d}": f"{tag}{j}" for j in range(pair_gate.DIFF_PATH_CAP + 8)}}
+                            for i in range(pair_gate.DIFF_RECORD_CAP + 3)]
+        text = self.refusal({"construct": {"a.jsonl": self.records(rows("x"))}, "gemm": self.OUT["gemm"]},
+                            {"construct": {"a.jsonl": self.records(rows("y"))}, "gemm": self.OUT["gemm"]})
+        self.assertEqual(len(re.findall(r"^    line [0-9]+ case J[0-9]+: ", text, re.M)), pair_gate.DIFF_RECORD_CAP)
+        self.assertIn("    ... and 3 more differing line(s)", text)
+        self.assertIn(", and 8 more\n", text)
+        self.assertIn(f"{pair_gate.DIFF_RECORD_CAP + 3} of {pair_gate.DIFF_RECORD_CAP + 3} lines differ", text)
+
+    def test_a_jsonl_refusal_names_the_odd_cases(self):
+        clean = b'{"case": "A", "n": [1, 2]}\n{"case": "B"}\nnot json\n{"case": "D", "k": 1}\n'
+        probed = b'{"case": "A", "n": [1]}\n{ "case":"B" }\nstill not json\n{"case": "D", "k": "1"}\n{"case": "E"}\n'
+        text = self.refusal({"construct": {"a.jsonl": clean}, "gemm": self.OUT["gemm"]},
+                            {"construct": {"a.jsonl": probed}, "gemm": self.OUT["gemm"]})
+        self.assertIn("line 1 case A: n (list lengths 2 and 1)", text)
+        self.assertIn("line 2 case B: the same JSON in different bytes (spacing or key order)", text)
+        self.assertIn("line 3: not valid JSON in one of the two runs", text)
+        self.assertIn("line 4 case D: k", text)
+        self.assertIn("one run has more lines: the probed run's file is longer", text)
+
+    def test_names_in_a_refusal_are_cleaned(self):
+        left, right = {"case": "J\n1 SECRET space", "bad key\t\x00": 1}, {"case": "J\n1 SECRET space", "bad key\t\x00": 2}
+        text = self.refusal({"construct": {"a.jsonl": self.records([left])}, "gemm": self.OUT["gemm"]},
+                            {"construct": {"a.jsonl": self.records([right])}, "gemm": self.OUT["gemm"]})
+        self.assertIn("line 1 case J?1?SECRET?space: bad?key??", text)
+
+    def test_differing_paths_unit(self):
+        found = []
+        pair_gate.differing_paths({"a": {"b": [1, {"c": 2}]}, "d": None}, {"a": {"b": [1, {"c": 3}]}, "d": 0}, "", found)
+        self.assertEqual(found, ["a.b[1].c", "d"])
+        found = []
+        pair_gate.differing_paths(1, True, "", found)
+        self.assertEqual(found, ["(record)"])
 
     def test_a_file_in_one_run_only_is_refused(self):
         extra = {"construct": dict(self.OUT["construct"], **{"extra.txt": b"t"}), "gemm": self.OUT["gemm"]}

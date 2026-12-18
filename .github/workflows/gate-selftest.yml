@@ -2,7 +2,7 @@ name: Gate self-test (no MATLAB)
 # Checks the gate itself on every pull request and push to main: the pins file, the vendored CPM gate files,
 # the CPU guard, the binary-pin enforcement, the MATLAB reaper (gate/matlab_reaper.py), the probe and wrapper-target verdicts on fake libraries, the CPM
 # wrapper-target suite, the shape of every workflow, the G2 input generator and the G2 firstblind tools
-# (firstblind/g2), the G3 firstblind and timing-smoke tools (firstblind/g3, firstblind/g3-timing), and the MEX symbol check that battery B runs before any part (tools/mex_symcheck.py). It never installs or runs MATLAB.
+# (firstblind/g2), the G3 firstblind and timing-smoke tools (firstblind/g3, firstblind/g3-timing), the G3 record rule E2 (tools/check_g3_static.py with its mutation tests), the fetch scripts' retry, and the MEX symbol check that battery B runs before any part (tools/mex_symcheck.py). It never installs or runs MATLAB.
 on:
   pull_request:
   push:
@@ -42,6 +42,10 @@ jobs:
         run: python3 -I -B firstblind/g3/test_make_input.py -v
       - name: G3 driver static self-test (drivers/g3, the arm E wrappers, H6 cores; no MATLAB, nothing executed)
         run: python3 -I -B tools/check_g3_static.py
+      - name: G3 record rule E2 (mutation tests, a broken copy of the drivers that writes a time or a runner path into a record fails the static check)
+        run: python3 -I -B tools/test_g3_static.py -v
+      - name: Fetch scripts (a failed transfer is tried 3 times, 5 s and 20 s apart, a wrong hash never, stub curl and no network)
+        run: python3 -I -B tools/test_fetch_scripts.py -v
       - name: G3 firstblind and timing smoke (words, outcomes, workflow shape; the committed timing manifest is what its seed generates)
         run: |
           set -euo pipefail
