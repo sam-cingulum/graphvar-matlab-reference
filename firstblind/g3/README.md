@@ -79,9 +79,14 @@ patient data, no libm in any word. `python3 -I -B firstblind/g3/make_input.py --
   process named `MATLAB` or `matlab` is running (it waits up to 20 s for one that is still exiting), and the MATLAB step runs only
   if that passed. A step after it (`post_<id>`, `reap`, `always()`, so also after a failure or a timeout) finds every MATLAB process
   still running, sends TERM, waits 10 s, sends KILL to what is left, and fails the job if it found any (the probed run then does not
-  start, like after any failed clean step). It signals only inside GitHub Actions and reads `comm`, never a command line.
+  start, like after any failed clean step). Before it signals anything, `reap` waits up to 20 s for a MATLAB that is still exiting
+  normally to leave by itself: one that left is not recorded and does not fail the step. It signals only inside GitHub Actions and
+  reads `comm`, never a command line.
+- The census: after `gate/open` (step id `setup`) a `reap` with role `gate` and step `open` (`gate_open`, `always()` and approved)
+  records and kills whatever the gate's probes left behind. It fails the job only when something survives KILL (exit 2); exit 1
+  (found, gone) is recorded and does not fail. `check` never takes role `gate`.
 - `results/session/timing/matlab_orphans.tsv` (first line `matlab-orphans-v1`; one line per process found:
-  `phase  role  step  pid  comm  kill_needed  result`, phase `before` or `after`, result `present`, `terminated`, `killed` or
+  `phase  role  step  pid  comm  kill_needed  result`, phase `before` or `after`, role `clean`, `probed` or `gate`, result `present`, `terminated`, `killed` or
   `survived`) is uploaded with the timing records, is a member of the draw record and of the run verdict, and is in
   `g3_outcomes.TIMING_MEMBERS`. It exists only if a process was found.
 - `timing/steps.tsv` keeps the scorer's format exactly (3 columns, the four outcomes, `timed_out` 1 only for `cancelled`). The one
@@ -92,4 +97,4 @@ patient data, no libm in any word. `python3 -I -B firstblind/g3/make_input.py --
 - Budget: the job `timeout-minutes` is 360, the most GitHub-hosted runners allow (was 330). The step `Timeout arithmetic (recorded)`
   writes `words.py budget` to `results/session/budget.txt`: the step timeouts sum to 525 minutes per run for G3 (555 with `fn` for
   the timing smoke), 1,050 (1,110) for clean plus probed, against 360. The step timeouts are ceilings, not an estimate: the job
-  fits only while the steps' actual times stay below them.
+  fits only while the steps' actual times stay below them. A draw that hits the 360-minute cap is a measured result, not a harness fault.

@@ -125,6 +125,20 @@ class Both(unittest.TestCase):
             self.assertNotIn("killall", text)
         self.assertIn("timing/matlab_orphans.tsv", g3_outcomes.TIMING_MEMBERS)
 
+    def test_the_gate_census_runs_after_gate_open_and_fails_only_when_a_process_survives_kill(self):
+        """After gate/open (step id setup) a reap with role gate and step open records and kills what the gate's probes left; it runs
+        if always() && approved, exit 1 (found, gone) does not fail the step, exit 2 (survived KILL) does."""
+        for text in (FIRSTBLIND, TIMING):
+            census = re.search(
+                r"      - id: setup\n(?:        [^\n]*\n)+?          out: results/session/gate\n"
+                r"      - id: gate_open\n        name: \"[^\n]*\"\n        if: \$\{\{ always\(\) && steps\.cpu\.outputs\.approved == 'true' \}\}\n"
+                r"        run: python3 -I -B gate/matlab_reaper\.py reap " + re.escape(LOG) + r" gate open \|\| \[ \$\? -eq 1 \]\n"
+                r"      - id: begin_clean\n", text)
+            self.assertIsNotNone(census)
+            self.assertEqual(text.count("matlab_reaper.py reap " + LOG + " gate open"), 1)
+            self.assertEqual(text.count("matlab_reaper.py check " + LOG + " gate"), 0)       # check never takes the gate role
+            self.assertIn("A draw that hits the job's 360-minute cap is a measured result, not a harness fault.", text)
+
     def test_the_env_step_has_150_minutes_and_the_job_360(self):
         for text, kind in ((FIRSTBLIND, "g3"), (TIMING, "timing")):
             for role in ("clean", "probed"):

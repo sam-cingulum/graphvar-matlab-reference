@@ -83,8 +83,9 @@ class ReaperTests(unittest.TestCase):
     def check(self, step="f1", wait=20.0, role="clean"):
         return self.say(mr.check, self.log, role, step, wait, str(self.proc.root), self.clock.sleep, self.clock.time)
 
-    def reap(self, step="f1", grace=10.0, role="clean"):
-        return self.say(mr.reap, self.log, role, step, grace, str(self.proc.root), self.proc.kill, self.clock.sleep, self.clock.time)
+    def reap(self, step="f1", grace=10.0, role="clean", wait=20.0):
+        return self.say(mr.reap, self.log, role, step, grace, str(self.proc.root), self.proc.kill, self.clock.sleep, self.clock.time,
+                        wait_s=wait)
 
     def lines(self):
         return self.log.read_text().splitlines()
@@ -150,6 +151,59 @@ class ReaperTests(unittest.TestCase):
         self.assertEqual((rc, self.log.exists()), (0, False))
         self.assertIn("no MATLAB process left after clean step f1", out)
         self.assertEqual(self.proc.signals, [])
+
+    def test_reap_gives_a_matlab_that_is_still_exiting_time_to_leave_and_then_records_nothing(self):
+        self.proc.add(510, "MATLAB")
+        self.proc.add(511, "matlab")
+        sleeps = []
+
+        def sleep(s):
+            sleeps.append(s)
+            if len(sleeps) == 3:
+                self.proc.remove(510)
+            if len(sleeps) == 7:
+                self.proc.remove(511)
+            self.clock.sleep(s)
+        rc, out = self.say(mr.reap, self.log, "clean", "env", 10.0, str(self.proc.root), self.proc.kill, sleep, self.clock.time)
+        self.assertEqual((rc, len(sleeps), self.log.exists(), self.proc.signals), (0, 7, False, []))     # no signal, no row, no failure
+        self.assertIn("no MATLAB process left after clean step env", out)
+        self.assertNotIn("::error", out)
+
+    def test_reap_signals_nothing_before_the_wait_is_over_and_records_what_is_still_there(self):
+        self.proc.add(520, "MATLAB")                                      # never leaves by itself
+        self.proc.add(521, "MATLAB")                                      # leaves 5 s in
+
+        def sleep(s):
+            if self.clock.now >= 5.0:
+                self.proc.remove(521)
+            self.clock.sleep(s)
+        first = [None]
+        real_kill = self.proc.kill
+
+        def kill(pid, sig):
+            first[0] = self.clock.now if first[0] is None else first[0]
+            real_kill(pid, sig)
+        rc, _ = self.say(mr.reap, self.log, "probed", "f2", 10.0, str(self.proc.root), kill, sleep, self.clock.time)
+        self.assertEqual(rc, 1)
+        self.assertGreaterEqual(first[0], 20.0)
+        self.assertEqual(self.proc.signals, [(520, signal.SIGTERM)])
+        self.assertEqual(self.lines()[1:], ["after\tprobed\tf2\t520\tMATLAB\t0\tterminated"])
+
+    def test_reap_with_a_zero_wait_signals_at_once(self):
+        self.proc.add(530, "MATLAB")
+        rc, _ = self.reap(wait=0.0)
+        self.assertEqual((rc, self.proc.signals, self.clock.now), (1, [(530, signal.SIGTERM)], 0.0))
+
+    def test_the_gate_census_reaps_what_the_probes_left_and_check_refuses_that_role(self):
+        self.proc.add(540, "MATLAB", term="ignore", kill="exit")
+        rc, _ = self.reap(step="open", role="gate")
+        self.assertEqual((rc, self.lines()[1:]), (1, ["after\tgate\topen\t540\tMATLAB\t1\tkilled"]))
+        self.proc.add(541, "MATLAB", term="ignore", kill="ignore")
+        rc, _ = self.reap(step="open", role="gate")
+        self.assertEqual((rc, self.lines()[-1]), (2, "after\tgate\topen\t541\tMATLAB\t1\tsurvived"))     # only a survivor is exit 2
+        with self.assertRaises(SystemExit):
+            self.check(step="open", role="gate")
+        self.assertEqual([r[1:3] for r in mr.read_log(self.log)], [("gate", "open"), ("gate", "open")])
 
     def test_reap_terminates_a_process_that_obeys_term(self):
         self.proc.add(600, "MATLAB")
@@ -227,7 +281,9 @@ class ReaperTests(unittest.TestCase):
 
     def test_the_command_line(self):
         for argv in (["x"], ["x", "check"], ["x", "kill", "a", "clean", "f1"], ["x", "reap", "a", "clean", "f1", "-1"],
-                     ["x", "reap", "a", "clean", "f1", "soon"], ["x", "check", "a", "clean", "f1", "1", "2"]):
+                     ["x", "reap", "a", "clean", "f1", "soon"], ["x", "check", "a", "clean", "f1", "1", "2"],
+                     ["x", "reap", "a", "clean", "f1", "1", "-2"], ["x", "reap", "a", "clean", "f1", "1", "soon"],
+                     ["x", "reap", "a", "clean", "f1", "1", "2", "3"], ["x", "check", "a", "gate", "open"]):
             with self.assertRaises(SystemExit, msg=argv), contextlib.redirect_stderr(io.StringIO()):
                 mr.main(argv)
 
@@ -293,17 +349,17 @@ class LiveTests(unittest.TestCase):
         before = self.run_tool("check", str(self.log), "clean", "f1", "1")
         self.assertEqual(before.returncode, 1, before.stdout + before.stderr)
         self.assertIn(f"pid {p.pid} (MATLAB)", before.stdout)
-        after = self.run_tool("reap", str(self.log), "clean", "f1", "5")
+        after = self.run_tool("reap", str(self.log), "clean", "f1", "5", "1")
         self.assertEqual(after.returncode, 1, after.stdout + after.stderr)
         self.assertEqual(p.wait(timeout=10), -signal.SIGTERM)
         self.assertEqual(self.log.read_text().splitlines(),
                          ["matlab-orphans-v1", f"before\tclean\tf1\t{p.pid}\tMATLAB\t0\tpresent", f"after\tclean\tf1\t{p.pid}\tMATLAB\t0\tterminated"])
-        again = self.run_tool("reap", str(self.log), "clean", "f2", "1")
+        again = self.run_tool("reap", str(self.log), "clean", "f2", "1", "1")
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
 
     def test_a_matlab_that_ignores_term_is_killed_after_the_grace(self):
         p = self.start("sh", "-c", "trap '' TERM; while :; do sleep 1; done")
-        done = self.run_tool("reap", str(self.log), "probed", "f4", "2")
+        done = self.run_tool("reap", str(self.log), "probed", "f4", "2", "1")
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertEqual(p.wait(timeout=10), -signal.SIGKILL)
         self.assertEqual(self.log.read_text().splitlines()[1:], [f"after\tprobed\tf4\t{p.pid}\tmatlab\t1\tkilled"])

@@ -31,6 +31,10 @@ name: "G3 WHOLE-JOB FIRSTBLIND (kit smoke or holdout): paired clean/probed sessi
 # (firstblind/g3/words.py steps --orphans): the columns and values are the ones the private scorer reads. Run 50319345983: env hit its
 # timeout and its MATLAB went on running while the later steps ran. The env step has 150 minutes (that run's env took 110), the job
 # 360 (the most GitHub-hosted runners allow); the step "Timeout arithmetic (recorded)" writes the sums to results/session/budget.txt.
+# A draw that hits the job's 360-minute cap is a measured result, not a harness fault.
+# A reap also waits up to 20 s for a MATLAB that is still exiting normally to leave by itself before it counts anything (one that left
+# is not recorded). The same reap runs once after gate/open with role "gate" and step "open" (the census of what the gate's probes left
+# behind): it kills and records what it finds, and fails only when something survives KILL (exit 2; exit 1 is recorded and does not fail).
 #
 # A draw's record (draw-<os>-<draw>-a<attempt>) holds the CPU refusal, or the gate's and the pair gate's verdicts, kit.txt (kit, seed,
 # MANIFEST digest), words/manifest.tsv (sha256, bytes, path of every clean-run file), the timing, each part's step outcome and each
@@ -167,6 +171,10 @@ jobs:
           products: Statistics_and_Machine_Learning_Toolbox
           record: results/session/cpu.txt
           out: results/session/gate
+      - id: gate_open
+        name: "No MATLAB process left after: gate/open (the gate's probes; any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv gate open || [ $? -eq 1 ]
       - id: begin_clean
         name: "Pair: start record of the clean run (machine, job, pinned MATLAB, watched inputs)"
         if: ${{ steps.cpu.outputs.approved == 'true' }}

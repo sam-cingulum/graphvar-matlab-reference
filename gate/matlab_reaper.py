@@ -5,16 +5,20 @@ usage:
       Before a MATLAB step: assert that no MATLAB process is running. Polls for up to WAIT_S seconds (default 20) so that a
       process that is still exiting is not counted. Any process still there is recorded in LOG (phase "before") and the
       command exits 1; the workflow then does not run the step. Kills nothing.
-  matlab_reaper.py reap LOG ROLE STEP [GRACE_S]
-      After a MATLAB step (even one that failed or timed out): find every MATLAB process still running, send it TERM, wait up
-      to GRACE_S seconds (default 10), send KILL to what is left, and record each one in LOG (phase "after"). Exit 0 when none
-      was there, 1 when at least one was found and is gone, 2 when one survived KILL. It refuses to signal anything outside
+  matlab_reaper.py reap LOG ROLE STEP [GRACE_S [WAIT_S]]
+      After a MATLAB step (even one that failed or timed out): first wait up to WAIT_S seconds (default 20, the same poll as
+      check) for MATLAB processes that are still exiting normally to leave by themselves; one that left in that time is not
+      recorded and does not fail the step. Every one still there after the wait is an orphan: it gets TERM, then (after up to
+      GRACE_S seconds, default 10) KILL if it is still there, and is recorded in LOG (phase "after"). Exit 0 when none was
+      there, 1 when at least one was found and is gone, 2 when one survived KILL. It refuses to signal anything outside
       GitHub Actions (GITHUB_ACTIONS must be "true"), so it can never kill a process on a workstation.
+      ROLE "gate" (STEP "open") is the census of what gate/open's probes left behind: the workflow runs it after gate/open and
+      treats exit 1 as recorded-and-fine, exit 2 as failure. check never takes ROLE "gate".
 
 LOG (results/session/timing/matlab_orphans.tsv) is created with its first line "matlab-orphans-v1" and gets one line per
 process found: "<phase><TAB><role><TAB><step><TAB><pid><TAB><comm><TAB><kill_needed><TAB><result>"
   phase        before (found by check) or after (found by reap)
-  role         clean or probed;  step  the session step name (e.g. f10_268)
+  role         clean or probed (gate for the census after gate/open, step open);  step  the session step name (e.g. f10_268)
   comm         the process's command name (/proc/<pid>/comm)
   kill_needed  1 when TERM did not end it and KILL was sent, else 0 (always 0 for "before")
   result       present (before), terminated (gone after TERM), killed (gone after KILL), survived (still there after KILL)
@@ -34,9 +38,10 @@ HEADER = "matlab-orphans-v1"
 COMMS = ("MATLAB", "matlab")
 PHASES = ("before", "after")
 ROLES = ("clean", "probed")
+REAP_ROLES = ROLES + ("gate",)         # gate: the census after gate/open (reap only)
 RESULTS = ("present", "terminated", "killed", "survived")
 STEP_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
-ROW = re.compile(r"(before|after)\t(clean|probed)\t([a-z][a-z0-9_]{0,31})\t([1-9][0-9]*)\t([A-Za-z0-9_.+-]{1,15})\t([01])\t"
+ROW = re.compile(r"(before|after)\t(clean|probed|gate)\t([a-z][a-z0-9_]{0,31})\t([1-9][0-9]*)\t([A-Za-z0-9_.+-]{1,15})\t([01])\t"
                  r"(present|terminated|killed|survived)")
 DEFAULT_WAIT_S = 20.0
 DEFAULT_GRACE_S = 10.0
@@ -89,9 +94,9 @@ def append(log, phase, role, step, rows):
             f.write(line + "\n")
 
 
-def check_args(role, step):
-    if role not in ROLES or not STEP_NAME.fullmatch(step):
-        raise SystemExit(f"matlab_reaper.py: ROLE is clean or probed and STEP a lower-case session step name, got {role!r} {step!r}")
+def check_args(role, step, roles=ROLES):
+    if role not in roles or not STEP_NAME.fullmatch(step):
+        raise SystemExit(f"matlab_reaper.py: ROLE is {" or ".join(roles)} and STEP a lower-case session step name, got {role!r} {step!r}")
 
 
 def gone(proc, pids):
@@ -127,10 +132,14 @@ def check(log, role, step, wait_s=DEFAULT_WAIT_S, proc="/proc", sleep=time.sleep
     return 1
 
 
-def reap(log, role, step, grace_s=DEFAULT_GRACE_S, proc="/proc", kill=os.kill, sleep=time.sleep, clock=time.monotonic):
-    check_args(role, step)
+def reap(log, role, step, grace_s=DEFAULT_GRACE_S, proc="/proc", kill=os.kill, sleep=time.sleep, clock=time.monotonic,
+         wait_s=DEFAULT_WAIT_S):
+    check_args(role, step, REAP_ROLES)
     if proc == "/proc" and os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("matlab_reaper.py: reap signals processes only inside GitHub Actions (GITHUB_ACTIONS is not true)")
+    end = clock() + wait_s                       # a MATLAB that is still exiting normally is not an orphan: give it time to go
+    while scan(proc) and clock() < end:
+        sleep(POLL_S)
     rows = []
     survived = False
     for _ in range(MAX_ROUNDS):
@@ -193,13 +202,18 @@ def read_log(path):
 def main(argv):
     cmd, args = (argv[1], argv[2:]) if len(argv) > 1 else (None, [])
     try:
-        extra = float(args[3]) if len(args) == 4 else None
+        extra = float(args[3]) if len(args) in (4, 5) else None
     except ValueError:
         extra = -1.0
-    if cmd in ("check", "reap") and len(args) in (3, 4) and (extra is None or extra >= 0):
-        if cmd == "check":
-            return check(args[0], args[1], args[2], DEFAULT_WAIT_S if extra is None else extra)
-        return reap(args[0], args[1], args[2], DEFAULT_GRACE_S if extra is None else extra)
+    try:
+        wait = float(args[4]) if len(args) == 5 else None
+    except ValueError:
+        wait = -1.0
+    if cmd == "check" and len(args) in (3, 4) and (extra is None or extra >= 0):
+        return check(args[0], args[1], args[2], DEFAULT_WAIT_S if extra is None else extra)
+    if cmd == "reap" and len(args) in (3, 4, 5) and (extra is None or extra >= 0) and (wait is None or wait >= 0):
+        return reap(args[0], args[1], args[2], DEFAULT_GRACE_S if extra is None else extra,
+                    wait_s=DEFAULT_WAIT_S if wait is None else wait)
     raise SystemExit(__doc__)
 
 
