@@ -16,9 +16,14 @@ function ref_p210(bctDir, gvDir, inDir, outDir, part)
 %   neg     negative weights (no threshold), the three weight rules, the item that refuses them
 %   err     errors and dialogs: undefined menu name, an error after a file was written, zero-mean normalisation, absent p-value field
 %   names   file names (threshold order, num2str collision), a region mask, absolute and p-value thresholds
-%   exp     the CSV export's numbers
 %   bigB, bigW, bigC10 ... bigC13   n = 268, one subject, one threshold, random off
 %   doc     C5 and I10, documentation only
+% P2-10b parts (workflow ref-p210b.yml, inputs tools/gen_p210b.py; the parts above are those of run 1, except that part exp is gone):
+%   inj     as above, but the direct call is made at nesting depth 1 (one evaluation), so all comparisons are like with like
+%   c9e     C9, the engine's function (arm E), as run 1 ran it: S0, S1 and n = 268 jobs with run 1's names
+%   S1b     the S1 jobs again on set nz (n = 16, negative-mean matrices) with absolute weights, so the normalisation divides by nonzero means
+%   S1bn    the weighted items that need negative weights, on set nz with the weights kept
+%   exp2    num2str of a list of doubles (the number format the CSV export writes, P2-10 section 5.3)
 gvs = fullfile(gvDir, 'src');
 if ~isfolder(outDir), mkdir(outDir); end
 if ~isfolder(fullfile(outDir, 'blobs')), mkdir(fullfile(outDir, 'blobs')); end
@@ -30,7 +35,6 @@ addpath(fullfile(gvs, 'gui', 'helper'), fullfile(gvs, 'calc'), fullfile(gvs, 'gu
 addpath(bctDir);
 addpath(fullfile(gvs, 'ext', 'BCT'), '-end');
 if strcmp(part, 'doc'), addpath(fullfile(gvs, 'ext', 'GenLouvain2.0'), '-end'); end
-if strcmp(part, 'exp'), addpath(fullfile(gvs, 'ext'), '-end'); end
 here = fileparts(mfilename('fullpath'));
 D = struct('stubs', fullfile(here, 'p210', 'stubs'), 'common', fullfile(here, 'p210', 'common'), ...
     'wrapG', fullfile(here, 'p210', 'wrapG'), 'wrapE', fullfile(here, 'p210', 'wrapE'));
@@ -56,7 +60,6 @@ switch part
     case 'neg', do_neg(ctx);
     case 'err', do_err(ctx);
     case 'names', do_names(ctx);
-    case 'exp', do_exp(ctx);
     case 'bigB', do_big(ctx, 'B', {});
     case 'bigW', do_big(ctx, 'W', {'C10', 'C11', 'C12', 'C13'});
     case 'bigC10', do_big(ctx, 'W', {'C10'}, true);
@@ -64,6 +67,10 @@ switch part
     case 'bigC12', do_big(ctx, 'W', {'C12'}, true);
     case 'bigC13', do_big(ctx, 'W', {'C13'}, true);
     case 'doc', do_doc(ctx);
+    case 'c9e', do_c9e(ctx);
+    case 'S1b', do_S1b(ctx, 0);
+    case 'S1bn', do_S1b(ctx, 1);
+    case 'exp2', do_exp2(ctx);
     otherwise, error('ref_p210:part', 'unknown part %s', part);
 end
 if isfolder(ctx.tmp), rmdir(ctx.tmp, 's'); end
@@ -329,7 +336,9 @@ for k = 1:size(cases, 1)
         e = lg{1};
         rec.notes.seed_logged = e.seed; rec.notes.seed_expected = seed; rec.notes.k_logged = e.k;
         rng(seed, 'twister');
-        o2 = fh(W);
+        P210.depth = 1;     % P2-10b: the direct call is ONE evaluation, as inside a wrapped call (depth above 0 passes inner calls through);
+        o2 = fh(W);         % at depth 0 the inner wrapped calls of a nesting item would reseed each of their own runs
+        P210.depth = 0;
         a2 = rand(1, 4);
         rec.outputs.wrapped = o1;
         rec.outputs.direct = o2;
@@ -341,12 +350,16 @@ for k = 1:size(cases, 1)
         rec.notes.which = clean(which(nm), ctx);
         rec.notes.wrapper_handle_file = clean(func2str_file(fh), ctx);
     catch err
+        P210.depth = 0;
         rec.error = errs(err);
         rec.notes.log_after_error = fixlog(P210.log);
         try
             rng(seed, 'twister');
+            P210.depth = 1;
             fh(W);
+            P210.depth = 0;
         catch err2
+            P210.depth = 0;
             rec.notes.direct_error = errs(err2);
         end
     end
@@ -483,86 +496,6 @@ s = defjob('names6-no-threshold-duplicate', 'small', 'G'); s.thrType = 4; s.thr 
 s = defjob('names7-rand-files', 'small', 'G'); s.B = {'C1'}; s.doRandom = 1; s.nRandom = 3; s.iter = it; s.thr = 0.3; run_job(ctx, s);
 end
 
-function do_exp(ctx)
-% the CSV export of GraphVar's Calculate-and-export button, after a job: the shaping and the file writes of its callback, on this
-% job's result files (the callback itself asks for a folder and a file type in dialogs)
-global P210 workspacePath
-q = ctx.q;
-s = defjob('exp-job', 'small', 'G'); s.B = {'C1', 'C3', 'I3', 'C16'}; s.W = {'C1', 'C3'}; s.keep = 1;
-wd = fullfile(ctx.tmp, 'exp-job');
-run_job(ctx, s);
-r = newrec('p210-export', 'exp');
-try
-    fl = getFunctions(0);
-    [bn, ~] = pick(fl, q, 1, s.B);
-    [wn, ~] = pick(fl, q, 2, s.W);
-    dn = fullfile(wd, 'export');
-    mkdir(dn);
-    subs = q.sets.small.subjects;
-    for k = 1:numel(subs), vpNames{k} = subs(k).name; end %#ok<AGROW>
-    brainMap = cell(12, 1);
-    for k = 1:12, brainMap{k} = sprintf('R%02d', k); end
-    thr = s.thr;
-    lists = {bn, wn};
-    outCell = {};
-    globalOut = {};
-    for type = 1:2
-        tmpFunctionList = lists{type};
-        for i_thr = 1:numel(thr)
-            globalC = 1;
-            for i_func = 1:numel(tmpFunctionList)
-                S = load(fullfile(wd, 'results', 'default', 'GraphVars', [tmpFunctionList{i_func} '_' num2str(thr(i_thr) * 10) '_' num2str(type) '.mat']));
-                Result = S.Result;
-                if sum(size(Result{1}) > 1)
-                    Shape = [Result{:}];
-                    if sum(size(Shape) == 1) > 0
-                        nCol = max(size(Result{1}));
-                        tes = flipud(rot90(reshape(Shape, nCol, length(Shape) / nCol), 1));
-                    else
-                        tes = flipud(rot90(Shape));
-                    end
-                    brStr = rot90(brainMap);
-                    outCell(1, 2:length(brStr) + 1) = brStr;
-                    if sum(size(Result{1}) > 1) == 2
-                        arrOut = cell(0, 0);
-                        for i = 1:numel(vpNames)
-                            for ii = 1:numel(brainMap)
-                                arrOut{end+1, 1} = [vpNames{i} ' - ' brainMap{ii}]; %#ok<AGROW>
-                            end
-                        end
-                        outCell(2:size(arrOut, 1) + 1, 1:size(arrOut, 2)) = arrOut;
-                    else
-                        outCell(2:length(vpNames) + 1, 1) = vpNames;
-                    end
-                    outCell(2:size(tes, 1) + 1, 2:size(tes, 2) + 1) = num2cell(tes);
-                    dlmcell(fullfile(dn, [tmpFunctionList{i_func} '-' num2str(thr(i_thr)) '-' num2str(type) '.txt']), outCell);
-                else
-                    globalOut(:, globalC) = [tmpFunctionList{i_func}; rot90(Result, 3)];
-                    globalC = globalC + 1;
-                end
-            end
-            if globalC > 1
-                outCell(2:length(vpNames) + 1, 1) = flipud(rot90(vpNames));
-                outCell(1:size(globalOut, 1), 2:size(globalOut, 2) + 1) = globalOut;
-                dlmcell(fullfile(dn, ['globalVariables-' num2str(thr(i_thr)) '-' num2str(type) '.txt']), outCell);
-            end
-        end
-    end
-    d = dir(fullfile(dn, '*.txt'));
-    [~, ord] = sort({d.name});
-    d = d(ord);
-    t = {};
-    for k = 1:numel(d)
-        t{end+1} = struct('name', d(k).name, 'text', fileread(fullfile(dn, d(k).name))); %#ok<AGROW>
-    end
-    r.notes.exports = t;
-catch err
-    r.error = errs(err);
-end
-emit(ctx.out, ctx.outDir, r);
-if isfolder(wd), rmdir(wd, 's'); end
-end
-
 function do_big(ctx, listName, skip, only)
 q = ctx.q;
 if nargin < 4, only = false; end
@@ -585,6 +518,59 @@ s = defjob('doc-C5-W', 'small', 'G'); s.W = {'C5'}; run_job(ctx, s);
 s = defjob('doc-I10-B', 'small', 'G'); s.B = {'I10'}; run_job(ctx, s);
 s = defjob('doc-I10-W', 'small', 'G'); s.W = {'I10'}; run_job(ctx, s);
 s = defjob('doc-C5-W-random', 'small', 'G'); s.W = {'C5'}; s.doRandom = 1; s.nRandom = q.refs.nRandom; s.iter = q.refs.randomIter; run_job(ctx, s);
+end
+
+% ------------------------------------------------------------------------------------------------ P2-10b parts
+function do_c9e(ctx)
+% C9 with the rewritten engine function (drivers/p210/common/p210_core_c9.m): the three jobs of run 1 that held C9 arm E alone, same names
+q = ctx.q;
+s = defjob('S0-W-C9-E', 'small', 'E'); s.W = {'C9'};
+run_job(ctx, s);
+s = defjob('S1-W-C9-E', 'small', 'E'); s.W = {'C9'}; s.doRandom = 1; s.nRandom = q.refs.nRandom; s.norm = 1; s.iter = q.refs.randomIter;
+run_job(ctx, s);
+s = defjob('big-W-C9-E', 'big', 'E'); s.thr = 0.3; s.W = {'C9'};
+run_job(ctx, s);
+end
+
+function do_S1b(ctx, negKept)
+% S1 again on set nz (P2-10b): random networks on, normalised. negKept = 0: every executable pair, weights made absolute (weight rule 1), so
+% the random networks' means are nonzero wherever the item can be nonzero. negKept = 1: the weighted items that are zero without negative
+% weights (C10, C12, C15), weights kept (rule 0). Settings in q.refs.s1b (tools/gen_p210b.py).
+q = ctx.q;
+r = q.refs.s1b;
+for k = 1:numel(q.items)
+    it = q.items(k);
+    if it.doc, continue, end
+    if negKept && not(strcmp(it.list, 'W') && any(strcmp(r.negItems, it.id))), continue, end
+    arms = {'G'};
+    if strcmp(it.arm, 'E'), arms = {'E', 'G'}; end
+    for a = arms
+        if negKept, tag = 'S1bn'; else, tag = 'S1b'; end
+        s = defjob(sprintf('%s-%s-%s-%s', tag, it.list, it.id, a{1}), 'nz', a{1});
+        s.thr = r.thr(:)';
+        if strcmp(it.list, 'B'), s.B = {it.id}; else, s.W = {it.id}; end
+        s.doRandom = 1; s.nRandom = r.nRandom; s.norm = 1; s.iter = q.refs.randomIter;
+        if negKept, s.wAdj = 0; else, s.wAdj = r.wAdj; end
+        run_job(ctx, s);
+    end
+end
+end
+
+function do_exp2(ctx)
+% num2str of each double in q.fmt (the numbers the CSV export writes are num2str of a stored double, P2-10 section 5.3). One record: the
+% input words and the text of each (every character is ASCII, so the JSON text is the byte string).
+q = ctx.q;
+x = ctx.X(q.fmt.off + (1:q.fmt.count));
+rec = newrec('p210b-exp2', 'exp2');
+t = cell(1, numel(x));
+for k = 1:numel(x)
+    t{k} = num2str(x(k));
+end
+rec.notes.words = cellstr(num2hex(x))';
+rec.notes.texts = t;
+rec.notes.lens = cellfun(@numel, t);
+rec.notes.classes = unique(cellfun(@class, t, 'UniformOutput', false));
+emit(ctx.out, ctx.outDir, rec);
 end
 
 % ------------------------------------------------------------------------------------------------ records
