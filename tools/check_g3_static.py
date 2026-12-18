@@ -11,7 +11,8 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent / "drivers" / "g3"
 bad = 0
-files = sorted(ROOT.rglob("*.m"))
+DRIVERS = ROOT.parent
+files = sorted(ROOT.rglob("*.m")) + [DRIVERS / "ref_g3.m"]
 if not files:
     print("no drivers/g3 files")
     sys.exit(1)
@@ -43,6 +44,29 @@ for f in files:
             j = text.index("else", i)
             if "item_e.(name) = P210.item_e.(name) + 1" in text[i:j]:
                 errs.append("item_e counts an empty entry (ruling 3)")
+    if f.name == "ref_g3.m":
+        # H2 driver duty (18 Dec handover): P210O.<name> for every wrapper name, taken before any wrapper folder is on the path
+        block = text[text.index("function capture_originals"):]
+        block = block[: block.index("\nend")]
+        captured = set(re.findall(r"'(\w+)'", block))
+        need = set()
+        for sub in ("g3/wrapE", "g3/wrapG", "p210/wrapE", "p210/wrapG"):
+            need |= {x.stem for x in (DRIVERS / sub).glob("*.m") if re.search(r"p210_orig|P210O|g3_wrap", x.read_text())}
+        need.discard("graphallshortestpaths")  # the stand-in shadows nothing (P2-11 section 4.2)
+        miss = sorted(need - captured)
+        if miss:
+            errs.append("capture_originals lacks " + ", ".join(miss))
+        if text.index("capture_originals(D);") > text.index("addpath(D.g3wrapE"):
+            errs.append("a wrapper folder is on the path before the originals are captured")
+        if "item_e_empty" not in text:
+            errs.append("P210.item_e_empty is not initialised")
+        if "'cur'" in text.split("function capture_originals")[0].replace("'curr'", ""):
+            errs.append("P210.cur must stay unset (ruling 4)")
+    if f.name == "g3_job.m":
+        if "item_e_empty" not in text or "G3LV = struct('calls', 0, 'signed', 0, 'pass', 0, 'pass3', 0, 'first', '')" not in text:
+            errs.append("job start does not initialise item_e_empty and G3LV")
+        if re.search(r"P210\.cur\s*=", text):
+            errs.append("P210.cur is set (ruling 4)")
     print("%-60s %s" % (f.relative_to(ROOT.parent.parent), "FAIL: " + "; ".join(errs) if errs else "ok"))
     bad += bool(errs)
 print("%d file(s), %d failure(s)" % (len(files), bad))
