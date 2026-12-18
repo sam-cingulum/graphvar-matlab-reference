@@ -163,7 +163,7 @@ class WordsTests(unittest.TestCase):
         self.assertEqual(len(set(names)), len(names))
         for n in names:
             self.assertIsNotNone(words.SESSION_STEP.fullmatch(n), n)
-        self.assertEqual(len(words.STEPS), 22)
+        self.assertEqual(len(words.STEPS), 21)
         self.assertEqual(words.session_step("F10-268"), "f10_268")
         self.assertEqual(words.session_step("F12-B"), "f12_b")
 
@@ -173,7 +173,12 @@ class WordsTests(unittest.TestCase):
             d.mkdir()
             (d / "jobs.json").write_text(json.dumps({"parts": parts}))
             return d
-        parts = [{"name": n, "timeout_s": 60 * m} for n, _, m in words.STEPS]
+        parts = []
+        for n, _, m in words.STEPS:
+            if n == "env":
+                parts += [{"name": "env", "timeout_s": 60 * 30}, {"name": "inj", "timeout_s": 60 * 60}]
+            else:
+                parts.append({"name": n, "timeout_s": 60 * m})
         self.assertEqual(words.check_parts(kit(parts), "g3"), [])
         self.assertTrue(words.check_parts(kit(parts), "timing"))                  # fn missing
         self.assertEqual(words.check_parts(kit(parts + [{"name": "fn", "timeout_s": 1800}]), "timing"), [])
@@ -181,6 +186,10 @@ class WordsTests(unittest.TestCase):
         slow = [dict(p) for p in parts]
         slow[5]["timeout_s"] += 1
         self.assertTrue(any("timeout_s" in x for x in words.check_parts(kit(slow), "g3")))
+        slow = [dict(p) for p in parts]
+        slow[1]["timeout_s"] += 1                                       # inj: the env step's timeout covers env and inj together
+        self.assertTrue(any("step env" in x for x in words.check_parts(kit(slow), "g3")))
+        self.assertTrue(words.check_parts(kit([p for p in parts if p["name"] != "inj"]), "g3"))     # inj missing from the kit
         self.assertTrue(words.check_parts(kit(list(reversed(parts))), "g3"))
         with self.assertRaises(SystemExit):
             words.check_parts(kit(parts), "other")
@@ -191,11 +200,11 @@ class WordsTests(unittest.TestCase):
         lines = text.splitlines()
         self.assertEqual(lines[0], "g3-steps-v1")
         self.assertEqual(lines[1:], [f"{p}\tsuccess\t0" for p, _, _ in words.STEPS])
-        pairs[4] = "F3=cancelled"
+        pairs[3] = "F3=cancelled"
         self.assertIn("F3\tcancelled\t1\n", words.steps_tsv("g3", pairs))
-        pairs[5] = "F4=skipped"
+        pairs[4] = "F4=skipped"
         self.assertIn("F4\tskipped\t0\n", words.steps_tsv("g3", pairs))
-        for bad in (pairs[:-1], pairs + ["F1=success"], pairs + ["fn=success"], pairs[:-1] + ["F14p=maybe"],
+        for bad in (pairs[:-1], pairs + ["F1=success"], pairs + ["fn=success"], pairs[:-1] + ["F14p=maybe"], pairs + ["inj=success"],
                     pairs[:-1] + ["F14p"], pairs[:-1] + ["F99=success"]):
             with self.assertRaises(SystemExit, msg=str(bad)):
                 words.steps_tsv("g3", bad)
@@ -214,10 +223,12 @@ class WordsTests(unittest.TestCase):
         spec.loader.exec_module(mi)
         kit = mi.build_kit(1, "timing", "dev1")
         parts = json.loads(kit["jobs.json"])["parts"]
-        self.assertEqual([p["name"] for p in parts], [s[0] for s in words.STEPS] + [words.FN_STEP[0]])
+        names = [s[0] for s in words.STEPS]
+        names.insert(1, "inj")
+        self.assertEqual([p["name"] for p in parts], names + [words.FN_STEP[0]])
         kit = mi.build_kit(1, "dev", "dev1")
         parts = json.loads(kit["jobs.json"])["parts"]
-        self.assertEqual([p["name"] for p in parts][:len(words.STEPS)], [s[0] for s in words.STEPS])
+        self.assertEqual([p["name"] for p in parts][:len(names)], names)
 
     def test_check_sizes(self):
         def art(name, size, run=7):

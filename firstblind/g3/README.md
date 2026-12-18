@@ -48,11 +48,13 @@ patient data, no libm in any word. `python3 -I -B firstblind/g3/make_input.py --
 |---|---|
 | `.github/workflows/ref-g3-timing.yml` | the timing smoke (not scored): profile `timing` (the g3 kit plus the part `fn`), label `TIMING_SEED`, 12 draws per OS, every part twice (clean, probed) through the paired session. Seed and manifest are `firstblind/g3-timing/SEED` and `MANIFEST.txt` (change both together; the gate self-test rebuilds the kit and compares). Leaves, per draw: `timing/outcomes.tsv` (each job's outcome against `expect.json`), `timing/observed.tsv` (per job: outcome, identifier, counts, dialog titles, `item_e` totals, SI1 NaN counts; no word), `timing/steps.tsv`, and the clean run's `g3_*.jsonl` without blobs as `records-<os>-<draw>` (disclosed-seed data) |
 | `.github/workflows/ref-g3-firstblind.yml` | the kit smoke (`kit = smoke`, `firstblind/g3/SMOKE`, label `SMOKE_SEED`) and G3 itself (`kit = holdout`, `firstblind/g3/HOLDOUT`, label `SEED`); main only, attempt 1 only; matrix jobs `reference (<os>, <draw>)`, records `draw-<os>-<draw>-a1`, words `words-<os>-<draw>-a1-<k>`; the verdict job is `gate/run_verdict.py` plus `words.py check-sizes` |
-| `words.py` | `plan`, `kit-txt`, `pack` (the clean run's `results/g3`, bytes unchanged, into parts of at most 1.4e9 bytes with `words/manifest.tsv`), `check-tree`, `check-parts` (the kit's parts and timeouts are the workflow's steps), `steps` (writes `timing/steps.tsv`), `check-sizes`; `STEPS` is the table of the 22 steps (and `fn`) with the paired session's step names and timeouts |
+| `words.py` | `plan`, `kit-txt`, `pack` (the clean run's `results/g3`, bytes unchanged, into parts of at most 1.4e9 bytes with `words/manifest.tsv`), `check-tree`, `check-parts` (the kit's parts and timeouts are the workflow's steps), `steps` (writes `timing/steps.tsv`), `check-sizes`; `STEPS` is the table of the 21 steps (and `fn`) with the paired session's step names and timeouts |
 | `g3_outcomes.py` | each job's outcome, read from its record (`RETURNED`, `REFUSED:<identifier>`, `MISSING`, ...), as the table `gate/run_verdict.py --outcomes` judges |
 | `test_words.py`, `test_g3_outcomes.py`, `test_workflow.py` | tests; the gate self-test runs them and the plan job of the firstblind workflow runs the first two |
 
-- One step per part. The paired session wants step names `^[a-z][a-z0-9_]{0,31}$`, so `F10-268` runs as session step `f10_268`
+- One step per part of the kit, except `inj`: the driver writes the `env` and the `inj` records in one run of the part `env`
+  (`g3_env.jsonl`; `ref_g3.m` has no code for a part `inj`, which would write nothing and fail `G3:nothing_returned`), so the
+  step `env` stands for both and its timeout is their `timeout_s` together (90 minutes). The paired session wants step names `^[a-z][a-z0-9_]{0,31}$`, so `F10-268` runs as session step `f10_268`
   and the driver gets the part's own name (`g3_step('clean', 'F10-268')`). A step's `timeout-minutes` is the kit's `timeout_s`
   for the part divided by 60.
 - The driver's scratch folder (`G3_WORK`) is `$RUNNER_TEMP/g3work`, outside `results/g3`. After the clean run

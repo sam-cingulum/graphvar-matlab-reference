@@ -122,17 +122,10 @@ jobs:
       - id: c_env
         name: "Clean run: env"
         if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
-        timeout-minutes: 30
+        timeout-minutes: 90
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'env', @() g3_step('clean', 'env'))
-      - id: c_inj
-        name: "Clean run: inj"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
-        timeout-minutes: 60
-        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
-        with:
-          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'inj', @() g3_step('clean', 'inj'))
       - id: c_f1
         name: "Clean run: F1"
         if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
@@ -293,17 +286,10 @@ jobs:
       - id: p_env
         name: "Probed run: env"
         if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
-        timeout-minutes: 30
+        timeout-minutes: 90
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'env', @() g3_step('probed', 'env'))
-      - id: p_inj
-        name: "Probed run: inj"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
-        timeout-minutes: 60
-        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
-        with:
-          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'inj', @() g3_step('probed', 'inj'))
       - id: p_f1
         name: "Probed run: F1"
         if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
@@ -467,7 +453,7 @@ jobs:
       - id: tstep
         name: "Step outcomes of the clean run (timing/steps.tsv)"
         if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
-        run: python3 -I -B firstblind/g3/words.py steps results/session/timing/steps.tsv timing env=${{ steps.c_env.outcome }} inj=${{ steps.c_inj.outcome }} F1=${{ steps.c_f1.outcome }} F2=${{ steps.c_f2.outcome }} F3=${{ steps.c_f3.outcome }} F4=${{ steps.c_f4.outcome }} F4u=${{ steps.c_f4u.outcome }} F5=${{ steps.c_f5.outcome }} F5u=${{ steps.c_f5u.outcome }} F6=${{ steps.c_f6.outcome }} F7=${{ steps.c_f7.outcome }} F8=${{ steps.c_f8.outcome }} F9=${{ steps.c_f9.outcome }} F9b=${{ steps.c_f9b.outcome }} F10-268=${{ steps.c_f10_268.outcome }} F10-64=${{ steps.c_f10_64.outcome }} F11=${{ steps.c_f11.outcome }} F12-B=${{ steps.c_f12_b.outcome }} F12-W=${{ steps.c_f12_w.outcome }} F13=${{ steps.c_f13.outcome }} F14=${{ steps.c_f14.outcome }} F14p=${{ steps.c_f14p.outcome }} fn=${{ steps.c_fn.outcome }}
+        run: python3 -I -B firstblind/g3/words.py steps results/session/timing/steps.tsv timing env=${{ steps.c_env.outcome }} F1=${{ steps.c_f1.outcome }} F2=${{ steps.c_f2.outcome }} F3=${{ steps.c_f3.outcome }} F4=${{ steps.c_f4.outcome }} F4u=${{ steps.c_f4u.outcome }} F5=${{ steps.c_f5.outcome }} F5u=${{ steps.c_f5u.outcome }} F6=${{ steps.c_f6.outcome }} F7=${{ steps.c_f7.outcome }} F8=${{ steps.c_f8.outcome }} F9=${{ steps.c_f9.outcome }} F9b=${{ steps.c_f9b.outcome }} F10-268=${{ steps.c_f10_268.outcome }} F10-64=${{ steps.c_f10_64.outcome }} F11=${{ steps.c_f11.outcome }} F12-B=${{ steps.c_f12_b.outcome }} F12-W=${{ steps.c_f12_w.outcome }} F13=${{ steps.c_f13.outcome }} F14=${{ steps.c_f14.outcome }} F14p=${{ steps.c_f14p.outcome }} fn=${{ steps.c_fn.outcome }}
       - name: Job outcomes and timing (firstblind/g3/g3_outcomes.py)
         if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
         run: |

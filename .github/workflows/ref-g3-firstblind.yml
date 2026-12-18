@@ -1,6 +1,6 @@
 name: "G3 WHOLE-JOB FIRSTBLIND (kit smoke or holdout): paired clean/probed sessions on genuine MATLAB, gated; words for private scoring"
 # G3, the graph engine's whole-job firstblind (G3-DESIGN; P2-11), and its kit smoke. Every draw is one gated MATLAB job that runs the
-# whole kit (one step per part of the kit's jobs.json: 22 steps) twice on one machine through the paired session, as
+# whole kit (one step per part of the kit's jobs.json, 21 steps: the step env runs the parts env and inj) twice on one machine through the paired session, as
 # ref-g2-firstblind.yml does: gate/open (R2026b Update 1, every pinned binary, lapack/blas enforced, exact-model CPU, in-process MKL
 # probe, WRAPPER_TO_PROVIDER), the clean run, the probed run, gate/pair_gate.py (every output byte equal, seal held, probes judged),
 # gate/close. Then the clean run's results/g3 (g3_<part>.jsonl, g3_env.jsonl, blobs/*.bin: the driver's own bytes, which the pair gate
@@ -159,17 +159,10 @@ jobs:
       - id: c_env
         name: "Clean run: env"
         if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
-        timeout-minutes: 30
+        timeout-minutes: 90
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'env', @() g3_step('clean', 'env'))
-      - id: c_inj
-        name: "Clean run: inj"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
-        timeout-minutes: 60
-        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
-        with:
-          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'inj', @() g3_step('clean', 'inj'))
       - id: c_f1
         name: "Clean run: F1"
         if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
@@ -323,17 +316,10 @@ jobs:
       - id: p_env
         name: "Probed run: env"
         if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
-        timeout-minutes: 30
+        timeout-minutes: 90
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'env', @() g3_step('probed', 'env'))
-      - id: p_inj
-        name: "Probed run: inj"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
-        timeout-minutes: 60
-        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
-        with:
-          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'inj', @() g3_step('probed', 'inj'))
       - id: p_f1
         name: "Probed run: F1"
         if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
@@ -501,7 +487,7 @@ jobs:
       # Each clean step's outcome, for the scorer: a part whose step did not succeed is a crash of the harness, not of the engine.
       - name: "Step outcomes of the clean run (timing/steps.tsv)"
         if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
-        run: python3 -I -B firstblind/g3/words.py steps results/session/timing/steps.tsv g3 env=${{ steps.c_env.outcome }} inj=${{ steps.c_inj.outcome }} F1=${{ steps.c_f1.outcome }} F2=${{ steps.c_f2.outcome }} F3=${{ steps.c_f3.outcome }} F4=${{ steps.c_f4.outcome }} F4u=${{ steps.c_f4u.outcome }} F5=${{ steps.c_f5.outcome }} F5u=${{ steps.c_f5u.outcome }} F6=${{ steps.c_f6.outcome }} F7=${{ steps.c_f7.outcome }} F8=${{ steps.c_f8.outcome }} F9=${{ steps.c_f9.outcome }} F9b=${{ steps.c_f9b.outcome }} F10-268=${{ steps.c_f10_268.outcome }} F10-64=${{ steps.c_f10_64.outcome }} F11=${{ steps.c_f11.outcome }} F12-B=${{ steps.c_f12_b.outcome }} F12-W=${{ steps.c_f12_w.outcome }} F13=${{ steps.c_f13.outcome }} F14=${{ steps.c_f14.outcome }} F14p=${{ steps.c_f14p.outcome }}
+        run: python3 -I -B firstblind/g3/words.py steps results/session/timing/steps.tsv g3 env=${{ steps.c_env.outcome }} F1=${{ steps.c_f1.outcome }} F2=${{ steps.c_f2.outcome }} F3=${{ steps.c_f3.outcome }} F4=${{ steps.c_f4.outcome }} F4u=${{ steps.c_f4u.outcome }} F5=${{ steps.c_f5.outcome }} F5u=${{ steps.c_f5u.outcome }} F6=${{ steps.c_f6.outcome }} F7=${{ steps.c_f7.outcome }} F8=${{ steps.c_f8.outcome }} F9=${{ steps.c_f9.outcome }} F9b=${{ steps.c_f9b.outcome }} F10-268=${{ steps.c_f10_268.outcome }} F10-64=${{ steps.c_f10_64.outcome }} F11=${{ steps.c_f11.outcome }} F12-B=${{ steps.c_f12_b.outcome }} F12-W=${{ steps.c_f12_w.outcome }} F13=${{ steps.c_f13.outcome }} F14=${{ steps.c_f14.outcome }} F14p=${{ steps.c_f14p.outcome }}
       # Each job's outcome (RETURNED, REFUSED, ...) from its own record, judged against the kit's expect.json by the run verdict
       # (--outcomes). The large battery outputs go only into the words archives.
       - name: Job outcomes and timing (firstblind/g3/g3_outcomes.py)

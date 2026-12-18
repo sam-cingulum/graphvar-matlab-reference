@@ -85,7 +85,8 @@ class Both(unittest.TestCase):
 class FirstblindShape(Both):
     def test_steps(self):
         self.check_steps(FIRSTBLIND, ALL)
-        self.assertEqual(len(ALL), 22)
+        self.assertEqual(len(ALL), 21)
+        self.assertNotIn("'inj'", FIRSTBLIND.replace("'inj')", ""))
 
     def test_common(self):
         self.check_common(FIRSTBLIND)
@@ -155,7 +156,7 @@ class FirstblindShape(Both):
 class TimingShape(Both):
     def test_steps(self):
         self.check_steps(TIMING, TIMING_STEPS)
-        self.assertEqual(len(TIMING_STEPS), 23)
+        self.assertEqual(len(TIMING_STEPS), 22)
 
     def test_common(self):
         self.check_common(TIMING)
