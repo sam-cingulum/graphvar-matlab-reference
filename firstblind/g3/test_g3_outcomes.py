@@ -238,5 +238,158 @@ class OutcomeTests(unittest.TestCase):
         self.assertNotIn("0" * 16, text.read_text())
 
 
+class ExactOutcomeTests(unittest.TestCase):
+    """The profile g3 (kit smoke, holdout) has no ANY; the timing profile's ANY never accepts EMPTY; the registration."""
+
+    def setUp(self):
+        base = pathlib.Path(os.environ.get("TMPDIR") or HERE)
+        self.dir = pathlib.Path(tempfile.mkdtemp(dir=base))
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def mini(self, profile="g3", name="kit"):
+        kit = self.dir / name
+        kit.mkdir()
+        jobs = [{"id": "A", "part": "F1", "mode": "matlab"}, {"id": "B", "part": "F1", "mode": "matlab"},
+                {"id": "C", "part": "F1", "mode": "matlab"}, {"id": "D", "part": "F1", "mode": "matlab"},
+                {"id": "E", "part": "F1", "mode": "engine-only"}]
+        (kit / "jobs.json").write_text(json.dumps({
+            "profile": profile, "jobs": jobs,
+            "parts": [{"name": "env", "jobs": []}, {"name": "inj", "jobs": []},
+                      {"name": "F1", "jobs": ["A", "B", "C", "D", "E"]}]}))
+        (kit / "expect.json").write_text(json.dumps({
+            "A": {"class": "finish", "mode": "matlab"}, "B": {"class": "open", "mode": "matlab"},
+            "C": {"class": "prefix", "mode": "matlab", "identifier": "GV:x:y"},
+            "D": {"class": "prefix", "mode": "matlab", "dialog": "Found negative Values"},
+            "E": {"class": "engine-refusal", "mode": "engine-only", "identifier": "GV:e"}}))
+        return kit
+
+    def test_expectation_never_falls_through_to_any_on_a_bad_kit(self):
+        ok = {"class": "finish"}
+        for expect, why in (({}, "not in expect.json"), ({"J": {"class": "weird"}}, "class 'weird'"),
+                            ({"J": {"class": "prefix", "identifier": "a b"}}, "outside"),
+                            ({"J": {"class": "prefix", "identifier": ["x"]}}, "outside"),
+                            ({"J": {}}, "class None"), ({"J": "finish"}, "not in expect.json")):
+            for exact in (False, True):
+                with self.assertRaises(go.OutcomeError, msg=(expect, exact)) as c:
+                    go.expectation("J", expect, {}, exact)
+                self.assertIn(why, str(c.exception))
+        self.assertEqual(go.expectation("J", {"J": ok}), "RETURNED")
+        self.assertEqual(go.expectation("J", {"J": {"class": "open"}}), "ANY")                     # timing only
+        self.assertEqual(go.expectation("J", {"J": {"class": "prefix"}}), "ANY")
+        self.assertEqual(go.expectation("J", {"J": {"class": "prefix", "identifier": "GV:a.b-c_1"}}), "REFUSED:GV:a.b-c_1")
+
+    def test_the_profile_g3_has_no_any_and_needs_the_registered_outcomes(self):
+        kit = self.mini()
+        with self.assertRaises(go.OutcomeError):
+            go.run(kit, self.dir / "r")                                                           # no --registered
+        reg_file = self.dir / "reg.json"
+        reg_file.write_text(json.dumps({}))
+        with self.assertRaises(go.OutcomeError) as c:                                              # B (open) has none
+            go.run(kit, self.dir / "r", reg_file)
+        self.assertIn("B: class open", str(c.exception))
+        reg_file.write_text(json.dumps({"B": {"class": "finish"}, "D": {"class": "prefix", "dialog": "Found negative Values"}}))
+        jobs_doc, expect, reg, exact = go.load_kit(kit, reg_file)
+        self.assertEqual(go.kit_expectations(jobs_doc, expect, reg, exact),
+                         {"A": "RETURNED", "B": "RETURNED", "C": "REFUSED:GV:x:y", "D": "RETURNED"})
+        reg_file.write_text(json.dumps({"B": {"class": "prefix", "identifier": "GV:b:c"},
+                                        "D": {"class": "prefix", "identifier": "GV:d:e"}}))
+        jobs_doc, expect, reg, exact = go.load_kit(kit, reg_file)
+        self.assertEqual(go.kit_expectations(jobs_doc, expect, reg, exact)["B"], "REFUSED:GV:b:c")
+        self.assertNotIn("ANY", go.kit_expectations(jobs_doc, expect, reg, exact).values())
+        reg_file.write_text(json.dumps({"B": {"identifier": "bad id"}, "D": {}}))
+        with self.assertRaises(go.OutcomeError):
+            go.kit_expectations(*go.load_kit(kit, reg_file))
+        # a timing kit takes no registration; main reports an error, never a table
+        tk = self.mini("timing", "tk")
+        with self.assertRaises(go.OutcomeError):
+            go.load_kit(tk, reg_file)
+        self.assertEqual(go.main([str(kit), str(self.dir / "r"), str(self.dir / "o")]), 2)
+        self.assertEqual(go.main(["check", str(kit)]), 2)
+
+    def test_an_any_job_that_is_empty_is_unexpected(self):
+        kit = self.mini("timing")
+        results = self.dir / "res"
+        results.mkdir()
+        recs = [begin("A"), rec("A"), begin("B"), rec("B", outputs={}), begin("C"), rec("C", error={"identifier": "GV:x:y", "message": "m"}),
+                begin("D"), rec("D", outputs={})]
+        (results / "g3_F1.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs))
+        rows, _ = go.run(kit, results)
+        by = {r[3]: r for r in rows if r[1] == "F1"}
+        self.assertEqual((by["B"][4], by["B"][5]), ("ANY", "UNEXPECTED"))
+        self.assertIn("EMPTY", by["B"][8])
+        self.assertEqual((by["D"][4], by["D"][5]), ("ANY", "UNEXPECTED"))
+        self.assertEqual((by["A"][4], by["A"][5], by["C"][5]), ("RETURNED", "RETURNED", "REFUSED"))
+        table, bad = VERDICT.read_outcomes(("\t".join(go.HEADER) + "\n" + "\n".join("\t".join(str(x) for x in r) for r in rows) + "\n").encode())
+        self.assertTrue(any(" B " in b and "UNEXPECTED" in b for b in bad), bad)                    # the run verdict fails it
+        recs[3] = rec("B", outputs={"res": 1})
+        (results / "g3_F1.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs))
+        by = {r[3]: r for r in go.run(kit, results)[0] if r[1] == "F1"}
+        self.assertEqual(by["B"][5], "RETURNED")                                                   # ANY with outputs is fine
+        # the env and inj records are ANY too: an EMPTY one is UNEXPECTED
+        env = [{"case": "g3-env0", "part": "env", "outputs": {}}]
+        (results / "g3_env.jsonl").write_text(json.dumps(env[0]) + "\n")
+        erows = {r[3]: r for r in go.run(kit, results)[0] if r[1] == "env"}
+        self.assertEqual(erows["g3-env0"][5], "UNEXPECTED")
+
+    def observed(self, name, rows):
+        f = self.dir / name
+        f.write_text("\t".join(go.OBSERVED) + "\n" + "".join(
+            "\t".join(["F1", j, o, i, c, d, "", ""]) + "\n" for j, o, i, c, d in rows))
+        return str(f)
+
+    def test_registration_needs_every_draw_on_both_oses_to_agree(self):
+        kit = self.mini("timing")
+        good = [("B", "REFUSED", "GV:b:c", "[0,4]", ""), ("D", "RETURNED", "", "", "Found negative Values")]
+        out = self.dir / "TIMING_OUTCOMES.json"
+        a, b = self.observed("a.tsv", good), self.observed("b.tsv", good)
+        self.assertEqual(go.main(["register", str(kit), str(out), f"ubuntu-22.04={a}", f"ubuntu-24.04={b}"]), 0)
+        reg = json.loads(out.read_text())
+        self.assertEqual(reg, {"B": {"class": "prefix", "identifier": "GV:b:c", "k": 0, "k_prime": 4},
+                               "D": {"class": "prefix", "dialog": "Found negative Values"}})
+        out.unlink()
+        # a disagreement on one OS: nothing is written, and the job is listed
+        c = self.observed("c.tsv", [("B", "RETURNED", "", "[0,4]", ""), good[1]])
+        self.assertEqual(go.main(["register", str(kit), str(out), f"ubuntu-22.04={a}", f"ubuntu-24.04={c}"]), 1)
+        self.assertFalse(out.exists())
+        reg, problems = go.register(kit, [("ubuntu-22.04", a), ("ubuntu-24.04", c)])
+        self.assertEqual(len(problems), 1)
+        self.assertTrue(problems[0].startswith("B: draws disagree"), problems)
+        # two draws on one OS that disagree with each other
+        reg, problems = go.register(kit, [("ubuntu-22.04", a), ("ubuntu-22.04", c), ("ubuntu-24.04", b)])
+        self.assertTrue(any(p.startswith("B: draws disagree") for p in problems), problems)
+        # one OS only
+        reg, problems = go.register(kit, [("ubuntu-22.04", a), ("ubuntu-22.04", b)])
+        self.assertTrue(any("both" in p for p in problems), problems)
+        # an identifier disagreement, a dialog disagreement, a job missing, an EMPTY, several dialogs
+        for rows in ([("B", "REFUSED", "GV:other:id", "[0,4]", ""), good[1]], [good[0], ("D", "RETURNED", "", "", "")],
+                     [good[1]], [("B", "EMPTY", "", "", ""), good[1]],
+                     [good[0], ("D", "RETURNED", "", "", "Found negative Values|Another")]):
+            d = self.observed("d.tsv", rows)
+            reg, problems = go.register(kit, [("ubuntu-22.04", a), ("ubuntu-24.04", d)])
+            self.assertTrue(problems, rows)
+            self.assertEqual(go.main(["register", str(kit), str(out), f"ubuntu-22.04={a}", f"ubuntu-24.04={d}"]), 1)
+            self.assertFalse(out.exists(), rows)
+        self.assertEqual(go.main(["register", str(kit), str(out), f"macos={a}"]), 2)
+
+    def test_si1_nan_extra_is_read_from_the_notes_only(self):
+        found = []
+        go.find_key({"si1_nan_extra": 5, "x": {"si1_nan_extra": 6}}, "si1_nan_extra", found)
+        self.assertEqual(found, [5, 6])                                                            # find_key itself is generic
+        kit = self.mini("timing")
+        results = self.dir / "res"
+        results.mkdir()
+        top = rec("A")
+        top["si1_nan_extra"] = 7                                                                   # at the top level: not read
+        notes = rec("B", si1_nan_extra=3)
+        (results / "g3_F1.jsonl").write_text("".join(json.dumps(r) + "\n" for r in
+                                                      [begin("A"), top, begin("B"), notes]))
+        _, observed = go.run(kit, results)
+        by = {o[1]: o for o in observed}
+        self.assertEqual(by["A"][7], "")
+        self.assertEqual(by["B"][7], "[3]")
+
+
 if __name__ == "__main__":
     unittest.main()

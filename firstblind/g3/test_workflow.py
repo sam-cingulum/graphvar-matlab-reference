@@ -85,7 +85,7 @@ class Both(unittest.TestCase):
 class FirstblindShape(Both):
     def test_steps(self):
         self.check_steps(FIRSTBLIND, ALL)
-        self.assertEqual(len(ALL), 21)
+        self.assertEqual(len(ALL), 20)
         self.assertNotIn("'inj'", FIRSTBLIND.replace("'inj')", ""))
 
     def test_common(self):
@@ -133,6 +133,14 @@ class FirstblindShape(Both):
         self.assertIn('words.py kit-txt "$file" "$kit" results/session/kit.txt', text)
         self.assertIn('--profile g3 --label "$label" --out "$kit" "${outcomes[@]}"', text)
         self.assertIn("outcomes=(--outcomes firstblind/g3/TIMING_OUTCOMES.json)", text)
+        # the registered outcomes are REQUIRED (no ANY in the kit smoke or the holdout), checked before any MATLAB step
+        self.assertIn("test -f firstblind/g3/TIMING_OUTCOMES.json || {", text)
+        self.assertNotIn("if [ -f firstblind/g3/TIMING_OUTCOMES.json ]", text)
+        self.assertIn('g3_outcomes.py check "$kit" --registered firstblind/g3/TIMING_OUTCOMES.json', text)
+        self.assertIn('g3_outcomes.py "$G3_KIT" "$tree" results/session --registered firstblind/g3/TIMING_OUTCOMES.json', text)
+        self.assertIn('words.py check-tree results/g3 "$G3_KIT"', text)
+        self.assertIn('results/session/words/manifest.tsv "$G3_KIT")', text)
+        self.assertLess(text.index("g3_outcomes.py check"), text.index("matlab-actions/run-command"))
         self.assertNotIn("--profile smoke", text)
         self.assertNotIn("--profile timing", text)
         self.assertIn("matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}", text)
@@ -156,7 +164,7 @@ class FirstblindShape(Both):
 class TimingShape(Both):
     def test_steps(self):
         self.check_steps(TIMING, TIMING_STEPS)
-        self.assertEqual(len(TIMING_STEPS), 22)
+        self.assertEqual(len(TIMING_STEPS), 21)
 
     def test_common(self):
         self.check_common(TIMING)
@@ -165,6 +173,8 @@ class TimingShape(Both):
         self.assertIn('--seed "$(cat firstblind/g3-timing/SEED)" --profile timing --label TIMING_SEED --out "$kit"', TIMING)
         self.assertIn('cmp firstblind/g3-timing/MANIFEST.txt "$kit/MANIFEST.txt"', TIMING)
         self.assertNotIn("--outcomes firstblind", TIMING)
+        self.assertIn('g3_outcomes.py check "$kit"\n', TIMING)
+        self.assertNotIn("--registered", TIMING)
         self.assertNotIn("TIMING_OUTCOMES.json)", TIMING)
         self.assertRegex((HERE.parent / "g3-timing" / "SEED").read_text(), r"^[1-9][0-9]{0,18}\n$")
         manifest = (HERE.parent / "g3-timing" / "MANIFEST.txt").read_text().splitlines()

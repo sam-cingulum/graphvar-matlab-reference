@@ -1,6 +1,6 @@
 name: "G3 WHOLE-JOB FIRSTBLIND (kit smoke or holdout): paired clean/probed sessions on genuine MATLAB, gated; words for private scoring"
 # G3, the graph engine's whole-job firstblind (G3-DESIGN; P2-11), and its kit smoke. Every draw is one gated MATLAB job that runs the
-# whole kit (one step per part of the kit's jobs.json, 21 steps: the step env runs the parts env and inj) twice on one machine through the paired session, as
+# whole kit (one step per part of the kit's jobs.json that has a matlab job, 20 steps: the step env runs the parts env and inj; F14 is all engine-only and has none) twice on one machine through the paired session, as
 # ref-g2-firstblind.yml does: gate/open (R2026b Update 1, every pinned binary, lapack/blas enforced, exact-model CPU, in-process MKL
 # probe, WRAPPER_TO_PROVIDER), the clean run, the probed run, gate/pair_gate.py (every output byte equal, seal held, probes judged),
 # gate/close. Then the clean run's results/g3 (g3_<part>.jsonl, g3_env.jsonl, blobs/*.bin: the driver's own bytes, which the pair gate
@@ -13,7 +13,7 @@ name: "G3 WHOLE-JOB FIRSTBLIND (kit smoke or holdout): paired clean/probed sessi
 #   kit = holdout  G3 itself. Needs firstblind/g3/HOLDOUT, the lead's commitment, pushed only after the private forecast is frozen:
 #                  seed, the kit MANIFEST digest, 60 draws per OS, the private freeze commit. Built with label SEED.
 # Both run only on main (the scorer accepts only a run of this file, dispatched on main, attempt 1). Attempt 1 only, never rerun.
-# The kit is built on every draw from the seed (and from firstblind/g3/TIMING_OUTCOMES.json when it is committed: the outcomes the
+# The kit is built on every draw from the seed and from firstblind/g3/TIMING_OUTCOMES.json (REQUIRED: the outcomes the
 # timing smoke registered, which the private kit is built with too; MANIFEST.txt covers expect.json) and must have the committed
 # MANIFEST digest.
 #
@@ -123,19 +123,21 @@ jobs:
           kit="$RUNNER_TEMP/g3-kit"
           if [ "$KIT_KIND" = holdout ]; then file=firstblind/g3/HOLDOUT; label=SEED; else file=firstblind/g3/SMOKE; label=SMOKE_SEED; fi
           seed="$(sed -n 's/^seed\t//p' "$file")"
-          outcomes=()
-          if [ -f firstblind/g3/TIMING_OUTCOMES.json ]; then outcomes=(--outcomes firstblind/g3/TIMING_OUTCOMES.json); fi
+          # The kit smoke and the holdout have no ANY: every matlab job needs an exact outcome, which the timing smoke registers.
+          test -f firstblind/g3/TIMING_OUTCOMES.json || { echo "firstblind/g3/TIMING_OUTCOMES.json is not committed (the timing smoke's registered outcomes); the kit smoke and the holdout need it" >&2; exit 1; }
+          outcomes=(--outcomes firstblind/g3/TIMING_OUTCOMES.json)
           python3 -I -B firstblind/g3/make_input.py --seed "$seed" --profile g3 --label "$label" --out "$kit" "${outcomes[@]}"
           (cd "$kit" && sha256sum -c --quiet MANIFEST.txt)
           python3 -I -B firstblind/g3/words.py kit-txt "$file" "$kit" results/session/kit.txt
           cat results/session/kit.txt
           python3 -I -B firstblind/g3/words.py check-parts "$kit" g3
+          python3 -I -B firstblind/g3/g3_outcomes.py check "$kit" --registered firstblind/g3/TIMING_OUTCOMES.json
           mkdir -p "$RUNNER_TEMP/g3work"
           echo "G3_KIT=$kit" >> "$GITHUB_ENV"
           echo "G3_WORK=$RUNNER_TEMP/g3work" >> "$GITHUB_ENV"
           git ls-files -z drivers firstblind/g3 tools/fetch_graphvar.sh tools/fetch_bct.sh | xargs -0 sha256sum \
             > results/session/inputs_sha256.txt
-          sha256sum "$file" $(ls firstblind/g3/TIMING_OUTCOMES.json 2>/dev/null) >> results/session/inputs_sha256.txt
+          sha256sum "$file" firstblind/g3/TIMING_OUTCOMES.json >> results/session/inputs_sha256.txt
       - name: Fetch and verify GraphVar 2.03a (this repository's mirror, then NITRC; pinned sha256; never committed)
         if: ${{ steps.cpu.outputs.approved == 'true' }}
         run: tools/fetch_graphvar.sh "$RUNNER_TEMP/gv"
@@ -289,13 +291,6 @@ jobs:
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f13', @() g3_step('clean', 'F13'))
-      - id: c_f14
-        name: "Clean run: F14"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
-        timeout-minutes: 10
-        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
-        with:
-          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f14', @() g3_step('clean', 'F14'))
       - id: c_f14p
         name: "Clean run: F14p"
         if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
@@ -308,7 +303,7 @@ jobs:
       - id: tree
         name: "Clean run: results/g3 holds only g3_<part>.jsonl and blobs/<name>.bin"
         if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
-        run: python3 -I -B firstblind/g3/words.py check-tree results/g3
+        run: python3 -I -B firstblind/g3/words.py check-tree results/g3 "$G3_KIT"
       - id: begin_probed
         name: "Pair: seal the clean run outside the checkout (mode 000), start record of the probed run"
         if: ${{ steps.cpu.outputs.approved == 'true' && steps.tree.outcome == 'success' }}
@@ -446,13 +441,6 @@ jobs:
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f13', @() g3_step('probed', 'F13'))
-      - id: p_f14
-        name: "Probed run: F14"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
-        timeout-minutes: 10
-        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
-        with:
-          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f14', @() g3_step('probed', 'F14'))
       - id: p_f14p
         name: "Probed run: F14p"
         if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
@@ -480,14 +468,14 @@ jobs:
         if: ${{ steps.cpu.outputs.approved == 'true' && steps.finish.outcome == 'success' }}
         run: |
           set -euo pipefail
-          parts="$(python3 -I -B firstblind/g3/words.py pack results/session/pair/clean_run "$RUNNER_TEMP/words" results/session/words/manifest.tsv)"
+          parts="$(python3 -I -B firstblind/g3/words.py pack results/session/pair/clean_run "$RUNNER_TEMP/words" results/session/words/manifest.tsv "$G3_KIT")"
           echo "parts=$parts" >> "$GITHUB_OUTPUT"
           awk -F'\t' -v parts="$parts" '{s += $2} END {printf "words: %d files, %d bytes, in %d part(s)\n", NR, s, parts}' \
             results/session/words/manifest.tsv
       # Each clean step's outcome, for the scorer: a part whose step did not succeed is a crash of the harness, not of the engine.
       - name: "Step outcomes of the clean run (timing/steps.tsv)"
         if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
-        run: python3 -I -B firstblind/g3/words.py steps results/session/timing/steps.tsv g3 env=${{ steps.c_env.outcome }} F1=${{ steps.c_f1.outcome }} F2=${{ steps.c_f2.outcome }} F3=${{ steps.c_f3.outcome }} F4=${{ steps.c_f4.outcome }} F4u=${{ steps.c_f4u.outcome }} F5=${{ steps.c_f5.outcome }} F5u=${{ steps.c_f5u.outcome }} F6=${{ steps.c_f6.outcome }} F7=${{ steps.c_f7.outcome }} F8=${{ steps.c_f8.outcome }} F9=${{ steps.c_f9.outcome }} F9b=${{ steps.c_f9b.outcome }} F10-268=${{ steps.c_f10_268.outcome }} F10-64=${{ steps.c_f10_64.outcome }} F11=${{ steps.c_f11.outcome }} F12-B=${{ steps.c_f12_b.outcome }} F12-W=${{ steps.c_f12_w.outcome }} F13=${{ steps.c_f13.outcome }} F14=${{ steps.c_f14.outcome }} F14p=${{ steps.c_f14p.outcome }}
+        run: python3 -I -B firstblind/g3/words.py steps results/session/timing/steps.tsv g3 env=${{ steps.c_env.outcome }} F1=${{ steps.c_f1.outcome }} F2=${{ steps.c_f2.outcome }} F3=${{ steps.c_f3.outcome }} F4=${{ steps.c_f4.outcome }} F4u=${{ steps.c_f4u.outcome }} F5=${{ steps.c_f5.outcome }} F5u=${{ steps.c_f5u.outcome }} F6=${{ steps.c_f6.outcome }} F7=${{ steps.c_f7.outcome }} F8=${{ steps.c_f8.outcome }} F9=${{ steps.c_f9.outcome }} F9b=${{ steps.c_f9b.outcome }} F10-268=${{ steps.c_f10_268.outcome }} F10-64=${{ steps.c_f10_64.outcome }} F11=${{ steps.c_f11.outcome }} F12-B=${{ steps.c_f12_b.outcome }} F12-W=${{ steps.c_f12_w.outcome }} F13=${{ steps.c_f13.outcome }} F14p=${{ steps.c_f14p.outcome }}
       # Each job's outcome (RETURNED, REFUSED, ...) from its own record, judged against the kit's expect.json by the run verdict
       # (--outcomes). The large battery outputs go only into the words archives.
       - name: Job outcomes and timing (firstblind/g3/g3_outcomes.py)
@@ -498,7 +486,7 @@ jobs:
           cat results/session/timing/clean.tsv results/session/timing/probed.tsv
           tree=results/session/pair/clean_run
           [ -d "$tree" ] || tree=results/g3
-          python3 -I -B firstblind/g3/g3_outcomes.py "$G3_KIT" "$tree" results/session
+          python3 -I -B firstblind/g3/g3_outcomes.py "$G3_KIT" "$tree" results/session --registered firstblind/g3/TIMING_OUTCOMES.json
           (cd "$tree" 2>/dev/null && find . -type f -printf '%s\t%P\n' | LC_ALL=C sort -k2) > results/session/timing/outputs.tsv || true
       - name: Upload (gate, pair and timing records; not the battery outputs)
         if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome != 'skipped' }}

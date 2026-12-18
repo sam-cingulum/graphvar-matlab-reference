@@ -94,6 +94,7 @@ jobs:
           cmp firstblind/g3-timing/MANIFEST.txt "$kit/MANIFEST.txt"
           (cd "$kit" && sha256sum -c --quiet MANIFEST.txt)
           python3 -I -B firstblind/g3/words.py check-parts "$kit" timing
+          python3 -I -B firstblind/g3/g3_outcomes.py check "$kit"
           mkdir -p "$RUNNER_TEMP/g3work"
           echo "G3_KIT=$kit" >> "$GITHUB_ENV"
           echo "G3_WORK=$RUNNER_TEMP/g3work" >> "$GITHUB_ENV"
@@ -252,13 +253,6 @@ jobs:
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f13', @() g3_step('clean', 'F13'))
-      - id: c_f14
-        name: "Clean run: F14"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
-        timeout-minutes: 10
-        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
-        with:
-          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f14', @() g3_step('clean', 'F14'))
       - id: c_f14p
         name: "Clean run: F14p"
         if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
@@ -278,7 +272,7 @@ jobs:
       - id: tree
         name: "Clean run: results/g3 holds only g3_<part>.jsonl and blobs/<name>.bin"
         if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
-        run: python3 -I -B firstblind/g3/words.py check-tree results/g3
+        run: python3 -I -B firstblind/g3/words.py check-tree results/g3 "$G3_KIT"
       - id: begin_probed
         name: "Pair: seal the clean run outside the checkout (mode 000), start record of the probed run"
         if: ${{ steps.cpu.outputs.approved == 'true' && steps.tree.outcome == 'success' }}
@@ -416,13 +410,6 @@ jobs:
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f13', @() g3_step('probed', 'F13'))
-      - id: p_f14
-        name: "Probed run: F14"
-        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
-        timeout-minutes: 10
-        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
-        with:
-          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f14', @() g3_step('probed', 'F14'))
       - id: p_f14p
         name: "Probed run: F14p"
         if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
@@ -453,7 +440,7 @@ jobs:
       - id: tstep
         name: "Step outcomes of the clean run (timing/steps.tsv)"
         if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
-        run: python3 -I -B firstblind/g3/words.py steps results/session/timing/steps.tsv timing env=${{ steps.c_env.outcome }} F1=${{ steps.c_f1.outcome }} F2=${{ steps.c_f2.outcome }} F3=${{ steps.c_f3.outcome }} F4=${{ steps.c_f4.outcome }} F4u=${{ steps.c_f4u.outcome }} F5=${{ steps.c_f5.outcome }} F5u=${{ steps.c_f5u.outcome }} F6=${{ steps.c_f6.outcome }} F7=${{ steps.c_f7.outcome }} F8=${{ steps.c_f8.outcome }} F9=${{ steps.c_f9.outcome }} F9b=${{ steps.c_f9b.outcome }} F10-268=${{ steps.c_f10_268.outcome }} F10-64=${{ steps.c_f10_64.outcome }} F11=${{ steps.c_f11.outcome }} F12-B=${{ steps.c_f12_b.outcome }} F12-W=${{ steps.c_f12_w.outcome }} F13=${{ steps.c_f13.outcome }} F14=${{ steps.c_f14.outcome }} F14p=${{ steps.c_f14p.outcome }} fn=${{ steps.c_fn.outcome }}
+        run: python3 -I -B firstblind/g3/words.py steps results/session/timing/steps.tsv timing env=${{ steps.c_env.outcome }} F1=${{ steps.c_f1.outcome }} F2=${{ steps.c_f2.outcome }} F3=${{ steps.c_f3.outcome }} F4=${{ steps.c_f4.outcome }} F4u=${{ steps.c_f4u.outcome }} F5=${{ steps.c_f5.outcome }} F5u=${{ steps.c_f5u.outcome }} F6=${{ steps.c_f6.outcome }} F7=${{ steps.c_f7.outcome }} F8=${{ steps.c_f8.outcome }} F9=${{ steps.c_f9.outcome }} F9b=${{ steps.c_f9b.outcome }} F10-268=${{ steps.c_f10_268.outcome }} F10-64=${{ steps.c_f10_64.outcome }} F11=${{ steps.c_f11.outcome }} F12-B=${{ steps.c_f12_b.outcome }} F12-W=${{ steps.c_f12_w.outcome }} F13=${{ steps.c_f13.outcome }} F14p=${{ steps.c_f14p.outcome }} fn=${{ steps.c_fn.outcome }}
       - name: Job outcomes and timing (firstblind/g3/g3_outcomes.py)
         if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
         run: |

@@ -48,8 +48,8 @@ patient data, no libm in any word. `python3 -I -B firstblind/g3/make_input.py --
 |---|---|
 | `.github/workflows/ref-g3-timing.yml` | the timing smoke (not scored): profile `timing` (the g3 kit plus the part `fn`), label `TIMING_SEED`, 12 draws per OS, every part twice (clean, probed) through the paired session. Seed and manifest are `firstblind/g3-timing/SEED` and `MANIFEST.txt` (change both together; the gate self-test rebuilds the kit and compares). Leaves, per draw: `timing/outcomes.tsv` (each job's outcome against `expect.json`), `timing/observed.tsv` (per job: outcome, identifier, counts, dialog titles, `item_e` totals, SI1 NaN counts; no word), `timing/steps.tsv`, and the clean run's `g3_*.jsonl` without blobs as `records-<os>-<draw>` (disclosed-seed data) |
 | `.github/workflows/ref-g3-firstblind.yml` | the kit smoke (`kit = smoke`, `firstblind/g3/SMOKE`, label `SMOKE_SEED`) and G3 itself (`kit = holdout`, `firstblind/g3/HOLDOUT`, label `SEED`); main only, attempt 1 only; matrix jobs `reference (<os>, <draw>)`, records `draw-<os>-<draw>-a1`, words `words-<os>-<draw>-a1-<k>`; the verdict job is `gate/run_verdict.py` plus `words.py check-sizes` |
-| `words.py` | `plan`, `kit-txt`, `pack` (the clean run's `results/g3`, bytes unchanged, into parts of at most 1.4e9 bytes with `words/manifest.tsv`), `check-tree`, `check-parts` (the kit's parts and timeouts are the workflow's steps), `steps` (writes `timing/steps.tsv`), `check-sizes`; `STEPS` is the table of the 21 steps (and `fn`) with the paired session's step names and timeouts |
-| `g3_outcomes.py` | each job's outcome, read from its record (`RETURNED`, `REFUSED:<identifier>`, `MISSING`, ...), as the table `gate/run_verdict.py --outcomes` judges |
+| `words.py` | `plan`, `kit-txt`, `pack` (the clean run's `results/g3`, bytes unchanged, into parts of at most 1.4e9 bytes with `words/manifest.tsv`), `check-tree` and `pack` (with the kit: also refuse a `g3_<part>.jsonl` of a part the kit does not run), `check-parts` (the kit's RUNNABLE parts, those with at least one matlab job, and their timeouts equal the workflow's steps), `steps` (writes `timing/steps.tsv`), `check-sizes`; `STEPS` is the table of the 20 steps (and `fn`) with the paired session's step names and timeouts. F14 is all engine-only (the driver skips it): it has no step and no file |
+| `g3_outcomes.py` | each job's outcome, read from its record (`RETURNED`, `REFUSED:<identifier>`, `MISSING`, ...), as the table `gate/run_verdict.py --outcomes` judges. The timing profile may expect `ANY` (never accepting EMPTY); the kit smoke and the holdout have NO `ANY`: every matlab job has an exact outcome, from `expect.json` or from `TIMING_OUTCOMES.json` (`--registered`, required), and a job without one is an error. `check` (before any MATLAB step) and `register` (writes `TIMING_OUTCOMES.json` from the observed tables of every approved timing draw on both OSes, and refuses, listing the jobs, if any job's outcome, identifier or dialog differs between draws) |
 | `test_words.py`, `test_g3_outcomes.py`, `test_workflow.py` | tests; the gate self-test runs them and the plan job of the firstblind workflow runs the first two |
 
 - One step per part of the kit, except `inj`: the driver writes the `env` and the `inj` records in one run of the part `env`
@@ -62,11 +62,12 @@ patient data, no libm in any word. `python3 -I -B firstblind/g3/make_input.py --
   does not start.
 - `timing/steps.tsv` (first line `g3-steps-v1`, then `<part><TAB><outcome><TAB><timed_out>` for each part in `STEPS` order; the
   outcome is that clean step's `success`, `failure`, `cancelled` or `skipped`, and `timed_out` is 1 for `cancelled`) is in every
-  approved draw's record. The private scorer reads it: jobs absent from a part whose step did not succeed make the draw
-  INCONCLUSIVE, not an engine failure.
-- The kit is built with `--outcomes firstblind/g3/TIMING_OUTCOMES.json` when that file is committed (a byte copy of the
-  private repository's registered timing outcomes: the private kit is built with them, and `MANIFEST.txt` covers
-  `expect.json`). `SMOKE` and `HOLDOUT` are not committed here: they carry the manifest of the outcomes-built kit, which exists
-  only after the timing smoke.
+  approved draw's record. The private scorer reads only the outcome (a step timeout most likely ends as `failure`, a manual cancel looks like a
+  timeout: `timed_out` is informational): jobs absent from a part whose step did not succeed, and any step that did not succeed,
+  make the draw INCONCLUSIVE, not an engine failure.
+- The kit smoke and the holdout REQUIRE `firstblind/g3/TIMING_OUTCOMES.json` (a byte copy of the private repository's registered
+  timing outcomes: the private kit is built with them, and `MANIFEST.txt` covers `expect.json`); the workflow refuses without
+  it and runs `g3_outcomes.py check` before any MATLAB step. `SMOKE` and `HOLDOUT` are not committed here: they carry the
+  manifest of the outcomes-built kit, which exists only after the timing smoke.
 - H10: the public kit's pins (`PUBLIC.sha256` in the private repository) are the sha256 of `make_input.py` and
   `menu_arm_table.tsv` here (unchanged by this work); `gate/pins.tsv` is unchanged.

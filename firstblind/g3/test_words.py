@@ -163,7 +163,7 @@ class WordsTests(unittest.TestCase):
         self.assertEqual(len(set(names)), len(names))
         for n in names:
             self.assertIsNotNone(words.SESSION_STEP.fullmatch(n), n)
-        self.assertEqual(len(words.STEPS), 21)
+        self.assertEqual(len(words.STEPS), 20)
         self.assertEqual(words.session_step("F10-268"), "f10_268")
         self.assertEqual(words.session_step("F12-B"), "f12_b")
 
@@ -215,20 +215,94 @@ class WordsTests(unittest.TestCase):
         self.assertEqual(words.main(["words.py", "steps", str(out), "g3"] + pairs), 0)
         self.assertEqual(out.read_text(), words.steps_tsv("g3", pairs))
 
-    def test_the_steps_are_the_generators_parts(self):
-        """The dev profile has the same parts as the g3 and timing profiles (only the timeouts differ)."""
+    @staticmethod
+    def generator():
         import importlib.util
         spec = importlib.util.spec_from_file_location("g3_make_input", HERE / "make_input.py")
         mi = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mi)
-        kit = mi.build_kit(1, "timing", "dev1")
-        parts = json.loads(kit["jobs.json"])["parts"]
-        names = [s[0] for s in words.STEPS]
-        names.insert(1, "inj")
-        self.assertEqual([p["name"] for p in parts], names + [words.FN_STEP[0]])
-        kit = mi.build_kit(1, "dev", "dev1")
-        parts = json.loads(kit["jobs.json"])["parts"]
-        self.assertEqual([p["name"] for p in parts][:len(names)], names)
+        return mi
+
+    def test_the_steps_are_the_generators_runnable_parts(self):
+        """Every STEPS part has at least one matlab job in the generated kit, every part with a matlab job has a step, and a
+        part whose jobs are all engine-only (F14) has none: the profiles timing and g3 (and dev, which has the same parts)."""
+        mi = self.generator()
+        for profile, seed in (("timing", 1), ("timing", 20261220), ("g3", 1), ("dev", 1)):
+            jobs_json = mi.build_kit(seed, profile, "dev1")["jobs.json"]
+            doc = json.loads(jobs_json)
+            modes = {}
+            for j in doc["jobs"]:
+                modes.setdefault(j["part"], set()).add(j["mode"])
+            step_parts = {w[0] for w in words.STEPS}
+            for part in step_parts - {"env"}:
+                self.assertIn("matlab", modes.get(part, set()), (profile, seed, part, "has a step but no matlab job"))
+            for part, ms in modes.items():
+                self.assertEqual("matlab" in ms, part in step_parts, (profile, seed, part, ms))
+            self.assertEqual(modes["F14"], {"engine-only"})
+            self.assertNotIn("F14", step_parts)
+            names = [p["name"] for p in doc["parts"]]
+            self.assertEqual(names[:2], ["env", "inj"])
+            self.assertEqual(names[-1] == "fn", profile != "g3")                 # timing and dev have the part fn
+            self.assertEqual(sorted(set(names) - {"env", "inj", "fn"}), sorted(modes))      # every job part is a kit part
+            kit = self.dir / f"gen-{profile}-{seed}"
+            kit.mkdir()
+            (kit / "jobs.json").write_bytes(jobs_json)
+            _, runnable = words.load_parts(kit)
+            self.assertNotIn("F14", runnable)
+            if profile != "dev":                                                 # dev's timeouts are its own
+                self.assertEqual(words.check_parts(kit, "timing" if profile == "timing" else "g3"), [], (profile, seed))
+
+    def test_a_part_of_engine_only_jobs_has_no_step_and_no_file(self):
+        def kit(parts, jobs):
+            d = self.dir / f"eo{len(list(self.dir.glob('eo*')))}"
+            d.mkdir()
+            (d / "jobs.json").write_text(json.dumps({"parts": parts, "jobs": jobs}))
+            return d
+        parts = [{"name": "env", "jobs": [], "timeout_s": 1800}, {"name": "inj", "jobs": [], "timeout_s": 3600}]
+        jobs = []
+        for n, _, m in words.STEPS[1:]:
+            parts.append({"name": n, "jobs": [n + "-1"], "timeout_s": 60 * m})
+            jobs.append({"id": n + "-1", "part": n, "mode": "matlab"})
+        parts.insert(-1, {"name": "F14", "jobs": ["E1", "E2"], "timeout_s": 600})        # before F14p
+        jobs += [{"id": "E1", "part": "F14", "mode": "engine-only"}, {"id": "E2", "part": "F14", "mode": "engine-only"}]
+        k = kit(parts, jobs)
+        self.assertEqual(words.check_parts(k, "g3"), [])
+        self.assertNotIn("F14", words.load_parts(k)[1])
+        self.assertIn("g3_F14p.jsonl", words.runnable_files(k))
+        self.assertIn("g3_env.jsonl", words.runnable_files(k))
+        self.assertNotIn("g3_F14.jsonl", words.runnable_files(k))
+        self.assertNotIn("g3_inj.jsonl", words.runnable_files(k))
+        # one matlab job in F14 makes it runnable, and then a kit without its step is refused
+        jobs[-1]["mode"] = "matlab"
+        self.assertTrue(any("F14" in x for x in words.check_parts(kit(parts, jobs), "g3")))
+        # a step part that turns all engine-only is refused too
+        jobs[-1]["mode"] = "engine-only"
+        jobs[3]["mode"] = "engine-only"                                     # F3's only job
+        self.assertTrue(words.check_parts(kit(parts, jobs), "g3"))
+
+    def test_the_tree_and_the_pack_refuse_a_file_of_a_part_the_kit_does_not_run(self):
+        kit = self.dir / "k"
+        kit.mkdir()
+        (kit / "jobs.json").write_text(json.dumps({
+            "parts": [{"name": "env", "jobs": []}, {"name": "inj", "jobs": []}, {"name": "F1", "jobs": ["a"]},
+                      {"name": "F14", "jobs": ["b"]}],
+            "jobs": [{"id": "a", "part": "F1", "mode": "matlab"}, {"id": "b", "part": "F14", "mode": "engine-only"}]}))
+        for name, ok in (("g3_F1.jsonl", True), ("g3_env.jsonl", True), ("g3_F14.jsonl", False), ("g3_inj.jsonl", False),
+                         ("g3_fn.jsonl", False), ("g3_F2.jsonl", False)):
+            tree = self.dir / f"t-{name}"
+            tree.mkdir()
+            (tree / name).write_text("x\n")
+            (tree / "blobs").mkdir()
+            (tree / "blobs" / "w__B.bin").write_bytes(b"\0" * 8)
+            if ok:
+                self.assertEqual(len(words.tree_files(tree, kit)), 2)
+                words.pack(tree, self.dir / f"s-{name}", self.dir / f"m-{name}.tsv", kit)
+            else:
+                with self.assertRaises(SystemExit, msg=name):
+                    words.tree_files(tree, kit)
+                with self.assertRaises(SystemExit, msg=name):
+                    words.pack(tree, self.dir / f"s-{name}", self.dir / f"m-{name}.tsv", kit)
+            words.tree_files(tree)                                              # without a kit, the pattern alone
 
     def test_check_sizes(self):
         def art(name, size, run=7):

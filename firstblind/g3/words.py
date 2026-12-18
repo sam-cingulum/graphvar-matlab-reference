@@ -11,18 +11,20 @@ usage:
   words.py kit-txt FILE KIT OUT
       check that KIT (built from FILE's seed) has FILE's MANIFEST.txt digest, and write OUT (the draw record's
       kit.txt): exactly "kit\t<KIND>\nseed\t<SEED>\nmanifest\t<sha256>\n", what the private scorer expects
-  words.py pack RESULTS STAGE MANIFEST
+  words.py pack RESULTS STAGE MANIFEST [KIT]
       the clean run's results tree RESULTS (g3_<part>.jsonl, blobs/<name>.bin: exactly what the driver wrote): write MANIFEST
       (the draw record's words/manifest.tsv: "<sha256>\\t<bytes>\\t<path>" per file, sorted by path) and hard-link
       every file, bytes unchanged, into STAGE/part-<k>/<path>, k = 1, 2, ..., each part at most PART_BYTES raw bytes (first fit, largest
       file first, then by path). Prints the number of parts. Refuses a file name outside the words pattern, an empty
       tree, a file larger than PART_BYTES, or more than MAX_PARTS parts.
-  words.py check-tree RESULTS
+  words.py check-tree RESULTS [KIT]
       refuse anything in the driver's results tree RESULTS that is not g3_<part>.jsonl or blobs/<name>.bin, a symbolic
-      link, or an empty tree (the work folder belongs outside it: G3_WORK)
+      link, or an empty tree (the work folder belongs outside it: G3_WORK); with KIT (pack takes it too), also a
+      g3_<part>.jsonl of a part the kit does not run (all its jobs are engine-only), and any g3_ file but g3_env.jsonl for env/inj
   words.py check-parts KIT KIND
-      check the kit's jobs.json "parts" against this file's STEPS (names, with the part inj run by the step env, and every
-      part's timeout_s within its step's timeout-minutes); KIND is g3 or timing (the timing profile adds the part fn)
+      check the kit's runnable parts (jobs.json "parts" with at least one matlab job, plus env, inj and fn) against this file's
+      STEPS (names, with the part inj run by the step env, and every part's timeout_s equal to its step's timeout-minutes);
+      KIND is g3 or timing (the timing profile adds the part fn). A part of engine-only jobs has no step.
   words.py steps OUT KIND PART=OUTCOME...
       write OUT, the draw record's timing/steps.tsv: the first line "g3-steps-v1", then one line "<part><TAB><outcome><TAB>
       <timed_out>" per part of STEPS (and fn for the timing profile) in STEPS order, the outcome of that part's CLEAN step
@@ -52,16 +54,20 @@ KINDS = ("holdout", "smoke")
 OSES = ("ubuntu-22.04", "ubuntu-24.04")
 HOLDOUT_DRAWS = 60                # per OS (lead ruling, 15 Dec)
 SMOKE_MAX_DRAWS = 12
-# The workflow's steps, one per part of the kit's jobs.json except inj: (part, paired-session step name, timeout-minutes). The
-# driver writes the env and the inj records in one run of the part env (part_env.m: g3_env.jsonl), so the step env stands for the
-# kit's two parts env and inj (ref_g3.m has no code for a part inj: a step for it would write no record and fail G3:nothing_returned),
-# and its timeout is the two parts' timeout_s together. The session
+# The workflow's steps, one per RUNNABLE part of the kit's jobs.json except inj: (part, paired-session step name, timeout-minutes).
+# A part is runnable when the driver writes a file for it: it has at least one job of mode matlab (or it is env, inj or fn). A part
+# whose jobs are all engine-only (F14 today: the forecast and the engine CI assert them, MATLAB never runs them) has NO step:
+# ref_g3.m writes no file for it and a step would fail G3:nothing_returned. runnable_parts() derives that from the generated kit,
+# and check-parts refuses a kit whose runnable parts are not these steps. The driver writes the env and the inj records in one run
+# of the part env (part_env.m: g3_env.jsonl), so the step env stands for the kit's two parts env and inj (ref_g3.m has no code for a
+# part inj: a step for it would write no record and fail G3:nothing_returned), and its timeout is the two parts' timeout_s together.
+# The session
 # step name is lower-case with '-' as '_' (gate/session/graph_session_entry.m: ^[a-z][a-z0-9_]{0,31}$); the driver gets the
 # part name itself. A part's timeout-minutes is the kit's timeout_s / 60 (firstblind/g3/make_input.py parts()).
 STEPS = (("env", "env", 90), ("F1", "f1", 15), ("F2", "f2", 10), ("F3", "f3", 10), ("F4", "f4", 50),
          ("F4u", "f4u", 15), ("F5", "f5", 60), ("F5u", "f5u", 10), ("F6", "f6", 35), ("F7", "f7", 10), ("F8", "f8", 35),
          ("F9", "f9", 10), ("F9b", "f9b", 10), ("F10-268", "f10_268", 30), ("F10-64", "f10_64", 10), ("F11", "f11", 10),
-         ("F12-B", "f12_b", 15), ("F12-W", "f12_w", 20), ("F13", "f13", 10), ("F14", "f14", 10), ("F14p", "f14p", 10))
+         ("F12-B", "f12_b", 15), ("F12-W", "f12_w", 20), ("F13", "f13", 10), ("F14p", "f14p", 10))
 SHARED_STEPS = {"inj": "env"}              # a kit part that has no step of its own: the step that runs it
 FN_STEP = ("fn", "fn", 30)                  # the timing profile's part fn (function-level calls), timing smoke only
 SESSION_STEP = re.compile(r"[a-z][a-z0-9_]{0,31}")
@@ -114,10 +120,11 @@ def session_step(part):
     return part.lower().replace("-", "_")
 
 
-def tree_files(results):
+def tree_files(results, kit=None):
     """[(relative path, size, path)] of a results tree, refusing a symbolic link, a name outside the words pattern and an
-    empty tree."""
+    empty tree. With a KIT directory, also a part file (g3_<part>.jsonl) the kit has no runnable part for."""
     results = pathlib.Path(results)
+    allowed = runnable_files(kit) if kit is not None else None
     files = []
     for p in sorted(results.rglob("*")):
         if p.is_symlink():
@@ -127,15 +134,34 @@ def tree_files(results):
         rel = p.relative_to(results).as_posix()
         if not WORDS_PATH.fullmatch(rel):
             raise SystemExit(f"words.py: {rel} is not a words file name (g3_<part>.jsonl or blobs/<name>.bin)")
+        if allowed is not None and rel.startswith("g3_") and rel not in allowed:
+            raise SystemExit(f"words.py: {rel} is not a file of a runnable part of the kit (an all-engine-only part has no file)")
         files.append((rel, p.stat().st_size, p))
     if not files:
         raise SystemExit("words.py: the results tree is empty")
     return files
 
 
+def load_parts(kit):
+    """(parts, runnable names) of a kit directory: the parts of jobs.json in order, and the names of those the driver writes a
+    file for. A part with jobs, none of mode matlab, is not runnable (its jobs are engine-only); env, inj and fn (no jobs of
+    their own) are."""
+    doc = json.loads((pathlib.Path(kit) / "jobs.json").read_text())
+    mode = {j["id"]: j.get("mode") for j in doc.get("jobs", [])}
+    parts = doc["parts"]
+    return parts, [p["name"] for p in parts if not p.get("jobs") or any(mode.get(j) == "matlab" for j in p["jobs"])]
+
+
+def runnable_files(kit):
+    """The part files a draw's results tree may hold: g3_env.jsonl for env and inj, g3_<part>.jsonl for every other
+    runnable part. A file for a part that is not runnable (all engine-only) is unexpected."""
+    _, names = load_parts(kit)
+    return {"g3_env.jsonl" if n in SHARED_STEPS or n == "env" else f"g3_{n}.jsonl" for n in names}
+
+
 def check_parts(kit, kind):
-    """Problems (a list of text) between the kit's parts and STEPS: the kit's part names are STEPS' (and fn for the timing
-    profile) with the part inj after env, and each step's timeout covers the timeout_s of the kit parts it runs."""
+    """Problems (a list of text) between the kit's runnable parts and STEPS: the runnable parts' names are STEPS' (and fn for
+    the timing profile) with the part inj after env, and each step's timeout equals the timeout_s of the kit parts it runs."""
     if kind not in ("g3", "timing"):
         raise SystemExit("words.py: check-parts KIND is g3 or timing")
     want = list(STEPS) + ([FN_STEP] if kind == "timing" else [])
@@ -143,16 +169,16 @@ def check_parts(kit, kind):
     for w in want:
         names.append(w[0])
         names += [part for part, step in SHARED_STEPS.items() if step == w[0]]
-    parts = json.loads((pathlib.Path(kit) / "jobs.json").read_text())["parts"]
+    parts, runnable = load_parts(kit)
     problems = []
-    if [p["name"] for p in parts] != names:
-        problems.append(f"the kit's parts {[p['name'] for p in parts]} are not the workflow's {names}")
+    if runnable != names:
+        problems.append(f"the kit's runnable parts {runnable} are not the workflow's {names}")
         return problems
     timeout = {p["name"]: p.get("timeout_s", 1 << 30) for p in parts}
     for name, step, minutes in want:
         total = timeout[name] + sum(timeout[part] for part, s in SHARED_STEPS.items() if s == name)
-        if total > 60 * minutes:
-            problems.append(f"step {name}: the kit's timeout_s {total} is above the step's {minutes} minutes")
+        if total != 60 * minutes:
+            problems.append(f"step {name}: the kit's timeout_s {total} is not the step's {minutes} minutes")
     steps = [w[1] for w in want]
     if any(session_step(w[0]) != w[1] or not SESSION_STEP.fullmatch(w[1]) for w in want) or len(set(steps)) != len(steps):
         problems.append("the session step names are not a one-to-one lower-case mapping of the part names")
@@ -194,11 +220,11 @@ def kit_txt(path, kit, out):
     pathlib.Path(out).write_text(f"kit\t{kind}\nseed\t{k['seed']}\nmanifest\t{manifest}\n")
 
 
-def pack(results, stage, manifest):
+def pack(results, stage, manifest, kit=None):
     results, stage = pathlib.Path(results), pathlib.Path(stage)
     if stage.exists():
         raise SystemExit(f"words.py: {stage} exists")
-    files = tree_files(results)
+    files = tree_files(results, kit)
     for rel, size, _ in files:
         if size > PART_BYTES:
             raise SystemExit(f"words.py: {rel} is {size} bytes, more than one part holds")
@@ -251,13 +277,13 @@ def main(argv):
     if cmd == "kit-txt" and len(args) == 3:
         kit_txt(*args)
         return 0
-    if cmd == "pack" and len(args) == 3:
+    if cmd == "pack" and len(args) in (3, 4):
         k, sizes = pack(*args)
         print(k)
         print(f"words.py: {k} part(s), raw bytes {sizes}", file=sys.stderr)
         return 0
-    if cmd == "check-tree" and len(args) == 1:
-        files = tree_files(args[0])
+    if cmd == "check-tree" and len(args) in (1, 2):
+        files = tree_files(*args)
         print(f"words.py: {len(files)} file(s), {sum(f[1] for f in files)} bytes, all words files")
         return 0
     if cmd == "check-parts" and len(args) == 2:
