@@ -36,6 +36,8 @@ jobs:
           python3 -I -B tools/mex_symcheck.py --evidence tools/testdata/mw_symbol_evidence.tsv probes/p207d/kp207d.c probes/eig/kpeig.c probes/eig/kpeig2.c probes/eig/kpeig3.c probes/eig/kpeig4.c
       - name: G2 input generator self-test (determinism, no libm, golden manifest on this image's Python)
         run: python3 -I -B firstblind/g2/test_make_input.py -v
+      - name: G3 input generator self-test (determinism, no libm, contracts K1-K7, the P2-11 menu and job counts)
+        run: python3 -I -B firstblind/g3/test_make_input.py -v
       - name: G2 timing smoke kit (committed manifest = what the committed seed generates; workflow steps = g2_step.m)
         run: python3 -I -B firstblind/g2-timing/test_timing_kit.py -v
       - name: G2 firstblind (words, outcomes, workflow shape; the committed SMOKE digest is what its seed generates)
