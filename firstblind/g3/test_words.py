@@ -287,8 +287,10 @@ class WordsTests(unittest.TestCase):
             "parts": [{"name": "env", "jobs": []}, {"name": "inj", "jobs": []}, {"name": "F1", "jobs": ["a"]},
                       {"name": "F14", "jobs": ["b"]}],
             "jobs": [{"id": "a", "part": "F1", "mode": "matlab"}, {"id": "b", "part": "F14", "mode": "engine-only"}]}))
-        for name, ok in (("g3_F1.jsonl", True), ("g3_env.jsonl", True), ("g3_F14.jsonl", False), ("g3_inj.jsonl", False),
-                         ("g3_fn.jsonl", False), ("g3_F2.jsonl", False)):
+        # (file, allowed, the reason the refusal must name)
+        for name, ok, why in (("g3_F1.jsonl", True, ""), ("g3_env.jsonl", True, ""),
+                              ("g3_F14.jsonl", False, "only engine-only jobs"), ("g3_inj.jsonl", False, "run by env"),
+                              ("g3_fn.jsonl", False, "the timing profile's"), ("g3_F2.jsonl", False, "not a part of this kit")):
             tree = self.dir / f"t-{name}"
             tree.mkdir()
             (tree / name).write_text("x\n")
@@ -298,11 +300,32 @@ class WordsTests(unittest.TestCase):
                 self.assertEqual(len(words.tree_files(tree, kit)), 2)
                 words.pack(tree, self.dir / f"s-{name}", self.dir / f"m-{name}.tsv", kit)
             else:
-                with self.assertRaises(SystemExit, msg=name):
+                with self.assertRaises(SystemExit, msg=name) as c:
                     words.tree_files(tree, kit)
-                with self.assertRaises(SystemExit, msg=name):
+                self.assertIn(name, str(c.exception))
+                self.assertIn(why, str(c.exception), name)
+                with self.assertRaises(SystemExit, msg=name) as c:
                     words.pack(tree, self.dir / f"s-{name}", self.dir / f"m-{name}.tsv", kit)
+                self.assertIn(why, str(c.exception), name)
             words.tree_files(tree)                                              # without a kit, the pattern alone
+        # the timing profile has the part fn (no jobs of its own): its file is allowed there
+        (kit / "jobs.json").write_text(json.dumps({
+            "profile": "timing", "parts": [{"name": "env", "jobs": []}, {"name": "inj", "jobs": []}, {"name": "F1", "jobs": ["a"]},
+                                           {"name": "fn", "calls": ["x"]}],
+            "jobs": [{"id": "a", "part": "F1", "mode": "matlab"}]}))
+        self.assertIsNone(words.file_refusal(kit, "g3_fn.jsonl"))
+        self.assertIn("run by env", words.file_refusal(kit, "g3_inj.jsonl"))
+
+    def test_a_job_without_a_known_mode_is_refused_by_the_kit_readers(self):
+        kit = self.dir / "km"
+        kit.mkdir()
+        for bad in (None, "", "Matlab", "skip"):
+            job = {"id": "a", "part": "F1"} | ({} if bad is None else {"mode": bad})
+            (kit / "jobs.json").write_text(json.dumps({"parts": [{"name": "F1", "jobs": ["a"]}], "jobs": [job]}))
+            for fn in (words.load_parts, words.runnable_files):
+                with self.assertRaises(SystemExit, msg=(bad, fn.__name__)) as c:
+                    fn(kit)
+                self.assertIn("job a", str(c.exception))
 
     def test_check_sizes(self):
         def art(name, size, run=7):

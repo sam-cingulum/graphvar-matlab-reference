@@ -122,9 +122,8 @@ def session_step(part):
 
 def tree_files(results, kit=None):
     """[(relative path, size, path)] of a results tree, refusing a symbolic link, a name outside the words pattern and an
-    empty tree. With a KIT directory, also a part file (g3_<part>.jsonl) the kit has no runnable part for."""
+    empty tree. With a KIT directory, also a part file (g3_<part>.jsonl) the kit has no runnable part for, with the reason."""
     results = pathlib.Path(results)
-    allowed = runnable_files(kit) if kit is not None else None
     files = []
     for p in sorted(results.rglob("*")):
         if p.is_symlink():
@@ -134,12 +133,29 @@ def tree_files(results, kit=None):
         rel = p.relative_to(results).as_posix()
         if not WORDS_PATH.fullmatch(rel):
             raise SystemExit(f"words.py: {rel} is not a words file name (g3_<part>.jsonl or blobs/<name>.bin)")
-        if allowed is not None and rel.startswith("g3_") and rel not in allowed:
-            raise SystemExit(f"words.py: {rel} is not a file of a runnable part of the kit (an all-engine-only part has no file)")
+        if kit is not None and rel.startswith("g3_"):
+            why = file_refusal(kit, rel)
+            if why:
+                raise SystemExit(f"words.py: {rel} is not a file the driver writes for this kit: {why}")
         files.append((rel, p.stat().st_size, p))
     if not files:
         raise SystemExit("words.py: the results tree is empty")
     return files
+
+
+MODES = ("matlab", "engine-only")
+
+
+def job_modes(doc):
+    """{job id: mode} of a kit's jobs.json. A job with no mode, or a mode that is neither matlab nor engine-only, is refused:
+    every real kit carries one, and neither is a safe default (the scorer's strict_audit.job_mode and g3_outcomes.py agree)."""
+    modes = {}
+    for j in doc.get("jobs", []):
+        if not isinstance(j, dict) or j.get("mode") not in MODES:
+            raise SystemExit(f"words.py: job {j.get('id') if isinstance(j, dict) else str(j)[:40]}: mode "
+                             f"{j.get('mode') if isinstance(j, dict) else None!r} is not one of {MODES}")
+        modes[j["id"]] = j["mode"]
+    return modes
 
 
 def load_parts(kit):
@@ -147,7 +163,7 @@ def load_parts(kit):
     file for. A part with jobs, none of mode matlab, is not runnable (its jobs are engine-only); env, inj and fn (no jobs of
     their own) are."""
     doc = json.loads((pathlib.Path(kit) / "jobs.json").read_text())
-    mode = {j["id"]: j.get("mode") for j in doc.get("jobs", [])}
+    mode = job_modes(doc)
     parts = doc["parts"]
     return parts, [p["name"] for p in parts if not p.get("jobs") or any(mode.get(j) == "matlab" for j in p["jobs"])]
 
@@ -157,6 +173,24 @@ def runnable_files(kit):
     runnable part. A file for a part that is not runnable (all engine-only) is unexpected."""
     _, names = load_parts(kit)
     return {"g3_env.jsonl" if n in SHARED_STEPS or n == "env" else f"g3_{n}.jsonl" for n in names}
+
+
+def file_refusal(kit, rel):
+    """Why a part file g3_<name>.jsonl is not one the driver writes for the kit, or None when it is. The files are g3_env.jsonl
+    (the parts env and inj together) and g3_<part>.jsonl for every other runnable part."""
+    name = rel[len("g3_"):-len(".jsonl")]
+    doc = json.loads((pathlib.Path(kit) / "jobs.json").read_text())
+    parts, runnable = load_parts(kit)
+    names = [p["name"] for p in parts]
+    if name == "inj":
+        return "the part inj is run by env: its 76 records are in g3_env.jsonl, it has no file of its own"
+    if name == "fn" and "fn" not in names:
+        return f"the part fn is the timing profile's; this kit's profile is {doc.get('profile')!r} and has no part fn"
+    if name not in names:
+        return f"{name} is not a part of this kit (parts: {', '.join(names)})"
+    if name not in runnable:
+        return f"the part {name} has only engine-only jobs: MATLAB never runs it and the driver writes no file for it"
+    return None
 
 
 def check_parts(kit, kind):

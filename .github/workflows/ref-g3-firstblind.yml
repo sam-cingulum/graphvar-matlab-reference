@@ -125,6 +125,7 @@ jobs:
           seed="$(sed -n 's/^seed\t//p' "$file")"
           # The kit smoke and the holdout have no ANY: every matlab job needs an exact outcome, which the timing smoke registers.
           test -f firstblind/g3/TIMING_OUTCOMES.json || { echo "firstblind/g3/TIMING_OUTCOMES.json is not committed (the timing smoke's registered outcomes); the kit smoke and the holdout need it" >&2; exit 1; }
+          test -f firstblind/g3/TIMING_RUN.json || { echo "firstblind/g3/TIMING_RUN.json is not committed (the timing run that registered them); the kit smoke and the holdout need it" >&2; exit 1; }
           outcomes=(--outcomes firstblind/g3/TIMING_OUTCOMES.json)
           python3 -I -B firstblind/g3/make_input.py --seed "$seed" --profile g3 --label "$label" --out "$kit" "${outcomes[@]}"
           (cd "$kit" && sha256sum -c --quiet MANIFEST.txt)
@@ -137,7 +138,7 @@ jobs:
           echo "G3_WORK=$RUNNER_TEMP/g3work" >> "$GITHUB_ENV"
           git ls-files -z drivers firstblind/g3 tools/fetch_graphvar.sh tools/fetch_bct.sh | xargs -0 sha256sum \
             > results/session/inputs_sha256.txt
-          sha256sum "$file" firstblind/g3/TIMING_OUTCOMES.json >> results/session/inputs_sha256.txt
+          sha256sum "$file" firstblind/g3/TIMING_OUTCOMES.json firstblind/g3/TIMING_RUN.json >> results/session/inputs_sha256.txt
       - name: Fetch and verify GraphVar 2.03a (this repository's mirror, then NITRC; pinned sha256; never committed)
         if: ${{ steps.cpu.outputs.approved == 'true' }}
         run: tools/fetch_graphvar.sh "$RUNNER_TEMP/gv"

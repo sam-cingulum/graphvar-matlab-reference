@@ -1,13 +1,17 @@
 """Tests of firstblind/g3/g3_outcomes.py on a kit built here and fabricated results trees (the driver's layout: a begin
 record, then the job's record, per job). Python 3 stdlib; python3 -I -B firstblind/g3/test_g3_outcomes.py"""
+import hashlib
 import importlib.util
+import io
 import json
 import os
 import pathlib
 import shutil
 import sys
+import contextlib
 import tempfile
 import unittest
+import zipfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent.parent
@@ -265,6 +269,20 @@ class ExactOutcomeTests(unittest.TestCase):
             "E": {"class": "engine-refusal", "mode": "engine-only", "identifier": "GV:e"}}))
         return kit
 
+    def registered(self, outcomes, n=12, run=None, text=None):
+        """A TIMING_OUTCOMES.json (the bare {job id: entry}) with its TIMING_RUN.json beside it, in a folder of its own: n
+        approved draws per OS. run: changes to the run record; text: the outcomes file's exact text."""
+        self.reg_n = getattr(self, "reg_n", 0) + 1
+        folder = self.dir / f"reg{self.reg_n}"
+        folder.mkdir()
+        f = folder / "TIMING_OUTCOMES.json"
+        f.write_text(json.dumps(outcomes) if text is None else text)
+        doc = {"format": go.RUN_FORMAT, "run": 5, "head_sha": "a" * 40, "outcomes_sha256": hashlib.sha256(f.read_bytes()).hexdigest(),
+               "draws": [{"os": o, "draw": d, "cpu": "7763", "observed_sha256": "ab" * 32} for o in go.OSES for d in range(1, n + 1)]}
+        doc.update(run or {})
+        (folder / "TIMING_RUN.json").write_text(json.dumps(doc))
+        return f
+
     def test_expectation_never_falls_through_to_any_on_a_bad_kit(self):
         ok = {"class": "finish"}
         for expect, why in (({}, "not in expect.json"), ({"J": {"class": "weird"}}, "class 'weird'"),
@@ -284,29 +302,93 @@ class ExactOutcomeTests(unittest.TestCase):
         kit = self.mini()
         with self.assertRaises(go.OutcomeError):
             go.run(kit, self.dir / "r")                                                           # no --registered
-        reg_file = self.dir / "reg.json"
-        reg_file.write_text(json.dumps({}))
+        reg_file = self.registered({})
         with self.assertRaises(go.OutcomeError) as c:                                              # B (open) has none
             go.run(kit, self.dir / "r", reg_file)
         self.assertIn("B: class open", str(c.exception))
-        reg_file.write_text(json.dumps({"B": {"class": "finish"}, "D": {"class": "prefix", "dialog": "Found negative Values"}}))
+        reg_file = self.registered({"B": {"class": "finish"}, "D": {"class": "prefix", "dialog": "Found negative Values"}})
         jobs_doc, expect, reg, exact = go.load_kit(kit, reg_file)
         self.assertEqual(go.kit_expectations(jobs_doc, expect, reg, exact),
                          {"A": "RETURNED", "B": "RETURNED", "C": "REFUSED:GV:x:y", "D": "RETURNED"})
-        reg_file.write_text(json.dumps({"B": {"class": "prefix", "identifier": "GV:b:c"},
-                                        "D": {"class": "prefix", "identifier": "GV:d:e"}}))
+        reg_file = self.registered({"B": {"class": "prefix", "identifier": "GV:b:c"}, "D": {"class": "prefix", "identifier": "GV:d:e"}})
         jobs_doc, expect, reg, exact = go.load_kit(kit, reg_file)
         self.assertEqual(go.kit_expectations(jobs_doc, expect, reg, exact)["B"], "REFUSED:GV:b:c")
         self.assertNotIn("ANY", go.kit_expectations(jobs_doc, expect, reg, exact).values())
-        reg_file.write_text(json.dumps({"B": {"identifier": "bad id"}, "D": {}}))
-        with self.assertRaises(go.OutcomeError):
-            go.kit_expectations(*go.load_kit(kit, reg_file))
         # a timing kit takes no registration; main reports an error, never a table
         tk = self.mini("timing", "tk")
         with self.assertRaises(go.OutcomeError):
             go.load_kit(tk, reg_file)
         self.assertEqual(go.main([str(kit), str(self.dir / "r"), str(self.dir / "o")]), 2)
         self.assertEqual(go.main(["check", str(kit)]), 2)
+
+    def test_a_registered_entry_that_is_empty_unknown_or_not_in_the_kit_raises(self):
+        """GAP 5d nits: never RETURNED by default, never ignored."""
+        kit = self.mini()
+        fin = {"class": "finish"}
+        for why, outcomes in (("empty", {"B": {}, "D": fin}), ("class None", {"B": {"identifier": "GV:b:c"}, "D": fin}),
+                              ("class 'open'", {"B": {"class": "open"}, "D": fin}), ("class 'weird'", {"B": {"class": "weird"}, "D": fin}),
+                              ("not an object", {"B": "finish", "D": fin}), ("outside", {"B": {"class": "prefix", "identifier": "bad id"}, "D": fin}),
+                              ("identifier on class", {"B": {"class": "finish", "identifier": "GV:b:c"}, "D": fin}),
+                              ("unknown key", {"B": {"class": "finish", "word": "x"}, "D": fin}),
+                              ("not a job of this kit", {"B": fin, "D": fin, "Z": fin}),
+                              ("engine-only", {"B": fin, "D": fin, "E": fin})):
+            with self.assertRaises(go.OutcomeError, msg=why) as c:
+                go.load_kit(kit, self.registered(outcomes))
+            self.assertIn(why, str(c.exception))
+        for bad in ({}, {"B": {}}, {"B": {"class": "x"}}):                                       # expectation() on its own
+            with self.assertRaises(go.OutcomeError):
+                go.expectation("B", {"B": {"class": "open"}}, bad if "B" in bad else {"B": bad}, True)
+        # the run record beside the file: missing, wrong format, keys, run, too few draws, bad draw rows, another file's sha256
+        good = {"B": fin, "D": fin}
+        f = self.registered(good)
+        draws = json.loads((f.parent / "TIMING_RUN.json").read_text())["draws"]
+        for why, run in (("format", {"format": "x"}), ("keys", {"extra": 1}), ("malformed", {"run": 0}),
+                         ("malformed", {"head_sha": "g" * 40}), ("fewer than 12", {"draws": [d for d in draws if d["draw"] <= 11]}),
+                         ("twice", {"draws": draws + [draws[0]]}), ("approved draw", {"draws": draws[:-1] + [dict(draws[-1], cpu="x")]}),
+                         ("approved draw", {"draws": draws[:-1] + [dict(draws[-1], observed_sha256="zz")]}),
+                         ("sha256 differs", {"outcomes_sha256": "0" * 64})):
+            f = self.registered(good, run=run)
+            with self.assertRaises(go.OutcomeError, msg=why) as c:
+                go.load_kit(kit, f)
+            self.assertIn(why, str(c.exception))
+        f = self.registered(good)
+        (f.parent / "TIMING_RUN.json").unlink()
+        with self.assertRaises(go.OutcomeError) as c:
+            go.load_kit(kit, f)
+        self.assertIn("TIMING_RUN.json", str(c.exception))
+        f = self.registered(good)
+        f.write_text(json.dumps(good, indent=1))                                                    # changed after it was registered
+        with self.assertRaises(go.OutcomeError) as c:
+            go.load_kit(kit, f)
+        self.assertIn("sha256 differs", str(c.exception))
+        with self.assertRaises(go.OutcomeError):                                                    # not there, not JSON
+            go.load_kit(kit, self.dir / "none.json")
+        with self.assertRaises(go.OutcomeError):
+            go.load_kit(kit, self.registered(None, text="{"))
+        with self.assertRaises(go.OutcomeError):
+            go.load_kit(kit, self.registered(None, text="[]"))
+
+    def test_a_job_without_a_known_mode_raises_never_a_default(self):
+        """A job without an explicit mode raises in every reader (g3_outcomes, words.load_parts, the scorer's runnable_parts)."""
+        for profile, reg in (("g3", True), ("timing", False)):
+            for bad in (None, "", "Matlab", "skip"):
+                kit = self.mini(profile, f"k-{profile}-{bad}")
+                doc = json.loads((kit / "jobs.json").read_text())
+                if bad is None:
+                    del doc["jobs"][0]["mode"]
+                else:
+                    doc["jobs"][0]["mode"] = bad
+                (kit / "jobs.json").write_text(json.dumps(doc))
+                with self.assertRaises(go.OutcomeError, msg=(profile, bad)) as c:
+                    go.load_kit(kit, self.registered({"B": {"class": "finish"}, "D": {"class": "finish"}}) if reg else None)
+                self.assertIn("job A", str(c.exception))
+                self.assertEqual(go.main(["check", str(kit)] + (["--registered", str(self.registered({}))] if reg else [])), 2)
+                with self.assertRaises(go.OutcomeError):
+                    go.register(kit, self.dir / "none.json", [])
+        words = load("g3_words", HERE / "words.py")
+        with self.assertRaises(SystemExit) as c:
+            words.load_parts(self.dir / "k-timing-None")
+        self.assertIn("job A", str(c.exception))
 
     def test_an_any_job_that_is_empty_is_unexpected(self):
         kit = self.mini("timing")
@@ -339,39 +421,215 @@ class ExactOutcomeTests(unittest.TestCase):
             "\t".join(["F1", j, o, i, c, d, "", ""]) + "\n" for j, o, i, c, d in rows))
         return str(f)
 
+    GOOD = [("B", "REFUSED", "GV:b:c", "[0,4]", ""), ("D", "RETURNED", "", "", "Found negative Values")]
+
+    def timing_run(self, rows=None, n=12, **row_override):
+        """The timing run's plan rows and observed.tsv files: n approved draws on each OS (rows: the observed rows of every draw,
+        or {(os, draw): rows}); the draws run one kit, so the files of agreeing draws have the very same bytes."""
+        plan_rows, files = [], {}
+        for o in go.OSES:
+            for d in range(1, n + 1):
+                f = pathlib.Path(self.observed(f"obs-{o}-{d}.tsv", rows.get((o, d), self.GOOD) if isinstance(rows, dict) else rows or self.GOOD))
+                plan_rows.append({"os": o, "draw": d, "job": "success", "state": "approved", "cpu": "7763" if d % 2 else "9V45",
+                                  "gate_close": "GRAPH_GATE_PASS", "observed_sha256": hashlib.sha256(f.read_bytes()).hexdigest()})
+                files[(o, d)] = str(f)
+        return plan_rows, files
+
+    def write_plan(self, plan_rows, name="plan.json", **override):
+        doc = {"format": go.PLAN_FORMAT, "run": 77, "attempt": 1, "head_sha": "c" * 40, "draws": plan_rows}
+        doc.update(override)
+        f = self.dir / name
+        f.write_text(json.dumps(doc))
+        return f
+
+    def register_args(self, files):
+        return [f"{o}/{d}={path}" for (o, d), path in sorted(files.items())]
+
+    def cli(self, argv):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            rc = go.main(argv)
+        self.assertNotIn("Traceback", err.getvalue())
+        return rc, err.getvalue()
+
+    def test_registration_is_bound_to_the_timing_runs_approved_draws(self):
+        kit = self.mini("timing")
+        out = self.dir / "TIMING_OUTCOMES.json"
+        plan_rows, files = self.timing_run()
+        plan = self.write_plan(plan_rows)
+        self.assertEqual(len({pathlib.Path(f).read_bytes() for f in files.values()}), 1)          # 24 draws, one set of bytes
+        rc, _ = self.cli(["register", str(kit), str(plan), str(out)] + self.register_args(files))
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out.read_text()), {"B": {"class": "prefix", "identifier": "GV:b:c", "k": 0, "k_prime": 4},
+                                                       "D": {"class": "prefix", "dialog": "Found negative Values"}})
+        run = json.loads((out.parent / "TIMING_RUN.json").read_text())
+        self.assertEqual((run["format"], run["run"], run["head_sha"]), (go.RUN_FORMAT, 77, "c" * 40))
+        self.assertEqual(run["outcomes_sha256"], hashlib.sha256(out.read_bytes()).hexdigest())
+        self.assertEqual([(d["os"], d["draw"]) for d in run["draws"]], sorted(files))
+        self.assertEqual([d["observed_sha256"] for d in run["draws"]], [hashlib.sha256(pathlib.Path(files[(d["os"], d["draw"])]).read_bytes()).hexdigest() for d in run["draws"]])
+        self.assertEqual({d["cpu"] for d in run["draws"]}, {"7763", "9V45"})
+        # what it wrote is what the kit smoke and the holdout read
+        gk = self.mini("g3", "gk")
+        jobs_doc, expect, registered, exact = go.load_kit(gk, out)
+        self.assertEqual(go.kit_expectations(jobs_doc, expect, registered, exact),
+                         {"A": "RETURNED", "B": "REFUSED:GV:b:c", "C": "REFUSED:GV:x:y", "D": "RETURNED"})
+
+    def test_registration_refuses_what_is_not_exactly_the_approved_draws(self):
+        kit = self.mini("timing")
+        out = self.dir / "TIMING_OUTCOMES.json"
+        plan_rows, files = self.timing_run()
+        plan = self.write_plan(plan_rows)
+        some = sorted(files)
+
+        def refused(args, plan_file=plan, expect=None, rc=1):
+            code, err = self.cli(["register", str(kit), str(plan_file), str(out)] + args)
+            self.assertEqual(code, rc, err)
+            self.assertFalse(out.exists() or out.with_name("TIMING_RUN.json").exists(), err)
+            if expect:
+                self.assertIn(expect, err)
+            return err
+
+        # two files, or the same file twice, never register: GAP 5d
+        refused(self.register_args({k: files[k] for k in some[:1] + some[-1:]}), expect="approved draw with no observed.tsv given")
+        twice = dict(files)
+        twice[some[1]] = files[some[0]]
+        refused(self.register_args(twice), expect="is the same file as the one given for")
+        refused(self.register_args(files) + [f"{some[0][0]}/{some[0][1]}={files[some[0]]}"], expect="given twice")
+        copy = self.dir / "copy.tsv"
+        copy.write_bytes(pathlib.Path(files[some[0]]).read_bytes())
+        twice[some[1]] = str(copy)                                                                  # same bytes, own file: fine
+        self.assertEqual(go.register(kit, plan, [(k, v) for k, v in twice.items()])[1], [])
+        # a missing draw (one file short) and an extra file for a draw the plan does not have
+        refused(self.register_args({k: v for k, v in files.items() if k != some[3]}), expect=f"{some[3][0]}/{some[3][1]}: approved draw with no")
+        refused(self.register_args(files) + ["ubuntu-22.04/13=" + files[some[0]]], expect="ubuntu-22.04/13: not a draw of the plan")
+        # fewer than 12 approved draws on an OS
+        short_rows, short_files = self.timing_run(n=11)
+        refused(self.register_args(short_files), plan_file=self.write_plan(short_rows, "short.json"), expect="fewer than 12")
+        # a draw that is not approved (refused CPU) takes no file; a file for it is extra
+        rows2 = [dict(r) for r in plan_rows]
+        rows2[0].update(state="refused CPU", cpu=None, gate_close=None, observed_sha256=None)
+        plan2 = self.write_plan(rows2, "refused.json")
+        refused(self.register_args(files), plan_file=plan2, expect="not an approved draw")
+        refused(self.register_args({k: v for k, v in files.items() if k != some[0]}), plan_file=plan2, expect="fewer than 12")
+        # a LOST draw (no record, bad record) comes back to the lead: no partial registration
+        for state in ("NO RECORD", "BAD RECORD"):
+            rows3 = [dict(r) for r in plan_rows]
+            rows3[5].update(state=state, cpu=None, gate_close=None, observed_sha256=None, job="failure")
+            err = refused(self.register_args({k: v for k, v in files.items() if k != some[5]}),
+                          plan_file=self.write_plan(rows3, f"{state[:2]}.json"), expect=f"{some[5][0]}/{some[5][1]}: {state}")
+            self.assertIn("goes back to the lead", err)
+        # an approved draw whose job failed or whose gate did not close, or whose record lacks observed.tsv
+        for key, value, why in (("job", "failure", "its job ended failure"), ("gate_close", "GRAPH_GATE_FAIL", "GRAPH_GATE_PASS"),
+                                ("observed_sha256", None, "no timing/observed.tsv")):
+            rows4 = [dict(r) for r in plan_rows]
+            rows4[2][key] = value
+            refused(self.register_args(files), plan_file=self.write_plan(rows4, f"{key}.json"), expect=why)
+        # a file that is not this draw's observed.tsv (the plan holds each draw's sha256)
+        other = self.observed("other.tsv", [("B", "RETURNED", "", "[0,4]", ""), self.GOOD[1]])
+        wrong = dict(files)
+        wrong[some[4]] = other
+        refused(self.register_args(wrong), expect="sha256 differs from the plan's")
+        # a path that does not exist, a directory: a refusal, not a traceback
+        gone = dict(files)
+        gone[some[6]] = str(self.dir / "nowhere.tsv")
+        refused(self.register_args(gone), expect="cannot be read")
+        gone[some[6]] = str(self.dir)
+        refused(self.register_args(gone), expect="cannot be read")
+        # the plan or the label is bad: a clean error (2), nothing written
+        refused(self.register_args(files), plan_file=self.dir / "no-plan.json", expect="cannot be read", rc=2)
+        refused(["macos/1=" + files[some[0]]], expect="is not <os>/<draw>", rc=2)
+        refused(["ubuntu-22.04/1"], expect="is not <os>/<draw>=", rc=2)
+        refused(self.register_args(files), plan_file=self.write_plan(plan_rows, "f.json", format="x"), expect="format", rc=2)
+
     def test_registration_needs_every_draw_on_both_oses_to_agree(self):
         kit = self.mini("timing")
-        good = [("B", "REFUSED", "GV:b:c", "[0,4]", ""), ("D", "RETURNED", "", "", "Found negative Values")]
         out = self.dir / "TIMING_OUTCOMES.json"
-        a, b = self.observed("a.tsv", good), self.observed("b.tsv", good)
-        self.assertEqual(go.main(["register", str(kit), str(out), f"ubuntu-22.04={a}", f"ubuntu-24.04={b}"]), 0)
-        reg = json.loads(out.read_text())
-        self.assertEqual(reg, {"B": {"class": "prefix", "identifier": "GV:b:c", "k": 0, "k_prime": 4},
-                               "D": {"class": "prefix", "dialog": "Found negative Values"}})
-        out.unlink()
-        # a disagreement on one OS: nothing is written, and the job is listed
-        c = self.observed("c.tsv", [("B", "RETURNED", "", "[0,4]", ""), good[1]])
-        self.assertEqual(go.main(["register", str(kit), str(out), f"ubuntu-22.04={a}", f"ubuntu-24.04={c}"]), 1)
+        plan_rows, files = self.timing_run()
+        plan = self.write_plan(plan_rows)
+        # a disagreement in one draw of one OS: nothing is written, and the job is listed
+        odd = {("ubuntu-24.04", 7): [("B", "RETURNED", "", "[0,4]", ""), self.GOOD[1]]}
+        rows2, files2 = self.timing_run(odd)
+        plan2 = self.write_plan(rows2, "p2.json")
+        code, err = self.cli(["register", str(kit), str(plan2), str(out)] + self.register_args(files2))
+        self.assertEqual(code, 1)
         self.assertFalse(out.exists())
-        reg, problems = go.register(kit, [("ubuntu-22.04", a), ("ubuntu-24.04", c)])
+        reg, problems = go.register(kit, plan2, [(k, v) for k, v in files2.items()])
+        self.assertIsNone(reg)
         self.assertEqual(len(problems), 1)
         self.assertTrue(problems[0].startswith("B: draws disagree"), problems)
-        # two draws on one OS that disagree with each other
-        reg, problems = go.register(kit, [("ubuntu-22.04", a), ("ubuntu-22.04", c), ("ubuntu-24.04", b)])
-        self.assertTrue(any(p.startswith("B: draws disagree") for p in problems), problems)
-        # one OS only
-        reg, problems = go.register(kit, [("ubuntu-22.04", a), ("ubuntu-22.04", b)])
-        self.assertTrue(any("both" in p for p in problems), problems)
-        # an identifier disagreement, a dialog disagreement, a job missing, an EMPTY, several dialogs
-        for rows in ([("B", "REFUSED", "GV:other:id", "[0,4]", ""), good[1]], [good[0], ("D", "RETURNED", "", "", "")],
-                     [good[1]], [("B", "EMPTY", "", "", ""), good[1]],
-                     [good[0], ("D", "RETURNED", "", "", "Found negative Values|Another")]):
-            d = self.observed("d.tsv", rows)
-            reg, problems = go.register(kit, [("ubuntu-22.04", a), ("ubuntu-24.04", d)])
+        self.assertIn("in 1 draw(s)", problems[0])
+        # an identifier disagreement, a dialog disagreement, a job missing, an EMPTY, several dialogs, an error with no identifier
+        for rows in ([("B", "REFUSED", "GV:other:id", "[0,4]", ""), self.GOOD[1]], [self.GOOD[0], ("D", "RETURNED", "", "", "")],
+                     [self.GOOD[1]], [("B", "EMPTY", "", "", ""), self.GOOD[1]],
+                     [self.GOOD[0], ("D", "RETURNED", "", "", "Found negative Values|Another")],
+                     [("B", "REFUSED", "bad id", "[0,4]", ""), self.GOOD[1]]):
+            r3, f3 = self.timing_run({("ubuntu-22.04", 3): rows})
+            reg, problems = go.register(kit, self.write_plan(r3, "p3.json"), [(k, v) for k, v in f3.items()])
+            self.assertIsNone(reg, rows)
             self.assertTrue(problems, rows)
-            self.assertEqual(go.main(["register", str(kit), str(out), f"ubuntu-22.04={a}", f"ubuntu-24.04={d}"]), 1)
+            self.assertEqual(self.cli(["register", str(kit), str(self.dir / "p3.json"), str(out)] + self.register_args(f3))[0], 1)
             self.assertFalse(out.exists(), rows)
-        self.assertEqual(go.main(["register", str(kit), str(out), f"macos={a}"]), 2)
+        # every draw agreeing on EMPTY is not registered either
+        r4, f4 = self.timing_run([("B", "EMPTY", "", "", ""), self.GOOD[1]])
+        reg, problems = go.register(kit, self.write_plan(r4, "p4.json"), list(f4.items()))
+        self.assertIsNone(reg)
+        self.assertIn("B: EMPTY (not registerable) in every draw", problems)
+
+    def fake_run(self, draws, attempt="1", sha="d" * 40, run="900"):
+        """jobs.jsonl, artifacts.jsonl and zips of a timing run: draws is [(os, n, kind)] with kind approved, noobs, refused, norecord,
+        bad (an archive whose bytes are not the provider's digest)."""
+        jobs, arts, zips = self.dir / "jobs.jsonl", self.dir / "arts.jsonl", self.dir / "zips"
+        zips.mkdir(exist_ok=True)
+        jl, al, obs = [], [], {}
+        for i, (o, n, kind) in enumerate(draws, 1):
+            jl.append({"name": f"reference ({o}, {n})", "conclusion": "success"})
+            if kind == "norecord":
+                continue
+            name = f"draw-{o}-{n}-a{attempt}"
+            members = {"approved": {"cpu.txt": "CPU approved: AMD EPYC 7763 64-Core Processor\n", "gate/gate_close.txt": "GRAPH_GATE_PASS\n",
+                                    "timing/observed.tsv": f"obs {i}\n"},
+                       "noobs": {"cpu.txt": "CPU approved: AMD EPYC 9V45 96-Core Processor\n", "gate/gate_close.txt": "GRAPH_GATE_PASS\n"},
+                       "refused": {"cpu.txt": "", "refused.txt": "REFUSED\tx\tCPU rejected: Xeon\n"},
+                       "bad": {"cpu.txt": "CPU approved: AMD EPYC 7763 64-Core Processor\n"}}[kind]
+            z = zips / f"{name}.zip"
+            with zipfile.ZipFile(z, "w") as zf:
+                for m, text in members.items():
+                    zf.writestr(m, text)
+            digest = hashlib.sha256(z.read_bytes()).hexdigest()
+            if kind == "bad":
+                digest = "0" * 64
+            al.append({"id": 1000 + i, "name": name, "digest": "sha256:" + digest, "expired": False,
+                       "workflow_run": {"id": int(run), "head_sha": sha}})
+            if "timing/observed.tsv" in members:
+                obs[(o, n)] = hashlib.sha256(members["timing/observed.tsv"].encode()).hexdigest()
+        jobs.write_text("".join(json.dumps(r) + "\n" for r in jl))
+        arts.write_text("".join(json.dumps(r) + "\n" for r in al))
+        return jobs, arts, zips, obs
+
+    def test_the_plan_is_read_from_the_draw_records_of_the_run(self):
+        draws = [("ubuntu-22.04", 1, "approved"), ("ubuntu-22.04", 2, "noobs"), ("ubuntu-24.04", 1, "refused"),
+                 ("ubuntu-24.04", 2, "norecord"), ("ubuntu-24.04", 3, "bad")]
+        jobs, arts, zips, obs = self.fake_run(draws)
+        plan = self.dir / "plan.json"
+        rc, _ = self.cli(["plan", str(jobs), str(arts), str(zips), "900", "1", "d" * 40, str(plan)])
+        self.assertEqual(rc, 0)
+        doc = json.loads(plan.read_text())
+        self.assertEqual((doc["format"], doc["run"], doc["attempt"], doc["head_sha"]), (go.PLAN_FORMAT, 900, 1, "d" * 40))
+        rows = {(r["os"], r["draw"]): r for r in doc["draws"]}
+        self.assertEqual(rows[("ubuntu-22.04", 1)], {"os": "ubuntu-22.04", "draw": 1, "job": "success", "state": "approved", "cpu": "7763",
+                                                     "gate_close": "GRAPH_GATE_PASS", "observed_sha256": obs[("ubuntu-22.04", 1)]})
+        self.assertEqual((rows[("ubuntu-22.04", 2)]["state"], rows[("ubuntu-22.04", 2)]["cpu"], rows[("ubuntu-22.04", 2)]["observed_sha256"]),
+                         ("approved", "9V45", None))
+        self.assertEqual((rows[("ubuntu-24.04", 1)]["state"], rows[("ubuntu-24.04", 1)]["cpu"]), ("refused CPU", None))
+        self.assertEqual(rows[("ubuntu-24.04", 2)]["state"], "NO RECORD")
+        self.assertEqual(rows[("ubuntu-24.04", 3)]["state"], "BAD RECORD")                          # the provider's digest does not match
+        go.read_plan(plan)                                                                          # and register reads what it wrote
+        # a record of another run or commit, a bad run id: refused, nothing written
+        plan.unlink()
+        for args in (["900", "1", "e" * 40], ["901", "1", "d" * 40], ["x", "1", "d" * 40], ["900", "1", "nothex"]):
+            rc, _ = self.cli(["plan", str(jobs), str(arts), str(zips), *args, str(plan)])
+            self.assertEqual(rc, 2, args)
+            self.assertFalse(plan.exists())
 
     def test_si1_nan_extra_is_read_from_the_notes_only(self):
         found = []

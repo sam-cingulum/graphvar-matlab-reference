@@ -535,3 +535,16 @@ jobs:
           --require pair/side_effects.txt=NO_OBSERVED_WORD_EFFECT --member pair/pair_verdict.txt
           --member timing/clean.tsv --member timing/probed.tsv --member timing/outputs.tsv
           --member timing/observed.tsv --member timing/steps.tsv --outcomes timing/outcomes.tsv
+      - name: The run's draw record for g3_outcomes.py register (run, head sha, each draw's CPU, gate line and observed.tsv sha256)
+        if: ${{ always() }}
+        run: >-
+          python3 -I -B firstblind/g3/g3_outcomes.py plan "$RUNNER_TEMP/verdict/jobs.jsonl" "$RUNNER_TEMP/verdict/artifacts.jsonl"
+          "$RUNNER_TEMP/verdict/zips" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$RUNNER_TEMP/verdict/plan.json"
+      - name: Upload the draw record (plan.json)
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: timing-plan-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verdict/plan.json
+          retention-days: 90
+          if-no-files-found: warn

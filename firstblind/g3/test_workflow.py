@@ -135,6 +135,8 @@ class FirstblindShape(Both):
         self.assertIn("outcomes=(--outcomes firstblind/g3/TIMING_OUTCOMES.json)", text)
         # the registered outcomes are REQUIRED (no ANY in the kit smoke or the holdout), checked before any MATLAB step
         self.assertIn("test -f firstblind/g3/TIMING_OUTCOMES.json || {", text)
+        self.assertIn("test -f firstblind/g3/TIMING_RUN.json || {", text)
+        self.assertIn('sha256sum "$file" firstblind/g3/TIMING_OUTCOMES.json firstblind/g3/TIMING_RUN.json >> results/session/inputs_sha256.txt', text)
         self.assertNotIn("if [ -f firstblind/g3/TIMING_OUTCOMES.json ]", text)
         self.assertIn('g3_outcomes.py check "$kit" --registered firstblind/g3/TIMING_OUTCOMES.json', text)
         self.assertIn('g3_outcomes.py "$G3_KIT" "$tree" results/session --registered firstblind/g3/TIMING_OUTCOMES.json', text)
@@ -188,6 +190,13 @@ class TimingShape(Both):
         self.assertIn("name: draw-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}", TIMING)
         verdict = TIMING.split("  verdict:\n", 1)[1]
         self.assertIn("--member timing/observed.tsv --member timing/steps.tsv --outcomes timing/outcomes.tsv", verdict)
+        # the run's draw record for g3_outcomes.py register, written from the same fetched listings and archives the verdict judged
+        tail = verdict.split("--outcomes timing/outcomes.tsv", 1)[1]
+        self.assertIn('g3_outcomes.py plan "$RUNNER_TEMP/verdict/jobs.jsonl" "$RUNNER_TEMP/verdict/artifacts.jsonl"', tail)
+        self.assertIn('"$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$RUNNER_TEMP/verdict/plan.json"', tail)
+        self.assertEqual(tail.count("if: ${{ always() }}"), 2)
+        self.assertIn("name: timing-plan-a${{ github.run_attempt }}", tail)
+        self.assertNotRegex(tail, r"name: (draw|words)-")
         record = TIMING.split("- name: Draw record", 1)[1].split("if-no-files-found", 1)[0]
         self.assertIn("results/session/timing/observed.tsv", record)
         self.assertNotIn("words/manifest.tsv", record)
