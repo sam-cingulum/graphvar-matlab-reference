@@ -20,6 +20,10 @@ jobs:
           - {os: ubuntu-24.04, draw: 2}
           - {os: ubuntu-24.04, draw: 3}
           - {os: ubuntu-24.04, draw: 4}
+          - {os: ubuntu-22.04, draw: 5}
+          - {os: ubuntu-22.04, draw: 6}
+          - {os: ubuntu-24.04, draw: 5}
+          - {os: ubuntu-24.04, draw: 6}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
