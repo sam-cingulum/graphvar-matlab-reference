@@ -94,6 +94,13 @@ of one or more steps, each step in its own MATLAB process as the ungated workflo
 `PAIR/pair_verdict.txt` says `PAIR_MATCH NO_OBSERVED_WORD_EFFECT` or why it refused. Neither file prints a battery word:
 only names, sizes and digests. The clean run's raw outputs stay out of the uploaded artifact (their digests are in
 `PAIR/clean_receipt.json`).
+
+When the two output trees differ, the refusal lists EVERY differing file, not only the first. Its first line keeps the form
+`PAIR_REFUSED: GateError: WORD_EFFECT_OBSERVED: <file> differs between the clean and the probed run` (or `... files in one run only: [...]`),
+which is the line the run verdict reads. The lines after it give, per differing file, both sizes; for a `.jsonl` also each differing line
+(line number, the record's `case`, and the JSON key paths that differ, such as `notes.seconds_x1000`); a list of scalars is named once with
+how many elements differ and the first index. Names only, never a value. The lists are capped (`DIFF_FILE_CAP` 40 files,
+`DIFF_RECORD_CAP` 10 lines per file, `DIFF_PATH_CAP` 12 key paths per line) and each says how many more there are.
 - A new MATLAB or MKL build means new values in `pins.tsv` and in the two vendored files that carry their own constants
   (`vendor/hash_loaded.py` `PIN_*`, `vendor/check_effective_mkl.m`'s version text). `pins.py check` refuses the job until
   they agree. It is a new registered harness revision.

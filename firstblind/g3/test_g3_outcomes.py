@@ -516,6 +516,24 @@ class ExactOutcomeTests(unittest.TestCase):
         self.assertEqual(code, 1, err)
         self.assertIn("ubuntu-24.04: 11 approved draw(s), fewer than 12", err)
 
+    def test_sixty_draws_per_os_register_at_the_yield_that_run_50356364567_measured(self):
+        """Run 50356364567: 24.04 approved 14 of 40 draws (35%), and two more draws were lost to fetch failures, so 12 were left, one draw
+        from the 12 `register` needs. The timing smoke runs 60 draws per OS: a yield of one in three (20 of 60) registers."""
+        kit = self.mini("timing")
+        out = self.dir / "TIMING_OUTCOMES.json"
+        rows, files = self.timing_run(n=60)
+        for r in rows:
+            if r["os"] == "ubuntu-24.04" and r["draw"] % 3 != 1:
+                r.update(state="refused CPU", cpu=None, gate_close=None, observed_sha256=None)
+                del files[(r["os"], r["draw"])]
+        plan = self.write_plan(rows, "sixty.json")
+        self.assertEqual(sum(1 for o, _ in files if o == "ubuntu-24.04"), 20)
+        self.assertEqual(sum(1 for o, d in files if o == "ubuntu-24.04" and d <= 40), 14)
+        code, err = self.cli(["register", str(kit), str(plan), str(out)] + self.register_args(files))
+        self.assertEqual(code, 0, err)
+        drawn = json.loads((out.parent / "TIMING_RUN.json").read_text())["draws"]
+        self.assertEqual(len(drawn), len(files))
+
     def test_registration_refuses_what_is_not_exactly_the_approved_draws(self):
         kit = self.mini("timing")
         out = self.dir / "TIMING_OUTCOMES.json"

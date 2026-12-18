@@ -78,6 +78,26 @@ jobs:
           - {os: ubuntu-22.04, draw: 38}
           - {os: ubuntu-22.04, draw: 39}
           - {os: ubuntu-22.04, draw: 40}
+          - {os: ubuntu-22.04, draw: 41}
+          - {os: ubuntu-22.04, draw: 42}
+          - {os: ubuntu-22.04, draw: 43}
+          - {os: ubuntu-22.04, draw: 44}
+          - {os: ubuntu-22.04, draw: 45}
+          - {os: ubuntu-22.04, draw: 46}
+          - {os: ubuntu-22.04, draw: 47}
+          - {os: ubuntu-22.04, draw: 48}
+          - {os: ubuntu-22.04, draw: 49}
+          - {os: ubuntu-22.04, draw: 50}
+          - {os: ubuntu-22.04, draw: 51}
+          - {os: ubuntu-22.04, draw: 52}
+          - {os: ubuntu-22.04, draw: 53}
+          - {os: ubuntu-22.04, draw: 54}
+          - {os: ubuntu-22.04, draw: 55}
+          - {os: ubuntu-22.04, draw: 56}
+          - {os: ubuntu-22.04, draw: 57}
+          - {os: ubuntu-22.04, draw: 58}
+          - {os: ubuntu-22.04, draw: 59}
+          - {os: ubuntu-22.04, draw: 60}
           - {os: ubuntu-24.04, draw: 1}
           - {os: ubuntu-24.04, draw: 2}
           - {os: ubuntu-24.04, draw: 3}
@@ -118,6 +138,26 @@ jobs:
           - {os: ubuntu-24.04, draw: 38}
           - {os: ubuntu-24.04, draw: 39}
           - {os: ubuntu-24.04, draw: 40}
+          - {os: ubuntu-24.04, draw: 41}
+          - {os: ubuntu-24.04, draw: 42}
+          - {os: ubuntu-24.04, draw: 43}
+          - {os: ubuntu-24.04, draw: 44}
+          - {os: ubuntu-24.04, draw: 45}
+          - {os: ubuntu-24.04, draw: 46}
+          - {os: ubuntu-24.04, draw: 47}
+          - {os: ubuntu-24.04, draw: 48}
+          - {os: ubuntu-24.04, draw: 49}
+          - {os: ubuntu-24.04, draw: 50}
+          - {os: ubuntu-24.04, draw: 51}
+          - {os: ubuntu-24.04, draw: 52}
+          - {os: ubuntu-24.04, draw: 53}
+          - {os: ubuntu-24.04, draw: 54}
+          - {os: ubuntu-24.04, draw: 55}
+          - {os: ubuntu-24.04, draw: 56}
+          - {os: ubuntu-24.04, draw: 57}
+          - {os: ubuntu-24.04, draw: 58}
+          - {os: ubuntu-24.04, draw: 59}
+          - {os: ubuntu-24.04, draw: 60}
     name: reference (${{ matrix.os }}, ${{ matrix.draw }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 360

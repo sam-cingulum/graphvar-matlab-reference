@@ -1,6 +1,7 @@
 """Shape of .github/workflows/ref-g3-firstblind.yml and ref-g3-timing.yml against drivers/g3/g3_step.m, words.py and the private
 scorer's contract (cingulum-cpm tests/parity/g3_graph_firstblind/score_run.py). Python 3 stdlib; python3 -I -B
 firstblind/g3/test_workflow.py"""
+import math
 import pathlib
 import re
 import sys
@@ -281,14 +282,19 @@ class TimingShape(Both):
         self.assertTrue(manifest and all(re.fullmatch(r"[0-9a-f]{64}  \S+", l) for l in manifest))
         self.assertEqual([l.split("  ")[1] for l in manifest], sorted(l.split("  ")[1] for l in manifest))
 
-    def test_forty_draws_per_os_and_the_records_are_kept(self):
-        # Run 50319345983 refused 9 of 24 draws for their CPU (a 35-45% approved yield was expected); the registration needs
-        # g3_outcomes.MIN_DRAWS approved draws on each OS, so the matrix has 40 per OS, numbered 1..40 with no gap.
+    def test_sixty_draws_per_os_and_the_records_are_kept(self):
+        # Run 50319345983 refused 9 of 24 draws for their CPU; run 50356364567 approved 14 of 40 on 24.04 (a yield of about 35%), and 40 draws
+        # at that yield fall under the 12 `register` needs about once in five runs. The registration needs g3_outcomes.MIN_DRAWS approved
+        # draws on each OS, so the matrix has 60 per OS, numbered 1..60 with no gap.
         self.assertEqual(g3_outcomes.MIN_DRAWS, 12)
         for os_ in words.OSES:
-            self.assertEqual([int(d) for d in re.findall(r"- \{os: " + re.escape(os_) + r", draw: ([0-9]+)\}", TIMING)], list(range(1, 41)))
-        self.assertEqual(len(re.findall(r"- \{os: [^,]+, draw: [0-9]+\}", TIMING)), 80)
-        self.assertGreaterEqual(40 * 0.30, g3_outcomes.MIN_DRAWS)             # 12 approved even at a 30% yield (the measured run: 15 of 24 approved, 24.04 alone 6 of 12)
+            self.assertEqual([int(d) for d in re.findall(r"- \{os: " + re.escape(os_) + r", draw: ([0-9]+)\}", TIMING)], list(range(1, 61)))
+        self.assertEqual(len(re.findall(r"- \{os: [^,]+, draw: [0-9]+\}", TIMING)), 120)
+        self.assertGreaterEqual(60 * 0.20, g3_outcomes.MIN_DRAWS)             # 12 approved even at a 20% yield
+        # the chance of fewer than MIN_DRAWS approved draws at a 35% yield, binomial, exact
+        below = sum(math.comb(60, k) * 0.35 ** k * 0.65 ** (60 - k) for k in range(g3_outcomes.MIN_DRAWS))
+        self.assertLess(below, 0.01)
+        self.assertGreater(sum(math.comb(40, k) * 0.35 ** k * 0.65 ** (40 - k) for k in range(g3_outcomes.MIN_DRAWS)), 0.1)   # 40 draws were too few
         # the kit smoke and G3's own draws are not the timing smoke's: they keep their rulings
         self.assertEqual((words.SMOKE_MAX_DRAWS, words.HOLDOUT_DRAWS), (12, 60))
         self.assertIn("name: records-${{ matrix.os }}-${{ matrix.draw }}", TIMING)

@@ -12,6 +12,10 @@ function varargout = g3_record(cmd, varargin)
 %   kb = g3_record('peak')                             VmHWM of this MATLAB process in kB from /proc/self/status ('unknown' if unreadable)
 %   g3_record('timing', role, part, job, seconds)      appends G3<TAB>role<TAB>part<TAB>job<TAB>seconds<TAB>VmHWM kB to
 %                                                      results/session/timing/<role>.tsv and prints it (outside the compared outputs)
+%   p = g3_record('path', p, ctx)                      a file path with the runner's folders replaced by <GV>, <BCT>, <DRV>, <MATLABROOT>, so that no
+%                                                      runner path is in a record (the form of part_env's clean_path)
+% Lead ruling E2 (19 Dec): the per-job seconds and VmHWM go ONLY to the timing file, never into a record of results/g3. 'peak' is for
+% the timing line alone: no record field may be assigned from it, from toc, tic, clock, now, datetime or cputime (tools/check_g3_static.py).
 switch cmd
     case 'new'
         varargout{1} = struct('case', varargin{1}, 'part', varargin{2}, 'outputs', struct(), 'notes', struct());
@@ -33,6 +37,8 @@ switch cmd
         varargout{1} = peak_kb();
     case 'timing'
         timing(varargin{:});
+    case 'path'
+        varargout{1} = clean_runner_path(varargin{:});
     otherwise
         error('g3:record:cmd', 'g3_record: unknown command %s', cmd);
 end
@@ -136,6 +142,20 @@ try
     tok = regexp(fileread('/proc/self/status'), 'VmHWM:\s*(\d+)\s*kB', 'tokens', 'once');
     if ~isempty(tok), kb = tok{1}; end
 catch
+end
+end
+
+function p = clean_runner_path(p, ctx)
+if ~ischar(p) || isempty(p), return; end
+p = strrep(p, strip_sep(ctx.gv), '<GV>');
+p = strrep(p, strip_sep(ctx.bct), '<BCT>');
+p = strrep(p, fileparts(ctx.D.g3), '<DRV>');
+p = strrep(p, matlabroot, '<MATLABROOT>');
+end
+
+function s = strip_sep(s)
+while numel(s) > 1 && (s(end) == '/' || s(end) == '\')
+    s = s(1:end - 1);
 end
 end
 

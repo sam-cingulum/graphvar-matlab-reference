@@ -46,9 +46,9 @@ for k = 1:numel(prow.calls)
     catch err
         rec.error = g3_record('errs', err);
     end
-    rec.notes.seconds_x1000 = round(1000 * toc(t0));
-    rec.notes.which = which(c.fn);
+    secs = round(1000 * toc(t0)) / 1000;   % lead ruling E2: seconds never enter the record; they go to the timing file only
+    rec.notes.which = g3_record('path', which(c.fn), ctx);
     g3_record('emit', ctx.out, ctx.outDir, rec);
-    if ~isempty(ctx.role), g3_record('timing', ctx.role, prow.name, c.id, rec.notes.seconds_x1000 / 1000); end
+    if ~isempty(ctx.role), g3_record('timing', ctx.role, prow.name, c.id, secs); end
 end
 end
