@@ -1,0 +1,677 @@
+name: "G3 WHOLE-JOB FIRSTBLIND (kit smoke or holdout): paired clean/probed sessions on genuine MATLAB, gated; words for private scoring"
+# G3, the graph engine's whole-job firstblind (G3-DESIGN; P2-11), and its kit smoke. Every draw is one gated MATLAB job that runs the
+# whole kit (one step per part of the kit's jobs.json that has a matlab job, 20 steps: the step env runs the parts env and inj; F14 is all engine-only and has none) twice on one machine through the paired session, as
+# ref-g2-firstblind.yml does: gate/open (R2026b Update 1, every pinned binary, lapack/blas enforced, exact-model CPU, in-process MKL
+# probe, WRAPPER_TO_PROVIDER), the clean run, the probed run, gate/pair_gate.py (every output byte equal, seal held, probes judged),
+# gate/close. Then the clean run's results/g3 (g3_<part>.jsonl, g3_env.jsonl, blobs/*.bin: the driver's own bytes, which the pair gate
+# has just held equal to the probed run's), its WORDS (never digests), are uploaded as archives of at most 1.5 GB each, with a
+# manifest of every file in the draw record, for the private scorer (cingulumtechnology/cingulum-cpm, g3-firstblind-score.yml), which
+# rebuilds the frozen forecast and audits every word. Nothing here computes or judges a result.
+#
+#   kit = smoke    the committed firstblind/g3/SMOKE (a separate, disclosed seed; its kit MANIFEST digest; draws per OS). Scored the
+#                  same way and labelled not a certification. Built with label SMOKE_SEED.
+#   kit = holdout  G3 itself. Needs firstblind/g3/HOLDOUT, the lead's commitment, pushed only after the private forecast is frozen:
+#                  seed, the kit MANIFEST digest, 60 draws per OS, the private freeze commit. Built with label SEED.
+# Both run only on main (the scorer accepts only a run of this file, dispatched on main, attempt 1). Attempt 1 only, never rerun.
+# The kit is built on every draw from the seed and from firstblind/g3/TIMING_OUTCOMES.json (REQUIRED: the outcomes the
+# timing smoke registered, which the private kit is built with too; MANIFEST.txt covers expect.json) and must have the committed
+# MANIFEST digest.
+#
+# The driver's scratch folder (G3_WORK) is outside results/g3. Each part is one step with its own timeout (the kit's timeout_s for the
+# part); firstblind/g3/words.py check-parts refuses a kit whose parts or timeouts are not these steps. A clean step that fails or times
+# out does not stop the later clean steps; the probed run then does not start and the pair verdict fails. Each clean step's outcome is
+# recorded in timing/steps.tsv (firstblind/g3/words.py steps) for the private scorer: a part whose step did not succeed cannot turn
+# the jobs it did not run into engine failures.
+#
+# A draw's record (draw-<os>-<draw>-a<attempt>) holds the CPU refusal, or the gate's and the pair gate's verdicts, kit.txt (kit, seed,
+# MANIFEST digest), words/manifest.tsv (sha256, bytes, path of every clean-run file), the timing, each part's step outcome and each
+# job's outcome (firstblind/g3/g3_outcomes.py, judged by the run verdict against the kit's expect.json). Its words are
+# words-<os>-<draw>-a<attempt>-<k>, k = 1..K (firstblind/g3/words.py pack). The run verdict (gate/run_verdict.py) and words.py
+# check-sizes judge the run here; the scoring verdict is the private scorer's.
+on:
+  workflow_dispatch:
+    inputs:
+      kit:
+        description: "smoke (the kit smoke, firstblind/g3/SMOKE) or holdout (G3, firstblind/g3/HOLDOUT)"
+        required: true
+        type: choice
+        options: [smoke, holdout]
+permissions:
+  contents: read
+env:
+  MKL_CBWR: COMPATIBLE
+  MKL_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      kind: ${{ steps.plan.outputs.kind }}
+      seed: ${{ steps.plan.outputs.seed }}
+      manifest: ${{ steps.plan.outputs.manifest }}
+      title: ${{ steps.plan.outputs.title }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - id: plan
+        name: The committed kit file (main only; both kits need the lead's commitment)
+        env:
+          KIT_INPUT: ${{ inputs.kit }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          [ "$REF" = refs/heads/main ] || { echo "G3 runs only on main (the scorer accepts nothing else); this is $REF" >&2; exit 1; }
+          case "$KIT_INPUT" in
+            smoke) file=firstblind/g3/SMOKE ;;
+            holdout) file=firstblind/g3/HOLDOUT ;;
+            *) echo "kit must be smoke or holdout" >&2; exit 1 ;;
+          esac
+          [ -f "$file" ] || { echo "$file is not committed: no $KIT_INPUT run" >&2; exit 1; }
+          python3 -I -B firstblind/g3/test_words.py
+          python3 -I -B firstblind/g3/test_g3_outcomes.py > /dev/null
+          python3 -I -B firstblind/g3/words.py plan "$KIT_INPUT" "$file" | tee -a "$GITHUB_OUTPUT"
+  reference:
+    needs: plan
+    name: reference (${{ matrix.os }}, ${{ matrix.draw }})
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 330
+    env:
+      KIT_KIND: ${{ needs.plan.outputs.kind }}
+    steps:
+      # Attempt 1 only, as in the CPM kits: the scorer refuses any other attempt, and this stops a rerun before it spends hours of MATLAB.
+      - name: Attempt 1 only (never a rerun)
+        run: test "$GITHUB_RUN_ATTEMPT" = 1
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      # A refused CPU (cpu_guard.sh exit 86) ends the draw early: the refusal is recorded (cpu.txt + refused.txt, uploaded as the
+      # draw record), every later step is skipped, and the job ends success.
+      - id: cpu
+        name: Approved CPU only
+        env:
+          DRAW: ${{ matrix.os }} draw ${{ matrix.draw }}
+        run: |
+          set -uo pipefail
+          mkdir -p results/session
+          rc=0
+          gate/cpu_guard.sh results/session/cpu.txt 2> "$RUNNER_TEMP/cpu_guard_stderr.txt" || rc=$?
+          cat "$RUNNER_TEMP/cpu_guard_stderr.txt" >&2
+          if [ "$rc" = 0 ]; then
+            echo "approved=true" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" = 86 ]; then
+            printf 'REFUSED\t%s\t%s\trun=%s attempt=%s sha=%s\n' "$DRAW" "$(head -n 1 "$RUNNER_TEMP/cpu_guard_stderr.txt")" \
+              "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" | tee results/session/refused.txt
+            echo "approved=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=CPU refused::$DRAW: $(head -n 1 "$RUNNER_TEMP/cpu_guard_stderr.txt"); draw recorded and skipped"
+          else
+            echo "cpu_guard.sh failed with exit $rc, which is not a refusal" >&2
+            exit "$rc"
+          fi
+      - name: Disk free (recorded)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: df -k --output=target,size,avail . "$RUNNER_TEMP" /mnt 2>/dev/null | tee results/session/disk.txt
+      - name: Build the kit from the committed seed; it must have the committed MANIFEST digest
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: |
+          set -euo pipefail
+          kit="$RUNNER_TEMP/g3-kit"
+          if [ "$KIT_KIND" = holdout ]; then file=firstblind/g3/HOLDOUT; label=SEED; else file=firstblind/g3/SMOKE; label=SMOKE_SEED; fi
+          seed="$(sed -n 's/^seed\t//p' "$file")"
+          # The kit smoke and the holdout have no ANY: every matlab job needs an exact outcome, which the timing smoke registers.
+          test -f firstblind/g3/TIMING_OUTCOMES.json || { echo "firstblind/g3/TIMING_OUTCOMES.json is not committed (the timing smoke's registered outcomes); the kit smoke and the holdout need it" >&2; exit 1; }
+          test -f firstblind/g3/TIMING_RUN.json || { echo "firstblind/g3/TIMING_RUN.json is not committed (the timing run that registered them); the kit smoke and the holdout need it" >&2; exit 1; }
+          outcomes=(--outcomes firstblind/g3/TIMING_OUTCOMES.json)
+          python3 -I -B firstblind/g3/make_input.py --seed "$seed" --profile g3 --label "$label" --out "$kit" "${outcomes[@]}"
+          (cd "$kit" && sha256sum -c --quiet MANIFEST.txt)
+          python3 -I -B firstblind/g3/words.py kit-txt "$file" "$kit" results/session/kit.txt
+          cat results/session/kit.txt
+          python3 -I -B firstblind/g3/words.py check-parts "$kit" g3
+          python3 -I -B firstblind/g3/g3_outcomes.py check "$kit" --registered firstblind/g3/TIMING_OUTCOMES.json
+          mkdir -p "$RUNNER_TEMP/g3work"
+          echo "G3_KIT=$kit" >> "$GITHUB_ENV"
+          echo "G3_WORK=$RUNNER_TEMP/g3work" >> "$GITHUB_ENV"
+          git ls-files -z drivers firstblind/g3 tools/fetch_graphvar.sh tools/fetch_bct.sh | xargs -0 sha256sum \
+            > results/session/inputs_sha256.txt
+          sha256sum "$file" firstblind/g3/TIMING_OUTCOMES.json firstblind/g3/TIMING_RUN.json >> results/session/inputs_sha256.txt
+      - name: Fetch and verify GraphVar 2.03a (this repository's mirror, then NITRC; pinned sha256; never committed)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: tools/fetch_graphvar.sh "$RUNNER_TEMP/gv"
+      - name: Fetch and verify BCT 2019-03-03 (never committed)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: tools/fetch_bct.sh "$RUNNER_TEMP/bct"
+      - id: setup
+        name: Genuine MATLAB R2026b, gated (exact CPU, pinned binaries, ABI preflight, effective-MKL probe)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        uses: ./gate/open
+        with:
+          products: Statistics_and_Machine_Learning_Toolbox
+          record: results/session/cpu.txt
+          out: results/session/gate
+      - id: begin_clean
+        name: "Pair: start record of the clean run (machine, job, pinned MATLAB, watched inputs)"
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: >-
+          python3 -I gate/pair_gate.py begin-clean results/session/pair results/g3 results/session/gate
+          "${{ matrix.os }}" "${{ matrix.draw }}" "$G3_KIT" drivers gate tools firstblind "$RUNNER_TEMP/bct" "$RUNNER_TEMP/gv"
+      - id: c_env
+        name: "Clean run: env"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 90
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'env', @() g3_step('clean', 'env'))
+      - id: c_f1
+        name: "Clean run: F1"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f1', @() g3_step('clean', 'F1'))
+      - id: c_f2
+        name: "Clean run: F2"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f2', @() g3_step('clean', 'F2'))
+      - id: c_f3
+        name: "Clean run: F3"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f3', @() g3_step('clean', 'F3'))
+      - id: c_f4
+        name: "Clean run: F4"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 50
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f4', @() g3_step('clean', 'F4'))
+      - id: c_f4u
+        name: "Clean run: F4u"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f4u', @() g3_step('clean', 'F4u'))
+      - id: c_f5
+        name: "Clean run: F5"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 60
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f5', @() g3_step('clean', 'F5'))
+      - id: c_f5u
+        name: "Clean run: F5u"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f5u', @() g3_step('clean', 'F5u'))
+      - id: c_f6
+        name: "Clean run: F6"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 35
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f6', @() g3_step('clean', 'F6'))
+      - id: c_f7
+        name: "Clean run: F7"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f7', @() g3_step('clean', 'F7'))
+      - id: c_f8
+        name: "Clean run: F8"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 35
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f8', @() g3_step('clean', 'F8'))
+      - id: c_f9
+        name: "Clean run: F9"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f9', @() g3_step('clean', 'F9'))
+      - id: c_f9b
+        name: "Clean run: F9b"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f9b', @() g3_step('clean', 'F9b'))
+      - id: c_f10_268
+        name: "Clean run: F10-268"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 30
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f10_268', @() g3_step('clean', 'F10-268'))
+      - id: c_f10_64
+        name: "Clean run: F10-64"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f10_64', @() g3_step('clean', 'F10-64'))
+      - id: c_f11
+        name: "Clean run: F11"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f11', @() g3_step('clean', 'F11'))
+      - id: c_f12_b
+        name: "Clean run: F12-B"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f12_b', @() g3_step('clean', 'F12-B'))
+      - id: c_f12_w
+        name: "Clean run: F12-W"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f12_w', @() g3_step('clean', 'F12-W'))
+      - id: c_f13
+        name: "Clean run: F13"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f13', @() g3_step('clean', 'F13'))
+      - id: c_f14p
+        name: "Clean run: F14p"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_clean('results/session/pair/clean', 'f14p', @() g3_step('clean', 'F14p'))
+      # The driver's results folder holds g3_<part>.jsonl and blobs/ and nothing else (the work folder, G3_WORK, is outside it);
+      # anything more stops the probed run before it spends hours and is a failed step in the draw's record.
+      - id: tree
+        name: "Clean run: results/g3 holds only g3_<part>.jsonl and blobs/<name>.bin"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B firstblind/g3/words.py check-tree results/g3 "$G3_KIT"
+      - id: begin_probed
+        name: "Pair: seal the clean run outside the checkout (mode 000), start record of the probed run"
+        if: ${{ steps.cpu.outputs.approved == 'true' && steps.tree.outcome == 'success' }}
+        run: python3 -I gate/pair_gate.py begin-probed results/session/pair results/g3 results/session/gate "$RUNNER_TEMP/clean_run_sealed"
+      - id: p_env
+        name: "Probed run: env"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 90
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'env', @() g3_step('probed', 'env'))
+      - id: p_f1
+        name: "Probed run: F1"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f1', @() g3_step('probed', 'F1'))
+      - id: p_f2
+        name: "Probed run: F2"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f2', @() g3_step('probed', 'F2'))
+      - id: p_f3
+        name: "Probed run: F3"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f3', @() g3_step('probed', 'F3'))
+      - id: p_f4
+        name: "Probed run: F4"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 50
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f4', @() g3_step('probed', 'F4'))
+      - id: p_f4u
+        name: "Probed run: F4u"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f4u', @() g3_step('probed', 'F4u'))
+      - id: p_f5
+        name: "Probed run: F5"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 60
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f5', @() g3_step('probed', 'F5'))
+      - id: p_f5u
+        name: "Probed run: F5u"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f5u', @() g3_step('probed', 'F5u'))
+      - id: p_f6
+        name: "Probed run: F6"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 35
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f6', @() g3_step('probed', 'F6'))
+      - id: p_f7
+        name: "Probed run: F7"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f7', @() g3_step('probed', 'F7'))
+      - id: p_f8
+        name: "Probed run: F8"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 35
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f8', @() g3_step('probed', 'F8'))
+      - id: p_f9
+        name: "Probed run: F9"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f9', @() g3_step('probed', 'F9'))
+      - id: p_f9b
+        name: "Probed run: F9b"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f9b', @() g3_step('probed', 'F9b'))
+      - id: p_f10_268
+        name: "Probed run: F10-268"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 30
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f10_268', @() g3_step('probed', 'F10-268'))
+      - id: p_f10_64
+        name: "Probed run: F10-64"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f10_64', @() g3_step('probed', 'F10-64'))
+      - id: p_f11
+        name: "Probed run: F11"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f11', @() g3_step('probed', 'F11'))
+      - id: p_f12_b
+        name: "Probed run: F12-B"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f12_b', @() g3_step('probed', 'F12-B'))
+      - id: p_f12_w
+        name: "Probed run: F12-W"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f12_w', @() g3_step('probed', 'F12-W'))
+      - id: p_f13
+        name: "Probed run: F13"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f13', @() g3_step('probed', 'F13'))
+      - id: p_f14p
+        name: "Probed run: F14p"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); addpath('drivers/g3'); graph_session_probed('results/session/pair/probed', 'f14p', @() g3_step('probed', 'F14p'))
+      - name: "Pair: reopen the sealed clean run (records whether the seal held)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && (steps.begin_probed.outcome == 'success' || steps.begin_probed.outcome == 'failure') }}
+        run: python3 -I gate/pair_gate.py reopen results/session/pair results/g3 "$RUNNER_TEMP/clean_run_sealed"
+      - name: Genuine MATLAB R2026b, gated (closing effective-MKL probe)
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        uses: ./gate/close
+        with:
+          out: results/session/gate
+      - id: finish
+        name: "Pair: verdict (every output byte equal, seal held, probes judged as gate/close judges them)"
+        # Runs only if every earlier step passed; side_effects.txt is the last thing it writes.
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: python3 -I gate/pair_gate.py finish results/session/pair results/g3 results/session/gate
+      # The words: the clean run's tree (results/session/pair/clean_run, which the pair gate has just held equal to the probed run's,
+      # byte for byte), listed in words/manifest.tsv and hard-linked, bytes unchanged, into parts of at most 1.4e9 raw bytes.
+      - id: pack
+        name: "Words: manifest of every clean-run file, and its parts (firstblind/g3/words.py pack)"
+        if: ${{ steps.cpu.outputs.approved == 'true' && steps.finish.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          parts="$(python3 -I -B firstblind/g3/words.py pack results/session/pair/clean_run "$RUNNER_TEMP/words" results/session/words/manifest.tsv "$G3_KIT")"
+          echo "parts=$parts" >> "$GITHUB_OUTPUT"
+          awk -F'\t' -v parts="$parts" '{s += $2} END {printf "words: %d files, %d bytes, in %d part(s)\n", NR, s, parts}' \
+            results/session/words/manifest.tsv
+      # Each clean step's outcome, for the scorer: a part whose step did not succeed is a crash of the harness, not of the engine.
+      - name: "Step outcomes of the clean run (timing/steps.tsv)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
+        run: python3 -I -B firstblind/g3/words.py steps results/session/timing/steps.tsv g3 env=${{ steps.c_env.outcome }} F1=${{ steps.c_f1.outcome }} F2=${{ steps.c_f2.outcome }} F3=${{ steps.c_f3.outcome }} F4=${{ steps.c_f4.outcome }} F4u=${{ steps.c_f4u.outcome }} F5=${{ steps.c_f5.outcome }} F5u=${{ steps.c_f5u.outcome }} F6=${{ steps.c_f6.outcome }} F7=${{ steps.c_f7.outcome }} F8=${{ steps.c_f8.outcome }} F9=${{ steps.c_f9.outcome }} F9b=${{ steps.c_f9b.outcome }} F10-268=${{ steps.c_f10_268.outcome }} F10-64=${{ steps.c_f10_64.outcome }} F11=${{ steps.c_f11.outcome }} F12-B=${{ steps.c_f12_b.outcome }} F12-W=${{ steps.c_f12_w.outcome }} F13=${{ steps.c_f13.outcome }} F14p=${{ steps.c_f14p.outcome }}
+      # Each job's outcome (RETURNED, REFUSED, ...) from its own record, judged against the kit's expect.json by the run verdict
+      # (--outcomes). The large battery outputs go only into the words archives.
+      - name: Job outcomes and timing (firstblind/g3/g3_outcomes.py)
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
+        run: |
+          mkdir -p results/session/timing
+          touch results/session/timing/clean.tsv results/session/timing/probed.tsv
+          cat results/session/timing/clean.tsv results/session/timing/probed.tsv
+          tree=results/session/pair/clean_run
+          [ -d "$tree" ] || tree=results/g3
+          python3 -I -B firstblind/g3/g3_outcomes.py "$G3_KIT" "$tree" results/session --registered firstblind/g3/TIMING_OUTCOMES.json
+          (cd "$tree" 2>/dev/null && find . -type f -printf '%s\t%P\n' | LC_ALL=C sort -k2) > results/session/timing/outputs.tsv || true
+      - name: Upload (gate, pair and timing records; not the battery outputs)
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: g3session-${{ matrix.os }}-${{ matrix.draw }}
+          path: |
+            results/session/*.txt
+            results/session/gate/
+            results/session/pair/
+            results/session/timing/
+            !results/session/pair/clean_run/
+      - name: Draw record (the CPU refusal, or the gate's and the pair gate's verdicts, kit.txt and the words manifest)
+        if: ${{ always() && steps.cpu.outputs.approved != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: draw-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}
+          path: |
+            results/session/cpu.txt
+            results/session/refused.txt
+            results/session/kit.txt
+            results/session/disk.txt
+            results/session/inputs_sha256.txt
+            results/session/gate/gate_open.txt
+            results/session/gate/gate_close.txt
+            results/session/pair/pair_verdict.txt
+            results/session/pair/side_effects.txt
+            results/session/words/manifest.tsv
+            results/session/timing/clean.tsv
+            results/session/timing/probed.tsv
+            results/session/timing/outputs.tsv
+            results/session/timing/outcomes.tsv
+            results/session/timing/steps.tsv
+          if-no-files-found: error
+      - name: "Words archive 1 (the clean run's words, part 1 of the pack)"
+        if: ${{ always() && steps.pack.outcome == 'success' && fromJSON(steps.pack.outputs.parts) >= 1 }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: words-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}-1
+          path: ${{ runner.temp }}/words/part-1/
+          if-no-files-found: error
+          retention-days: 90
+      - name: "Words archive 2 (the clean run's words, part 2 of the pack)"
+        if: ${{ always() && steps.pack.outcome == 'success' && fromJSON(steps.pack.outputs.parts) >= 2 }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: words-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}-2
+          path: ${{ runner.temp }}/words/part-2/
+          if-no-files-found: error
+          retention-days: 90
+      - name: "Words archive 3 (the clean run's words, part 3 of the pack)"
+        if: ${{ always() && steps.pack.outcome == 'success' && fromJSON(steps.pack.outputs.parts) >= 3 }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: words-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}-3
+          path: ${{ runner.temp }}/words/part-3/
+          if-no-files-found: error
+          retention-days: 90
+      - name: "Words archive 4 (the clean run's words, part 4 of the pack)"
+        if: ${{ always() && steps.pack.outcome == 'success' && fromJSON(steps.pack.outputs.parts) >= 4 }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: words-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}-4
+          path: ${{ runner.temp }}/words/part-4/
+          if-no-files-found: error
+          retention-days: 90
+      - name: "Words archive 5 (the clean run's words, part 5 of the pack)"
+        if: ${{ always() && steps.pack.outcome == 'success' && fromJSON(steps.pack.outputs.parts) >= 5 }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: words-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}-5
+          path: ${{ runner.temp }}/words/part-5/
+          if-no-files-found: error
+          retention-days: 90
+      - name: "Words archive 6 (the clean run's words, part 6 of the pack)"
+        if: ${{ always() && steps.pack.outcome == 'success' && fromJSON(steps.pack.outputs.parts) >= 6 }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: words-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}-6
+          path: ${{ runner.temp }}/words/part-6/
+          if-no-files-found: error
+          retention-days: 90
+      - name: "Words archive 7 (the clean run's words, part 7 of the pack)"
+        if: ${{ always() && steps.pack.outcome == 'success' && fromJSON(steps.pack.outputs.parts) >= 7 }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: words-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}-7
+          path: ${{ runner.temp }}/words/part-7/
+          if-no-files-found: error
+          retention-days: 90
+      - name: "Words archive 8 (the clean run's words, part 8 of the pack)"
+        if: ${{ always() && steps.pack.outcome == 'success' && fromJSON(steps.pack.outputs.parts) >= 8 }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: words-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}-8
+          path: ${{ runner.temp }}/words/part-8/
+          if-no-files-found: error
+          retention-days: 90
+      - name: "Words archive 9 (the clean run's words, part 9 of the pack)"
+        if: ${{ always() && steps.pack.outcome == 'success' && fromJSON(steps.pack.outputs.parts) >= 9 }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: words-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}-9
+          path: ${{ runner.temp }}/words/part-9/
+          if-no-files-found: error
+          retention-days: 90
+  # The run's verdict here (gate/run_verdict.py, shared with ref-g3-timing.yml): every approved draw must close the gate
+  # GRAPH_GATE_PASS, pass the pair gate and meet its kit's expect.json, and every words archive must be within the bound.
+  # Archives are checked against the provider's SHA-256 digest before any record is read. Whether the words equal the
+  # frozen forecast is the private scorer's verdict, not this one.
+  verdict:
+    needs: [plan, reference]
+    if: ${{ always() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch this attempt's jobs, artifact listing and draw-record archives (this repository's own run API)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          v="$RUNNER_TEMP/verdict"
+          mkdir -p "$v/zips"
+          gh api --paginate "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | {name, conclusion} | tojson' > "$v/jobs.jsonl"
+          gh api --paginate "repos/$REPO/actions/runs/$RUN/artifacts?per_page=100" --jq '.artifacts[] | tojson' > "$v/artifacts.jsonl"
+          python3 -I gate/run_verdict.py fetch-list "$v/artifacts.jsonl" "$RUN" "$ATTEMPT" > "$v/fetch.txt"
+          while read -r id name; do
+            gh api "repos/$REPO/actions/artifacts/$id/zip" > "$v/zips/$name.zip"
+          done < "$v/fetch.txt"
+          cat "$v/jobs.jsonl" "$v/fetch.txt"
+      - id: sizes
+        name: Every words archive at most 1.5 GB, parts 1..K with no gap (firstblind/g3/words.py check-sizes)
+        run: python3 -I -B firstblind/g3/words.py check-sizes "$RUNNER_TEMP/verdict/artifacts.jsonl" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" | tee "$RUNNER_TEMP/verdict/sizes.txt"
+      - id: judge
+        name: Verdict (each archive's bytes checked against the provider's digest before its record is read)
+        if: ${{ always() }}
+        env:
+          REFERENCE_RESULT: ${{ needs.reference.result }}
+          TITLE: ${{ needs.plan.outputs.title }}
+        run: >-
+          python3 -I gate/run_verdict.py judge "$RUNNER_TEMP/verdict/jobs.jsonl" "$RUNNER_TEMP/verdict/artifacts.jsonl"
+          "$RUNNER_TEMP/verdict/zips" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$REFERENCE_RESULT"
+          "$TITLE" --require gate/gate_close.txt=GRAPH_GATE_PASS
+          --require pair/side_effects.txt=NO_OBSERVED_WORD_EFFECT --member pair/pair_verdict.txt
+          --member kit.txt --member disk.txt --member inputs_sha256.txt --member words/manifest.tsv
+          --member timing/clean.tsv --member timing/probed.tsv --member timing/outputs.tsv --member timing/steps.tsv
+          --outcomes timing/outcomes.tsv
+      # Evidence-vault hook: a small run summary only (the vault is evidence-vault's; it pulls the archives itself).
+      - name: Run summary for the evidence vault (kit, run, verdicts; no words)
+        if: ${{ always() }}
+        env:
+          KIND: ${{ needs.plan.outputs.kind }}
+          SEED: ${{ needs.plan.outputs.seed }}
+          MANIFEST: ${{ needs.plan.outputs.manifest }}
+          SIZES: ${{ steps.sizes.outcome }}
+          JUDGE: ${{ steps.judge.outcome }}
+        run: |
+          set -euo pipefail
+          v="$RUNNER_TEMP/verdict"
+          printf 'g3-firstblind-run\nkit\t%s\nseed\t%s\nmanifest\t%s\nrun\t%s\nattempt\t%s\nsha\t%s\nrun_verdict\t%s\nword_sizes\t%s\n' \
+            "$KIND" "$SEED" "$MANIFEST" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$JUDGE" "$SIZES" > "$v/summary.txt"
+          cat "$v/summary.txt"
+          mkdir -p "$v/hook"
+          cp "$v/summary.txt" "$v/sizes.txt" "$v/fetch.txt" "$v/hook/" 2>/dev/null || cp "$v/summary.txt" "$v/hook/"
+      - name: Upload the run summary (run-summary-a<attempt>)
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: run-summary-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verdict/hook/
+          if-no-files-found: error
+      - name: Both checks passed
+        if: ${{ always() }}
+        env:
+          SIZES: ${{ steps.sizes.outcome }}
+          JUDGE: ${{ steps.judge.outcome }}
+        run: '[ "$SIZES" = success ] && [ "$JUDGE" = success ]'

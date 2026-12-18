@@ -2,7 +2,7 @@ name: Gate self-test (no MATLAB)
 # Checks the gate itself on every pull request and push to main: the pins file, the vendored CPM gate files,
 # the CPU guard, the binary-pin enforcement, the probe and wrapper-target verdicts on fake libraries, the CPM
 # wrapper-target suite, the shape of every workflow, the G2 input generator and the G2 firstblind tools
-# (firstblind/g2), and the MEX symbol check that battery B runs before any part (tools/mex_symcheck.py). It never installs or runs MATLAB.
+# (firstblind/g2), the G3 firstblind and timing-smoke tools (firstblind/g3, firstblind/g3-timing), and the MEX symbol check that battery B runs before any part (tools/mex_symcheck.py). It never installs or runs MATLAB.
 on:
   pull_request:
   push:
@@ -40,6 +40,17 @@ jobs:
         run: python3 -I -B firstblind/g3/test_make_input.py -v
       - name: G3 driver static self-test (drivers/g3, the arm E wrappers, H6 cores; no MATLAB, nothing executed)
         run: python3 -I -B tools/check_g3_static.py
+      - name: G3 firstblind and timing smoke (words, outcomes, workflow shape; the committed timing manifest is what its seed generates)
+        run: |
+          set -euo pipefail
+          python3 -I -B firstblind/g3/test_words.py -v
+          python3 -I -B firstblind/g3/test_g3_outcomes.py -v > /dev/null
+          python3 -I -B firstblind/g3/test_workflow.py -v
+          kit="$RUNNER_TEMP/g3-timing-kit"
+          python3 -I -B firstblind/g3/make_input.py --seed "$(cat firstblind/g3-timing/SEED)" --profile timing --label TIMING_SEED --out "$kit"
+          cmp firstblind/g3-timing/MANIFEST.txt "$kit/MANIFEST.txt"
+          python3 -I -B firstblind/g3/words.py check-parts "$kit" timing
+          rm -rf "${RUNNER_TEMP:?}/g3-timing-kit"
       - name: G2 timing smoke kit (committed manifest = what the committed seed generates; workflow steps = g2_step.m)
         run: python3 -I -B firstblind/g2-timing/test_timing_kit.py -v
       - name: G2 firstblind (words, outcomes, workflow shape; the committed SMOKE digest is what its seed generates)
