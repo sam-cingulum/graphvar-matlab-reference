@@ -972,12 +972,32 @@ jobs:
           set -euo pipefail
           v="$RUNNER_TEMP/verdict"
           mkdir -p "$v/zips"
-          gh api --paginate "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
-            --jq '.jobs[] | {name, conclusion} | tojson' > "$v/jobs.jsonl"
-          gh api --paginate "repos/$REPO/actions/runs/$RUN/artifacts?per_page=100" --jq '.artifacts[] | tojson' > "$v/artifacts.jsonl"
+          # Every API call is tried 3 times, 10 s and then 30 s apart (a 504 killed this step in run 50442457964). A try writes to
+          # "$dest.part" and the file moves to its name only if gh succeeded, so a failed try never leaves partial content. The call is
+          # the same on every try: a retry never changes what is judged.
+          fetch_retry() {
+            local dest="$1" delay
+            shift
+            for delay in 10 30 0; do
+              if "$@" > "$dest.part" < /dev/null; then
+                mv -f "$dest.part" "$dest"
+                return 0
+              fi
+              rm -f "$dest.part"
+              if [ "$delay" -gt 0 ]; then
+                echo "fetch_retry: $* failed; trying again in ${delay} s" >&2
+                sleep "$delay"
+              fi
+            done
+            echo "fetch_retry: $* failed 3 times" >&2
+            return 1
+          }
+          fetch_retry "$v/jobs.jsonl" gh api --paginate "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | {name, conclusion} | tojson'
+          fetch_retry "$v/artifacts.jsonl" gh api --paginate "repos/$REPO/actions/runs/$RUN/artifacts?per_page=100" --jq '.artifacts[] | tojson'
           python3 -I gate/run_verdict.py fetch-list "$v/artifacts.jsonl" "$RUN" "$ATTEMPT" > "$v/fetch.txt"
           while read -r id name; do
-            gh api "repos/$REPO/actions/artifacts/$id/zip" > "$v/zips/$name.zip"
+            fetch_retry "$v/zips/$name.zip" gh api "repos/$REPO/actions/artifacts/$id/zip"
           done < "$v/fetch.txt"
           cat "$v/jobs.jsonl" "$v/fetch.txt"
       - name: Verdict (each archive's bytes checked against the provider's digest before its record is read)

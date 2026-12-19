@@ -1,0 +1,696 @@
+{
+ "F10-D64-sd-normB": {
+  "class": "finish",
+  "k": 20,
+  "k_prime": 0
+ },
+ "F10-D64-sd-normW": {
+  "class": "finish",
+  "k": 20,
+  "k_prime": 0
+ },
+ "F10-D64-var-normB": {
+  "class": "finish",
+  "k": 20,
+  "k_prime": 0
+ },
+ "F10-D64-var-normW": {
+  "class": "finish",
+  "k": 20,
+  "k_prime": 0
+ },
+ "F12-B-C1": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-C16": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-C17": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-C18": {
+  "class": "prefix",
+  "dialog": "Normalization Error",
+  "k": 9,
+  "k_prime": 0
+ },
+ "F12-B-C19": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-C2": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 24
+ },
+ "F12-B-C3": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-C4": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 24
+ },
+ "F12-B-I1": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-I2": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-I3": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-I4": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-I5": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-I6": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-I7": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-I8": {
+  "class": "prefix",
+  "dialog": "Normalization Error",
+  "k": 9,
+  "k_prime": 0
+ },
+ "F12-B-I9": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M01": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M02": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M03": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M04": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M05": {
+  "class": "prefix",
+  "dialog": "Normalization Error",
+  "k": 9,
+  "k_prime": 0
+ },
+ "F12-B-M06": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M07": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M08": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M09": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M10": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M11": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M12": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M120": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M13": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M14": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M15": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M16": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M17": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M18": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M19": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M20": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M21": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M22": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M23": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M24": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M25": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M26": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M27": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M28": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M29": {
+  "class": "prefix",
+  "dialog": "Normalization Error",
+  "k": 9,
+  "k_prime": 0
+ },
+ "F12-B-M30": {
+  "class": "prefix",
+  "dialog": "Normalization Error",
+  "k": 9,
+  "k_prime": 0
+ },
+ "F12-B-M31": {
+  "class": "prefix",
+  "dialog": "Normalization Error",
+  "k": 9,
+  "k_prime": 0
+ },
+ "F12-B-M32": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M33": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M62": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M63": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M64": {
+  "class": "prefix",
+  "dialog": "Normalization Error",
+  "k": 9,
+  "k_prime": 0
+ },
+ "F12-B-M75": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-B-M76": {
+  "class": "prefix",
+  "dialog": "Normalization Error",
+  "k": 9,
+  "k_prime": 0
+ },
+ "F12-B-SWP": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 24
+ },
+ "F12-W-C1": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-C10": {
+  "class": "prefix",
+  "dialog": "Normalization Error",
+  "k": 9,
+  "k_prime": 12
+ },
+ "F12-W-C11": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 24
+ },
+ "F12-W-C12": {
+  "class": "prefix",
+  "dialog": "Normalization Error",
+  "k": 9,
+  "k_prime": 12
+ },
+ "F12-W-C13": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 24
+ },
+ "F12-W-C14": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-C15": {
+  "class": "prefix",
+  "dialog": "Normalization Error",
+  "k": 9,
+  "k_prime": 0
+ },
+ "F12-W-C16": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-C17": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-C18": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-C19": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-C2": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 24
+ },
+ "F12-W-C3": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-C4": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 24
+ },
+ "F12-W-C6": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 24
+ },
+ "F12-W-C7": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 24
+ },
+ "F12-W-C8": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 24
+ },
+ "F12-W-C9": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 24
+ },
+ "F12-W-I1": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-I7": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-I8": {
+  "class": "prefix",
+  "dialog": "Normalization Error",
+  "k": 9,
+  "k_prime": 0
+ },
+ "F12-W-I9": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M34": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M35": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M36": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M37": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M38": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M39": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M40": {
+  "class": "prefix",
+  "dialog": "Normalization Error",
+  "k": 9,
+  "k_prime": 0
+ },
+ "F12-W-M41": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M42": {
+  "class": "prefix",
+  "dialog": "Normalization Error",
+  "k": 9,
+  "k_prime": 0
+ },
+ "F12-W-M43": {
+  "class": "prefix",
+  "dialog": "Normalization Error",
+  "k": 9,
+  "k_prime": 0
+ },
+ "F12-W-M44": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M45": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M46": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M47": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M48": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M49": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M50": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M51": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M52": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M53": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M54": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M55": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M56": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M57": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M58": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M59": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M60": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M61": {
+  "class": "prefix",
+  "dialog": "Normalization Error",
+  "k": 9,
+  "k_prime": 0
+ },
+ "F12-W-M65": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M66": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M67": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M68": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M69": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M70": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M71": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M72": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M73": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M74": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 0
+ },
+ "F12-W-M77": {
+  "class": "prefix",
+  "dialog": "Normalization Error",
+  "k": 9,
+  "k_prime": 0
+ },
+ "F12-W-SWP": {
+  "class": "finish",
+  "k": 18,
+  "k_prime": 24
+ },
+ "F13-B": {
+  "class": "prefix",
+  "dialog": "Normalization Error",
+  "k": 6,
+  "k_prime": 9
+ },
+ "F13-BW-B": {
+  "class": "prefix",
+  "dialog": "Normalization Error",
+  "k": 6,
+  "k_prime": 0
+ },
+ "F13-BW-W": {
+  "class": "prefix",
+  "dialog": "Normalization Error",
+  "k": 12,
+  "k_prime": 18
+ },
+ "F13-M14": {
+  "class": "prefix",
+  "dialog": "Normalization Error",
+  "k": 6,
+  "k_prime": 0
+ },
+ "F13-W": {
+  "class": "prefix",
+  "dialog": "Normalization Error",
+  "k": 6,
+  "k_prime": 72
+ },
+ "F14p-row18": {
+  "class": "prefix",
+  "dialog": "Found negative Values",
+  "k": 0,
+  "k_prime": 0
+ },
+ "F14p-row22": {
+  "class": "prefix",
+  "dialog": "Found negative Values",
+  "k": 0,
+  "k_prime": 0
+ },
+ "F14p-row26": {
+  "class": "prefix",
+  "dialog": "Found negative Values",
+  "identifier": "MATLAB:badsubscript",
+  "k": 0,
+  "k_prime": 0
+ },
+ "F14p-row37": {
+  "class": "prefix",
+  "dialog": "Found negative Values",
+  "identifier": "MATLAB:math:mustBeReal",
+  "k": 0,
+  "k_prime": 1
+ },
+ "F14p-row49": {
+  "class": "prefix",
+  "dialog": "Found negative Values",
+  "k": 0,
+  "k_prime": 0
+ }
+}

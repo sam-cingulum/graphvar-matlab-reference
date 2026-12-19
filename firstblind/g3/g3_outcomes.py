@@ -664,6 +664,12 @@ def register(kit, plan_path, observed_files):
     return {"outcomes": text, "run": run_doc}, []
 
 
+def registered_texts(doc):
+    """(the text of TIMING_OUTCOMES.json, the text of TIMING_RUN.json) of what register returned: the exact bytes it writes (and that
+    g3_rederive.py compares with the committed files)."""
+    return doc["outcomes"], json.dumps(doc["run"], indent=1, sort_keys=True) + "\n"
+
+
 def main(argv):
     try:
         if argv[:1] == ["check"] and len(argv) in (2, 4) and (len(argv) == 2 or argv[2] == "--registered"):
@@ -694,8 +700,9 @@ def main(argv):
                 print(f"g3_outcomes: not registering: {len(problems)} problem(s); {argv[3]} not written", file=sys.stderr)
                 return 1
             out = pathlib.Path(argv[3])
-            out.write_text(doc["outcomes"])
-            out.with_name(RUN_FILE).write_text(json.dumps(doc["run"], indent=1, sort_keys=True) + "\n")
+            outcomes_text, run_text = registered_texts(doc)
+            out.write_text(outcomes_text)
+            out.with_name(RUN_FILE).write_text(run_text)
             print(f"g3_outcomes: registered {len(json.loads(doc['outcomes']))} job(s) from {len(doc['run']['draws'])} approved "
                   f"draw(s) of run {doc['run']['run']} into {out} and {out.with_name(RUN_FILE)}")
             return 0
