@@ -1,10 +1,15 @@
 """Shape of .github/workflows/ref-g3-firstblind.yml and ref-g3-timing.yml against drivers/g3/g3_step.m, words.py and the private
 scorer's contract (cingulum-cpm tests/parity/g3_graph_firstblind/score_run.py). Python 3 stdlib; python3 -I -B
 firstblind/g3/test_workflow.py"""
+import json
 import math
+import os
 import pathlib
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -314,6 +319,162 @@ class TimingShape(Both):
         members = {"cpu.txt", "refused.txt", "gate/gate_open.txt", "gate/gate_close.txt", "pair/pair_verdict.txt", "pair/side_effects.txt"}
         self.assertEqual(set(g3_outcomes.TIMING_MEMBERS), {m[len("results/session/"):] for m in re.findall(r"results/session/[a-z_/]+\.(?:txt|tsv)", record)})
         self.assertNotIn("words/manifest.tsv", record)
+
+
+FETCH_STEP = "      - name: Fetch this attempt's jobs, artifact listing and draw-record archives"
+
+
+def run_block(text, marker):
+    """The `run: |` script of the step that starts with `marker`, de-indented as YAML would."""
+    start = text.index(marker)
+    start = text.index("        run: |\n", start) + len("        run: |\n")
+    lines = []
+    for line in text[start:].split("\n"):
+        if line.strip() and not line.startswith("          "):
+            break
+        lines.append(line[10:])
+    return "\n".join(lines).rstrip() + "\n"
+
+
+STUB_GH = r"""#!/bin/bash
+# a stand-in for gh: one answer per API path, a scripted failure (partial output, then exit 1) for the first N tries of a path
+url=""
+for a in "$@"; do case "$a" in repos/*) url="$a";; esac; done
+echo "$url" >> "$STUB/calls"
+n=$(grep -c -x -F -e "$url" "$STUB/calls")
+if [ -f "$STUB/fails" ]; then
+  while read -r pattern count; do
+    case "$url" in *"$pattern"*) if [ "$n" -le "$count" ]; then echo "PARTIAL"; echo "gh: HTTP 504" >&2; exit 1; fi;; esac
+  done < "$STUB/fails"
+fi
+case "$url" in
+  */jobs\?*) cat "$STUB/jobs.jsonl";;
+  */artifacts\?*) cat "$STUB/artifacts.jsonl";;
+  */artifacts/*/zip) id="${url#*/artifacts/}"; cat "$STUB/zip-${id%/zip}";;
+  *) echo "unexpected $url" >&2; exit 9;;
+esac
+"""
+STUB_SLEEP = """#!/bin/bash
+echo "$1" >> "$STUB/sleeps"
+"""
+
+
+class VerdictFetchRetry(unittest.TestCase):
+    """The verdict job's fetch step of ref-g3-timing.yml and ref-g3-firstblind.yml, run as written against a stand-in gh: each API call
+    is tried 3 times with pauses of 10 s and 30 s, a failed try leaves no partial file, and the retry asks for the same thing.
+    (Run 50442457964's verdict job died on one HTTP 504 in this step; its draws had all succeeded.)"""
+
+    def setUp(self):
+        base = pathlib.Path(os.environ.get("TMPDIR") or HERE)
+        self.dir = pathlib.Path(tempfile.mkdtemp(dir=base))
+        self.stub, self.temp = self.dir / "stub", self.dir / "runner"
+        self.stub.mkdir()
+        self.temp.mkdir()
+        bin_ = self.dir / "bin"
+        bin_.mkdir()
+        for name, text in (("gh", STUB_GH), ("sleep", STUB_SLEEP)):
+            (bin_ / name).write_text(text)
+            (bin_ / name).chmod(0o755)
+        self.bin = bin_
+        (self.stub / "jobs.jsonl").write_text('{"conclusion":"success","name":"reference (ubuntu-22.04, 1)"}\n')
+        arts = [{"id": 11, "name": "draw-ubuntu-22.04-1-a1", "workflow_run": {"id": 5}},
+                {"id": 12, "name": "draw-ubuntu-24.04-2-a1", "workflow_run": {"id": 5}},
+                {"id": 13, "name": "draw-ubuntu-22.04-3-a2", "workflow_run": {"id": 5}},      # another attempt: never fetched
+                {"id": 14, "name": "records-ubuntu-22.04-1", "workflow_run": {"id": 5}}]
+        (self.stub / "artifacts.jsonl").write_text("".join(json.dumps(a) + "\n" for a in arts))
+        (self.stub / "zip-11").write_bytes(b"PK-eleven\x00\xff")
+        (self.stub / "zip-12").write_bytes(b"PK-twelve\x00\xfe")
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def fresh(self):
+        self.tearDown()
+        self.setUp()
+
+    def run_step(self, text, fails=()):
+        if fails:
+            (self.stub / "fails").write_text("".join(f"{p} {n}\n" for p, n in fails))
+        env = dict(os.environ, PATH=f"{self.bin}:/usr/bin:/bin", STUB=str(self.stub), RUNNER_TEMP=str(self.temp), GH_TOKEN="x",
+                   REPO="o/r", RUN="5", ATTEMPT="1")
+        script = run_block(text, FETCH_STEP)
+        return subprocess.run(["bash", "-e", "-c", script], cwd=REPO, env=env, capture_output=True, text=True)
+
+    def read(self, name):
+        path = self.stub / name
+        return path.read_text().split() if path.exists() else []
+
+    def verdict_dir(self):
+        return self.temp / "verdict"
+
+    def test_the_two_workflows_have_the_same_step(self):
+        self.assertEqual(run_block(TIMING, FETCH_STEP), run_block(FIRSTBLIND, FETCH_STEP))
+        for text in (TIMING, FIRSTBLIND):
+            block = run_block(text, FETCH_STEP)
+            self.assertEqual(len(re.findall(r"\bgh api\b", block)), 3)
+            self.assertEqual(len(re.findall(r"\bfetch_retry \"\$v/", block)), 3)      # the three calls, and no gh call outside it
+            self.assertIn("for delay in 10 30 0; do", block)                          # 3 tries, 10 s and 30 s apart
+            self.assertIn('mv -f "$dest.part" "$dest"', block)                        # moved into place only on success
+
+    def test_a_clean_fetch_makes_each_call_once_and_never_sleeps(self):
+        for text in (TIMING, FIRSTBLIND):
+            self.fresh()
+            r = self.run_step(text)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            v = self.verdict_dir()
+            self.assertEqual((v / "jobs.jsonl").read_bytes(), (self.stub / "jobs.jsonl").read_bytes())
+            self.assertEqual((v / "zips" / "draw-ubuntu-22.04-1-a1.zip").read_bytes(), b"PK-eleven\x00\xff")
+            self.assertEqual((v / "zips" / "draw-ubuntu-24.04-2-a1.zip").read_bytes(), b"PK-twelve\x00\xfe")
+            self.assertEqual(sorted(p.name for p in (v / "zips").iterdir()), ["draw-ubuntu-22.04-1-a1.zip", "draw-ubuntu-24.04-2-a1.zip"])
+            self.assertEqual(self.read("sleeps"), [])
+            self.assertEqual(len(self.read("calls")), 4)
+            self.assertEqual(sorted(p.name for p in v.iterdir()), ["artifacts.jsonl", "fetch.txt", "jobs.jsonl", "zips"])
+
+    def test_each_call_is_retried_after_10_s_and_then_30_s_and_the_result_is_the_same(self):
+        self.run_step(TIMING)
+        clean = {p.relative_to(self.verdict_dir()): p.read_bytes() for p in self.verdict_dir().rglob("*") if p.is_file()}
+        for text in (TIMING, FIRSTBLIND):
+            for pattern in ("/jobs?", "/artifacts?", "/artifacts/11/zip", "/artifacts/12/zip"):
+                for fails, sleeps in ((1, ["10"]), (2, ["10", "30"])):
+                    self.fresh()
+                    r = self.run_step(text, [(pattern, fails)])
+                    where = (pattern, fails)
+                    self.assertEqual(r.returncode, 0, (where, r.stderr))
+                    self.assertEqual(self.read("sleeps"), sleeps, where)
+                    got = {p.relative_to(self.verdict_dir()): p.read_bytes() for p in self.verdict_dir().rglob("*") if p.is_file()}
+                    self.assertEqual(got, clean, where)                                       # no partial content, no .part left over
+                    calls = self.read("calls")
+                    self.assertEqual(sum(1 for c in calls if pattern in c), fails + 1, where)
+                    self.assertEqual(len(set(calls)), 4, where)                              # the same four requests, none other
+
+    def test_three_failures_fail_the_step_and_leave_nothing_under_the_files_name(self):
+        for text in (TIMING, FIRSTBLIND):
+            for pattern, later in (("/jobs?", ("/artifacts?", "/zip")), ("/artifacts?", ("/zip",)), ("/artifacts/12/zip", ())):
+                self.fresh()
+                r = self.run_step(text, [(pattern, 3)])
+                self.assertNotEqual(r.returncode, 0, pattern)
+                self.assertEqual(self.read("sleeps"), ["10", "30"], pattern)                 # no pause after the last try
+                calls = self.read("calls")
+                self.assertEqual(sum(1 for c in calls if pattern in c), 3, pattern)
+                for call in calls:
+                    for l in later:
+                        self.assertNotIn(l, call, (pattern, call))                           # a failed fetch stops the step before the next
+                v = self.verdict_dir()
+                self.assertFalse(list(v.rglob("*.part")), pattern)
+                for p in v.rglob("*"):
+                    if p.is_file():
+                        self.assertNotIn(b"PARTIAL", p.read_bytes(), (pattern, p))
+                self.assertIn("failed 3 times", r.stderr)
+                self.assertFalse((v / "jobs.jsonl").exists() and pattern == "/jobs?")
+
+    def test_a_failed_try_never_replaces_a_good_file(self):
+        # the second archive fails 3 times: the first stays complete, the second does not exist
+        r = self.run_step(TIMING, [("/artifacts/12/zip", 3)])
+        self.assertNotEqual(r.returncode, 0)
+        zips = self.verdict_dir() / "zips"
+        self.assertEqual((zips / "draw-ubuntu-22.04-1-a1.zip").read_bytes(), b"PK-eleven\x00\xff")
+        self.assertFalse((zips / "draw-ubuntu-24.04-2-a1.zip").exists())
+        self.assertFalse(list(zips.glob("*.part")))
 
 
 if __name__ == "__main__":

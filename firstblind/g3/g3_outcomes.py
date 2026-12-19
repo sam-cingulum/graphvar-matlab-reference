@@ -52,7 +52,10 @@ What each job is expected to do comes from the kit's expect.json (and, for the p
                         otherwise RETURNED. A job without one: class finish RETURNED, class prefix with an identifier
                         REFUSED:<identifier>, and anything else (class open, a prefix without identifier) is an error. A job
                         missing from expect.json, a class that is not finish, prefix or open, or an identifier outside
-                        [A-Za-z0-9_.:-] is an error in every profile, never ANY.
+                        [A-Za-z0-9_.:-] is an error in every profile, never ANY. R29 (a job whose exclusions hold it: M76 or M77
+                        in it): an exact RETURNED, or an exact REFUSED:MATLAB:badsubscript, becomes RETURNED|REFUSED:MATLAB:badsubscript,
+                        which the run verdict passes for a RETURNED case and for a case REFUSED with exactly MATLAB:badsubscript
+                        (P2-11 section 8 ruling 3: value-dependent there, outside the claim), and nothing else. Only here.
   mode engine-only      no record at all (the driver skips it: no begin record and no job record)
   the timing profile's part fn: RETURNED for each call listed in the part's "calls"
   env and inj (g3_env.jsonl)  ANY for each record present; the scorer holds the ids and the proofs to the pinned list
@@ -193,10 +196,24 @@ def check_registered_entry(job_id, reg):
         raise OutcomeError(f"{job_id}: a registered identifier on class {reg['class']!r}")
 
 
-def expectation(job_id, expect, registered=None, exact=False):
-    """The table's expect value for a matlab job: RETURNED, ANY (not when exact) or REFUSED:<identifier>. Raises OutcomeError
-    for a job missing from expect.json, an unknown class, a bad identifier, a bad registered entry and (exact) a job with no
-    exact outcome."""
+R29_EITHER = "RETURNED|REFUSED:MATLAB:badsubscript"         # gate/run_verdict.py EITHER_R29: the token it accepts
+R29_IDENTIFIER = "MATLAB:badsubscript"
+
+
+def r29_widen(exact_expectation, exclusions):
+    """P2-11 section 8 ruling 3: a job whose kit exclusions hold R29 (M76 or M77 in it) has a value-dependent
+    MATLAB:badsubscript outside the claim. At the smoke and the holdout (exact) it accepts its exact RETURNED, or a
+    REFUSED:MATLAB:badsubscript, and nothing else. A job without R29, and an exact expectation other than RETURNED or
+    REFUSED:MATLAB:badsubscript (it would need a third accepted outcome), keeps the exact one."""
+    if "R29" in (exclusions or ()) and exact_expectation in ("RETURNED", "REFUSED:" + R29_IDENTIFIER):
+        return R29_EITHER
+    return exact_expectation
+
+
+def expectation(job_id, expect, registered=None, exact=False, exclusions=()):
+    """The table's expect value for a matlab job: RETURNED, ANY (not when exact), REFUSED:<identifier> or, when exact and the
+    job's exclusions hold R29, R29_EITHER (RETURNED|REFUSED:MATLAB:badsubscript). Raises OutcomeError for a job missing from
+    expect.json, an unknown class, a bad identifier, a bad registered entry and (exact) a job with no exact outcome."""
     ex = expect.get(job_id)
     if not isinstance(ex, dict):
         raise OutcomeError(f"{job_id}: not in expect.json")
@@ -210,11 +227,11 @@ def expectation(job_id, expect, registered=None, exact=False):
         if job_id in (registered or {}):
             check_registered_entry(job_id, reg)
             rid = reg.get("identifier")
-            return "REFUSED:" + rid if rid else "RETURNED"
+            return r29_widen("REFUSED:" + rid if rid else "RETURNED", exclusions)
         if cls == "finish":
-            return "RETURNED"
+            return r29_widen("RETURNED", exclusions)
         if cls == "prefix" and ident:
-            return "REFUSED:" + ident
+            return r29_widen("REFUSED:" + ident, exclusions)
         raise OutcomeError(f"{job_id}: class {cls}{'' if cls == 'open' else ' without an identifier'} has no registered outcome "
                            f"(TIMING_OUTCOMES.json); the kit smoke and the holdout have no ANY")
     if cls == "finish":
@@ -430,7 +447,7 @@ def kit_expectations(jobs_doc, expect, registered, exact):
     out = {}
     for j in jobs_doc["jobs"]:
         if job_mode(j) == "matlab":
-            out[j["id"]] = expectation(j["id"], expect, registered, exact)
+            out[j["id"]] = expectation(j["id"], expect, registered, exact, j.get("exclusions") or ())
     return out
 
 
@@ -618,6 +635,9 @@ def register(kit, plan_path, observed_files):
         for line in lines[1:]:
             f = line.split("\t")
             if len(f) == len(OBSERVED):
+                if f[1] in found:                      # the last row would silently win: never register on a table that says it twice
+                    problems.append(f"{label}: job {clean(f[1], 80)} is on two lines of observed.tsv")
+                    continue
                 found[f[1]] = f
         for job in targets:
             f = found.get(job)
@@ -664,6 +684,12 @@ def register(kit, plan_path, observed_files):
     return {"outcomes": text, "run": run_doc}, []
 
 
+def registered_texts(doc):
+    """(the text of TIMING_OUTCOMES.json, the text of TIMING_RUN.json) of what register returned: the exact bytes it writes (and that
+    g3_rederive.py compares with the committed files)."""
+    return doc["outcomes"], json.dumps(doc["run"], indent=1, sort_keys=True) + "\n"
+
+
 def main(argv):
     try:
         if argv[:1] == ["check"] and len(argv) in (2, 4) and (len(argv) == 2 or argv[2] == "--registered"):
@@ -694,8 +720,9 @@ def main(argv):
                 print(f"g3_outcomes: not registering: {len(problems)} problem(s); {argv[3]} not written", file=sys.stderr)
                 return 1
             out = pathlib.Path(argv[3])
-            out.write_text(doc["outcomes"])
-            out.with_name(RUN_FILE).write_text(json.dumps(doc["run"], indent=1, sort_keys=True) + "\n")
+            outcomes_text, run_text = registered_texts(doc)
+            out.write_text(outcomes_text)
+            out.with_name(RUN_FILE).write_text(run_text)
             print(f"g3_outcomes: registered {len(json.loads(doc['outcomes']))} job(s) from {len(doc['run']['draws'])} approved "
                   f"draw(s) of run {doc['run']['run']} into {out} and {out.with_name(RUN_FILE)}")
             return 0

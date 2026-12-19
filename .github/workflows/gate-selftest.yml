@@ -51,6 +51,7 @@ jobs:
           set -euo pipefail
           python3 -I -B firstblind/g3/test_words.py -v
           python3 -I -B firstblind/g3/test_g3_outcomes.py -v > /dev/null
+          python3 -I -B firstblind/g3/test_g3_rederive.py -v
           python3 -I -B firstblind/g3/test_workflow.py -v
           kit="$RUNNER_TEMP/g3-timing-kit"
           python3 -I -B firstblind/g3/make_input.py --seed "$(cat firstblind/g3-timing/SEED)" --profile timing --label TIMING_SEED --out "$kit"
