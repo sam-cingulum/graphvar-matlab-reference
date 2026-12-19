@@ -1331,6 +1331,58 @@ class PairedWorkflowTest(unittest.TestCase):
         self.assertEqual(code(clean).count("battery();"), 1)
 
 
+class ProbedSessionPathTest(unittest.TestCase):
+    """graph_session_probed.m, read as text (no MATLAB runs here, so the behaviour is checked statically only): the battery
+    runs on the path the clean run's battery sees. Smoke 3 of G3 (run 50397289242) refused every draw because the probed
+    run's g3-env0 record listed the vendor and probe folders that the clean run's did not."""
+    CODE = "\n".join(line.split("%", 1)[0] for line in
+                      (GATE / "session" / "graph_session_probed.m").read_text().splitlines())
+
+    def at(self, needle, start=0):
+        found = self.CODE.find(needle, start)
+        self.assertGreaterEqual(found, 0, needle)
+        return found
+
+    def test_the_path_at_entry_is_recorded_before_any_addpath(self):
+        entry = self.at("entry_path=path;")
+        self.assertLess(entry, self.at("addpath("))
+        self.assertLess(entry, self.at("graph_session_entry("))
+        self.assertEqual(self.CODE.count("entry_path=path"), 1)
+
+    def test_vendor_and_probe_folders_are_off_the_path_for_the_battery_and_the_path_is_asserted_equal(self):
+        battery = self.at("battery();")
+        last_probe = self.at("wrapper_target(matlabroot,provider_before")
+        removed = [self.at("rmpath(probe_dir)", last_probe), self.at("rmpath(vendor)", last_probe)]
+        check = self.at("assert(strcmp(path,entry_path), 'GRAPH:session:path'", last_probe)
+        self.assertLess(max(removed), check)
+        self.assertLess(check, battery)
+        between = self.CODE[check:battery]
+        for word in ("addpath", "rmpath", "path(", "restoredefaultpath", "cd("):
+            self.assertNotIn(word, between.replace("strcmp(path,entry_path)", ""), word)
+        self.assertEqual(self.CODE.count("battery();"), 1)
+
+    def test_both_folders_come_back_and_the_shadow_asserts_are_repeated_before_the_closing_probes(self):
+        battery = self.at("battery();")
+        closing = self.at("mkl_probe(matlabroot,fullfile(folder,'mkl_after", battery)
+        window = self.CODE[battery:closing]
+        self.assertEqual(window.count("addpath(vendor)"), 1)
+        self.assertEqual(window.count("addpath(probe_dir)"), 1)
+        back = max(window.index("addpath(vendor)"), window.index("addpath(probe_dir)"))
+        for name, where in (("effective_warmup", "vendor"), ("check_effective_mkl", "vendor"),
+                            ("mkl_probe", "probe_dir"), ("wrapper_target", "probe_dir")):
+            asserted = re.search(r"assert\(strcmp\(which\('" + name + r"'\),fullfile\(" + where + r",", window)
+            self.assertTrue(asserted, name)
+            self.assertGreater(asserted.start(), back, name)
+        for closing_call in ("effective_warmup(fullfile(folder,'warmup_after", "wrapper_target(matlabroot,provider_after"):
+            self.assertGreater(self.at(closing_call, battery), window.rindex("which('"), closing_call)
+
+    def test_the_probe_records_keep_their_names(self):
+        for name in ("warmup_before.bin", "mkl_before.tsv", "wrapper_before.tsv", "mkl_after.tsv", "wrapper_after.tsv",
+                     "warmup_after.bin", "session.json"):
+            self.assertIn(name, self.CODE)
+        self.assertIn("graph_session_receipt(folder,'probed')", self.CODE)
+
+
 class PairGateTest(unittest.TestCase):
     """gate/pair_gate.py on fabricated session records (no MATLAB): the full cycle, and each refusal."""
     HZ = os.sysconf("SC_CLK_TCK")
