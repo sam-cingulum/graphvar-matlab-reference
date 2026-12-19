@@ -4,7 +4,9 @@ function varargout = g3_record(cmd, varargin)
 %   g3_record('emit', out, outDir, rec)                appends one JSON line to out; an output array of more than 4,096 words goes to
 %                                                      outDir/blobs as big-endian binary64 (P2-10 section 8: words are big-endian binary64)
 %   s = g3_record('enc', outDir, v, caseId, fld)       a stored variable: class, size and words (a cell element by element, column-major)
-%   f = g3_record('collect', outDir, wd)               every file under wd/results/default/GraphVars: name, then every variable encoded
+%   f = g3_record('collect', outDir, wd, jobId)        every file under wd/results/default/GraphVars: name, then every variable encoded; a blob
+%                                                      of such a variable is named <jobId>__<file>__<variable>.bin (the job id is in every blob name)
+%   g3_record('blobs_reset')                           forget the blob names written so far (ref_g3 calls it once, before the part's first record)
 %   s = g3_record('errs', err)                         identifier, message (first 600 characters) and the top stack entry
 %   t = g3_record('clip', t, n)                        the first n characters
 %   t = g3_record('read', file)                        the text of a file, '' if absent
@@ -25,6 +27,8 @@ switch cmd
         varargout{1} = enc(varargin{:});
     case 'collect'
         varargout{1} = collect(varargin{:});
+    case 'blobs_reset'
+        seen_blob('reset', '');
     case 'errs'
         varargout{1} = errs(varargin{1});
     case 'clip'
@@ -61,6 +65,11 @@ v = double(v);
 if numel(v) > 4096
     if ~isfolder(fullfile(outDir, 'blobs')), mkdir(fullfile(outDir, 'blobs')); end
     name = sprintf('%s__%s.bin', regexprep(caseId, '[^A-Za-z0-9_-]', '_'), fld);
+    % Every blob name in a part's results tree is written once. A second write under the same name would overwrite the first job's
+    % words and leave two records pointing at one file (the kit smoke, 20 Dec: 64 items of F10-D268-var, F10-D268-sd and F6-random-268).
+    if seen_blob('add', name)
+        error('g3:record:blob_twice', 'the blob name %s is written twice in this run (case %s, field %s)', name, caseId, fld);
+    end
     fid = fopen(fullfile(outDir, 'blobs', name), 'w', 'ieee-be');
     fwrite(fid, v(:), 'double');
     fclose(fid);
@@ -69,6 +78,20 @@ elseif isempty(v)
     s = struct('size', size(v), 'hex', {{}});
 else
     s = struct('size', size(v), 'hex', {cellstr(num2hex(v(:)))'});
+end
+end
+
+function tf = seen_blob(cmd, name)
+% The blob names written in this MATLAB session since the last reset. 'add' returns true when NAME was already there (and then does not add it).
+persistent names
+if isempty(names), names = containers.Map('KeyType', 'char', 'ValueType', 'logical'); end
+tf = false;
+switch cmd
+    case 'reset'
+        names = containers.Map('KeyType', 'char', 'ValueType', 'logical');
+    case 'add'
+        tf = isKey(names, name);
+        if ~tf, names(name) = true; end
 end
 end
 
@@ -89,7 +112,9 @@ else
 end
 end
 
-function f = collect(outDir, wd)
+function f = collect(outDir, wd, jobId)
+% A stored variable's blob is named after the job as well as the file: the same GraphVars file name (an RES_ or GV_ name the
+% driver does not choose) turns up in several jobs of a run, and a blob named from the file alone was overwritten by the next job.
 d = dir(fullfile(wd, 'results', 'default', 'GraphVars', '*'));
 d = d(~[d.isdir]);
 [~, ord] = sort({d.name});
@@ -102,7 +127,7 @@ for k = 1:numel(d)
         fn = fieldnames(S);
         e.vars = fn';
         for j = 1:numel(fn)
-            e.(['v_' fn{j}]) = enc(outDir, S.(fn{j}), d(k).name, fn{j});
+            e.(['v_' fn{j}]) = enc(outDir, S.(fn{j}), [jobId '__' d(k).name], fn{j});
         end
     catch err
         e.error = errs(err);

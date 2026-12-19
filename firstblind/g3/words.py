@@ -56,6 +56,7 @@ import sys
 PART_BYTES = 1_400_000_000
 MAX_ARCHIVE = 1_500_000_000      # 1.5 GB per archive (lead ruling, 15 Dec)
 MAX_PARTS = 9
+BLOB_CASE_CHARS = re.compile(r"[^A-Za-z0-9_-]")    # g3_record.m enc_plain: regexprep(caseId, '[^A-Za-z0-9_-]', '_')
 WORDS_PATH = re.compile(r"g3_[A-Za-z0-9][A-Za-z0-9_-]*\.jsonl|blobs/[A-Za-z0-9_][A-Za-z0-9_.-]*\.bin")
 WORDS_ARCHIVE = re.compile(r"words-(ubuntu-[0-9]{2}\.[0-9]{2})-([1-9][0-9]{0,2})-a([1-9][0-9]*)-([1-9])")
 KINDS = ("holdout", "smoke")
@@ -153,7 +154,55 @@ def tree_files(results, kit=None):
         files.append((rel, p.stat().st_size, p))
     if not files:
         raise SystemExit("words.py: the results tree is empty")
+    check_blob_refs(results, files)
     return files
+
+
+def blob_refs(node):
+    """Every blob name a decoded record names, in document order ({"size": ..., "blob": "<name>"} anywhere in it)."""
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k == "blob" and isinstance(v, str):
+                yield v
+            else:
+                yield from blob_refs(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from blob_refs(v)
+
+
+def check_blob_refs(results, files):
+    """The blob names the records of a results tree carry (kit smoke, 20 Dec: g3_record collect() named a blob after the
+    stored file alone, so F10-D268-var, F10-D268-sd and F6-random-268 wrote 40 names in common and the last writer won; 64 items
+    of the first two or the last lost their MATLAB words). Refused: a name that does not begin with the record's own case (the job
+    id) and "__", a name two records (or one record twice) carry, and a name whose file is not in the tree. A record that
+    names no blob (nearly all) is not parsed."""
+    present = {rel for rel, _, _ in files}
+    seen = {}
+    for rel, _, p in files:
+        if not rel.startswith("g3_"):
+            continue
+        with open(p, "r", encoding="utf-8") as f:
+            for n, line in enumerate(f, 1):
+                if '"blob"' not in line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except ValueError as exc:
+                    raise SystemExit(f"words.py: {rel} line {n} is not JSON: {exc}")
+                case = rec.get("case") if isinstance(rec, dict) else None
+                if not isinstance(case, str) or not case:
+                    raise SystemExit(f"words.py: {rel} line {n} names a blob and has no case")
+                stem = BLOB_CASE_CHARS.sub("_", case) + "__"
+                for name in blob_refs(rec):
+                    where = f"{rel} line {n} (case {case})"
+                    if not name.startswith(stem):
+                        raise SystemExit(f"words.py: {where}: blob {name} does not begin with the case {stem!r}")
+                    if name in seen:
+                        raise SystemExit(f"words.py: {where}: blob {name} is already named by {seen[name]}")
+                    if f"blobs/{name}" not in present:
+                        raise SystemExit(f"words.py: {where}: blob {name} is not in the tree")
+                    seen[name] = where
 
 
 MODES = ("matlab", "engine-only")

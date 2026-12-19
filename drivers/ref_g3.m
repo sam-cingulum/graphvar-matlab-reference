@@ -23,6 +23,7 @@ function ref_g3(bctDir, gvDir, kitDir, outDir, part, role)
 if nargin < 6, role = ''; end
 gvs = fullfile(gvDir, 'src');
 if ~isfolder(outDir), mkdir(outDir); end
+g3_record('blobs_reset');   % the blob names written in this part (a name written twice stops the run: g3:record:blob_twice)
 out = fullfile(outDir, ['g3_' part '.jsonl']);
 if isfile(out), delete(out); end
 warning('off', 'backtrace');
