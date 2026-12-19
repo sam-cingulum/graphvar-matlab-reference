@@ -321,6 +321,89 @@ class ExactOutcomeTests(unittest.TestCase):
         self.assertEqual(go.main([str(kit), str(self.dir / "r"), str(self.dir / "o")]), 2)
         self.assertEqual(go.main(["check", str(kit)]), 2)
 
+    def r29_kit(self):
+        """The profile g3's mini kit with R29 on A (finish), B (registered finish) and C (REFUSED:GV:x:y), none on D."""
+        kit = self.mini()
+        doc = json.loads((kit / "jobs.json").read_text())
+        for j in doc["jobs"]:
+            j["exclusions"] = ["R29"] if j["id"] in ("A", "B", "C") else []
+        (kit / "jobs.json").write_text(json.dumps(doc))
+        return kit
+
+    def verdict_bad(self, expect, outcome, identifier=""):
+        row = ("g3", "F1", "g3_F1.jsonl", "A", expect, outcome, 0, identifier, "")
+        text = "\n".join(["\t".join(go.HEADER), "\t".join(str(x) for x in row)]) + "\n"
+        return VERDICT.read_outcomes(text.encode())[1]
+
+    def test_an_r29_job_expects_its_exact_outcome_or_badsubscript_and_nothing_else(self):
+        """Lead ruling E3 / P2-11 section 8 ruling 3: M76 or M77 make a value-dependent MATLAB:badsubscript possible, outside the claim."""
+        self.assertEqual(go.R29_EITHER, VERDICT.EITHER_R29)
+        self.assertEqual(go.R29_IDENTIFIER, VERDICT.EITHER_R29_IDENTIFIER)
+        kit = self.r29_kit()
+        reg_file = self.registered({"B": {"class": "finish"}, "D": {"class": "prefix", "dialog": "Found negative Values"}})
+        jobs_doc, expect, reg, exact = go.load_kit(kit, reg_file)
+        got = go.kit_expectations(jobs_doc, expect, reg, exact)
+        self.assertEqual(got, {"A": go.R29_EITHER, "B": go.R29_EITHER, "C": "REFUSED:GV:x:y", "D": "RETURNED"})   # C keeps its own identifier
+        # a registered REFUSED:MATLAB:badsubscript (F14p-row26) also accepts a return
+        reg_file = self.registered({"B": {"class": "prefix", "identifier": "MATLAB:badsubscript"}, "D": {"class": "prefix", "dialog": "x"}})
+        jobs_doc, expect, reg, exact = go.load_kit(kit, reg_file)
+        self.assertEqual(go.kit_expectations(jobs_doc, expect, reg, exact)["B"], go.R29_EITHER)
+        # without R29 the same registered outcome stays exact; any other registered identifier on an R29 job stays exact
+        self.assertEqual(go.expectation("J", {"J": {"class": "finish"}}, {}, True, ()), "RETURNED")
+        self.assertEqual(go.expectation("J", {"J": {"class": "finish"}}, {}, True, ["R36", "SW-NaN"]), "RETURNED")
+        self.assertEqual(go.expectation("J", {"J": {"class": "open"}}, {"J": {"class": "prefix", "identifier": "MATLAB:badsubscript"}}, True, ()),
+                         "REFUSED:MATLAB:badsubscript")
+        self.assertEqual(go.expectation("J", {"J": {"class": "open"}}, {"J": {"class": "prefix", "identifier": "MATLAB:math:mustBeReal"}},
+                                        True, ["R29"]), "REFUSED:MATLAB:math:mustBeReal")
+        # the timing profile (not exact) never takes it
+        self.assertEqual(go.expectation("J", {"J": {"class": "finish"}}, {}, False, ["R29"]), "RETURNED")
+        self.assertEqual(go.expectation("J", {"J": {"class": "open"}}, {}, False, ["R29"]), "ANY")
+        tk = self.mini("timing", "tk")
+        jobs_doc, expect, reg, exact = go.load_kit(tk, None)
+        self.assertNotIn(go.R29_EITHER, go.kit_expectations(jobs_doc, expect, reg, exact).values())
+
+    def test_the_run_verdict_passes_an_r29_job_that_returned_or_refused_badsubscript_only(self):
+        E = VERDICT.EITHER_R29
+        self.assertEqual(self.verdict_bad(E, "RETURNED"), [])                                         # accepted
+        self.assertEqual(self.verdict_bad(E, "REFUSED", "MATLAB:badsubscript"), [])                    # refused with the ruled identifier
+        for outcome, ident in (("REFUSED", "MATLAB:x"), ("REFUSED", "MATLAB:badsubscript2"), ("REFUSED", ""), ("REFUSED", "GV:x:y"),
+                               ("EMPTY", ""), ("MISSING", ""), ("UNEXPECTED", ""), ("DUPLICATE", ""), ("UNREADABLE", "")):
+            bad = self.verdict_bad(E, outcome, ident)
+            self.assertEqual(len(bad), 1, (outcome, ident))                                           # another identifier or outcome fails
+        # the existing tokens judge exactly as before
+        self.assertEqual(self.verdict_bad("RETURNED", "RETURNED"), [])
+        self.assertEqual(len(self.verdict_bad("RETURNED", "REFUSED", "MATLAB:badsubscript")), 1)
+        self.assertEqual(self.verdict_bad("REFUSED:MATLAB:badsubscript", "REFUSED", "MATLAB:badsubscript"), [])
+        self.assertEqual(len(self.verdict_bad("REFUSED:MATLAB:badsubscript", "RETURNED")), 1)
+        self.assertEqual(self.verdict_bad("ANY", "REFUSED", "MATLAB:x"), [])
+        # no other combined token is a table value
+        for token in ("REFUSED:MATLAB:badsubscript|RETURNED", "RETURNED|REFUSED:MATLAB:x", "RETURNED|REFUSED:MATLAB:badsubscript|ANY",
+                      "RETURNED|ANY", "ANY|REFUSED:MATLAB:badsubscript"):
+            with self.assertRaises(VERDICT.VerdictError, msg=token):
+                self.verdict_bad(token, "RETURNED")
+
+    def test_an_r29_job_is_judged_end_to_end_by_the_kit_and_the_verdict(self):
+        kit = self.r29_kit()
+        reg_file = self.registered({"B": {"class": "finish"}, "D": {"class": "prefix", "dialog": "Found negative Values"}})
+        results = self.dir / "r29"
+        results.mkdir()
+
+        def judge(a, b, c, d):
+            recs = [rec("A", **{}), rec("B"), rec("C", error={"identifier": "GV:x:y", "message": "m"}), rec("D")]
+            for i, e in enumerate((a, b, c, d)):
+                if e is not None:
+                    recs[i] = rec("ABCD"[i], error={"identifier": e, "message": "m"})
+            (results / "g3_F1.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs))
+            rows = [r for r in go.run(kit, results, reg_file)[0] if r[1] == "F1"]                 # the part's rows (no env file here)
+            text = ("\t".join(go.HEADER) + "\n" + "\n".join("\t".join(str(x) for x in r) for r in rows) + "\n").encode()
+            return VERDICT.read_outcomes(text)[1]
+        self.assertEqual(judge(None, None, "GV:x:y", None), [])                                      # all return
+        self.assertEqual(judge("MATLAB:badsubscript", None, "GV:x:y", None), [])                    # A refuses with it: accepted
+        self.assertEqual(judge("MATLAB:badsubscript", "MATLAB:badsubscript", "GV:x:y", None), [])
+        self.assertEqual(len(judge("MATLAB:other", None, "GV:x:y", None)), 1)                        # another identifier: fails
+        self.assertEqual(len(judge(None, None, "GV:x:y", "MATLAB:badsubscript")), 1)                 # D has no R29: fails
+        self.assertEqual(len(judge(None, None, "MATLAB:badsubscript", None)), 1)                     # C keeps its own ruled identifier
+
     def test_a_registered_entry_that_is_empty_unknown_or_not_in_the_kit_raises(self):
         """GAP 5d nits: never RETURNED by default, never ignored."""
         kit = self.mini()
@@ -600,6 +683,23 @@ class ExactOutcomeTests(unittest.TestCase):
         refused(["macos/1=" + files[some[0]]], expect="is not <os>/<draw>", rc=2)
         refused(["ubuntu-22.04/1"], expect="is not <os>/<draw>=", rc=2)
         refused(self.register_args(files), plan_file=self.write_plan(plan_rows, "f.json", format="x"), expect="format", rc=2)
+
+    def test_registration_refuses_an_observed_tsv_with_a_duplicated_job_id(self):
+        kit = self.mini("timing")
+        out = self.dir / "TIMING_OUTCOMES.json"
+        rows = self.GOOD + [("B", "RETURNED", "", "[0,4]", "")]                                  # B twice: the last would have won
+        plan_rows, files = self.timing_run(rows=rows)
+        plan = self.write_plan(plan_rows)
+        result, problems = go.register(kit, plan, [(k, v) for k, v in files.items()])
+        self.assertIsNone(result)
+        self.assertTrue(any("job B is on two lines of observed.tsv" in p for p in problems), problems)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(go.main(["register", str(kit), str(plan), str(out)] + self.register_args(files)), 1)
+        self.assertIn("two lines of observed.tsv", err.getvalue())
+        self.assertFalse(out.exists())                                                            # nothing registered
+        plan_rows, files = self.timing_run()                                                      # the same job once registers
+        self.assertEqual(go.register(kit, self.write_plan(plan_rows, "ok.json"), [(k, v) for k, v in files.items()])[1], [])
 
     def test_registration_needs_every_draw_on_both_oses_to_agree(self):
         kit = self.mini("timing")

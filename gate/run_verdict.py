@@ -15,7 +15,8 @@ usage:
 it: a header, then one line per case: atlas, step, file, case, expect, outcome, words, identifier, message). The
 draw FAILS if the table is missing or malformed, or if any case's outcome is MISSING, UNEXPECTED, DUPLICATE or
 UNREADABLE, or is not RETURNED where the kit expects RETURNED, or is not REFUSED with exactly the identifier where
-the kit expects a ruled refusal (expect REFUSED:<identifier>). The summary counts the outcomes per atlas, step and
+the kit expects a ruled refusal (expect REFUSED:<identifier>). The one other expectation, RETURNED|REFUSED:MATLAB:badsubscript
+(G3 R29), passes a RETURNED case and a case REFUSED with exactly MATLAB:badsubscript, and nothing else. The summary counts the outcomes per atlas, step and
 file over all approved draws and lists the distinct refusals, so no refused case can pass as a timing.
 
 Each draw uploads a record `draw-<os>-<draw>-a<attempt>`: cpu.txt plus refused.txt (a refused CPU), or cpu.txt plus
@@ -54,6 +55,10 @@ OUTCOME_HEADER = "atlas\tstep\tfile\tcase\texpect\toutcome\twords\tidentifier\tm
 OUTCOMES = ("RETURNED", "REFUSED", "EMPTY", "UNREADABLE", "MISSING", "UNEXPECTED", "DUPLICATE")
 OUTCOME_FIELD = re.compile(r"[A-Za-z0-9_.:-]+")
 RULED_REFUSAL = re.compile(r"REFUSED:[A-Za-z0-9_.:-]+")   # a ruled refusal: must refuse with exactly this identifier
+# The one other expectation (G3 R29, P2-11 section 8 ruling 3): the job returns, or refuses with exactly MATLAB:badsubscript,
+# which is value-dependent there and outside the claim. Nothing else passes.
+EITHER_R29 = "RETURNED|REFUSED:MATLAB:badsubscript"
+EITHER_R29_IDENTIFIER = "MATLAB:badsubscript"
 
 
 class VerdictError(Exception):
@@ -138,12 +143,13 @@ def read_outcomes(data):
         atlas, step, file, case, expect, outcome, words, identifier, message = fields
         require(all(OUTCOME_FIELD.fullmatch(f) for f in (atlas, step, file)) and case.strip() == case != "",
                 f"line {number}: malformed names")
-        require((expect in ("RETURNED", "ANY", "-") or RULED_REFUSAL.fullmatch(expect)) and outcome in OUTCOMES
+        require((expect in ("RETURNED", "ANY", "-", EITHER_R29) or RULED_REFUSAL.fullmatch(expect)) and outcome in OUTCOMES
                 and re.fullmatch("[0-9]+", words), f"line {number}: malformed expect, outcome or words")
         rows.append((atlas, step, file, case, expect, outcome, identifier, message))
         ruled = expect.startswith("REFUSED:")
         if outcome in ("MISSING", "UNEXPECTED", "DUPLICATE", "UNREADABLE") or (expect == "RETURNED" and outcome != "RETURNED") \
-                or (ruled and (outcome != "REFUSED" or identifier != expect[len("REFUSED:"):])):
+                or (ruled and (outcome != "REFUSED" or identifier != expect[len("REFUSED:"):])) \
+                or (expect == EITHER_R29 and not (outcome == "RETURNED" or (outcome == "REFUSED" and identifier == EITHER_R29_IDENTIFIER))):
             why = f"{outcome}" + (f" {identifier}" if identifier else "") + (f": {message[:120]}" if message else "")
             bad.append(f"n{atlas} {step}/{file} {case} {why}")
     return rows, bad
@@ -160,7 +166,7 @@ def outcome_summary(tables):
         for atlas, step, file, case, expect, outcome, identifier, message in rows:
             counts[(atlas, step, file)][outcome] += 1
             if outcome == "REFUSED":
-                if expect.startswith("REFUSED:"):
+                if expect.startswith("REFUSED:") or expect == EITHER_R29:
                     key = (atlas, step, file, identifier, "ruled refusal")
                     examples.setdefault(key, message[:120])
                 else:

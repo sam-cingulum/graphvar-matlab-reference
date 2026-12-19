@@ -50,7 +50,9 @@ class FakeApi:
             if kind == "norecord":
                 continue
             members = ({"cpu.txt": b"CPU approved: AMD EPYC 7763 64-Core Processor\n", "gate/gate_close.txt": b"GRAPH_GATE_PASS\n",
-                        "timing/observed.tsv": self.observed} if kind == "approved"
+                        "timing/observed.tsv": self.observed} if kind in ("approved", "baddigest")
+                       else {"cpu.txt": b"CPU approved: AMD EPYC 7763 64-Core Processor\n", "gate/gate_close.txt": b"GRAPH_GATE_PASS\n"}
+                       if kind == "noobserved"           # an approved draw whose archive has no timing/observed.tsv
                        else {"cpu.txt": b"", "refused.txt": b"REFUSED\tx\tCPU rejected: Xeon\n"})
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w") as zf:
@@ -59,7 +61,8 @@ class FakeApi:
             raw = buf.getvalue()
             name = f"draw-{o}-{n}-a{ATTEMPT}"
             self.zips[1000 + i] = raw
-            self.arts.append({"id": 1000 + i, "name": name, "digest": "sha256:" + hashlib.sha256(raw).hexdigest(), "expired": False,
+            digest = hashlib.sha256(raw if kind != "baddigest" else raw + b"x").hexdigest()      # baddigest: the API's digest is not the bytes'
+            self.arts.append({"id": 1000 + i, "name": name, "digest": "sha256:" + digest, "expired": False,
                               "workflow_run": {"id": int(RUN), "head_sha": sha}})
         self.jobs.append({"name": "verdict", "conclusion": "failure"})
 
@@ -116,6 +119,11 @@ class RederiveTests(unittest.TestCase):
         work = self.dir / name
         return rd.rederive(RUN, ATTEMPT, api.fetch, registered, work, manifest_file=manifest, say=self.said.append,
                            kit_builder=builder or self.copy_kit, judge=judge or self.judge_ok)
+
+    def run_real_judge(self, api, registered, name):
+        """The same, with gate/run_verdict.py's own judge (run_rederive substitutes a stand-in that passes when none is given)."""
+        return rd.rederive(RUN, ATTEMPT, api.fetch, registered, self.dir / name, manifest_file=MANIFEST, say=self.said.append,
+                           kit_builder=self.copy_kit)
 
     def registered_of(self, api, name="reg"):
         """The folder of the TIMING_OUTCOMES.json and TIMING_RUN.json that register writes for this run (what a lead would commit)."""
@@ -239,6 +247,99 @@ class RederiveTests(unittest.TestCase):
         with self.assertRaises(rd.RederiveError) as cm:
             self.run_rederive(FakeApi(self.dir, self.kit, all_approved()), reg, builder=tampered, name="w-t")
         self.assertIn("expect.json", str(cm.exception))
+
+    def test_a_kit_file_the_registration_cannot_read_is_a_rederive_failure_never_a_traceback(self):
+        """Lead ruling E3 B3a: go.OutcomeError from register is re-raised as RederiveError, so main prints REDERIVE_FAIL."""
+        reg = self.registered_of(FakeApi(self.dir, self.kit, all_approved()))
+
+        def corrupt(seed_file, out):                    # a jobs.json the kit's MANIFEST names, with a job that has no mode
+            shutil.copytree(self.kit, out)
+            doc = json.loads((out / "jobs.json").read_text())
+            del doc["jobs"][0]["mode"]
+            (out / "jobs.json").write_text(json.dumps(doc))
+            lines = []
+            for line in (out / "MANIFEST.txt").read_text().splitlines():
+                digest, _, rel = line.partition("  ")
+                lines.append((hashlib.sha256((out / rel).read_bytes()).hexdigest() if rel == "jobs.json" else digest) + "  " + rel)
+            (out / "MANIFEST.txt").write_text("\n".join(lines) + "\n")
+        manifest = self.dir / "corrupt-MANIFEST.txt"
+        corrupt(None, self.dir / "corrupt-kit")
+        shutil.copy(self.dir / "corrupt-kit" / "MANIFEST.txt", manifest)
+        with self.assertRaises(rd.RederiveError) as cm:
+            self.run_rederive(FakeApi(self.dir, self.kit, all_approved()), reg, manifest=manifest, builder=corrupt, name="w-corrupt")
+        self.assertIn("register could not read the kit", str(cm.exception))
+        self.assertIn("mode", str(cm.exception))
+        self.assertFalse((self.dir / "w-corrupt" / "out").exists())
+
+    def test_main_prints_rederive_fail_for_every_rederive_error(self):
+        saved = rd.rederive
+        try:
+            def boom(*a, **k):
+                raise rd.RederiveError("the draw record could not be built: plan: no reference draws in this attempt")
+            rd.rederive = boom
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(rd.main(["1", "1", "--work", str(self.dir / "w-main")]), 1)
+            self.assertTrue(out.getvalue().startswith("REDERIVE_FAIL: the draw record could not be built"))
+        finally:
+            rd.rederive = saved
+
+    def test_a_run_with_no_draws_is_refused(self):
+        reg = self.registered_of(FakeApi(self.dir, self.kit, all_approved()))
+        with self.assertRaises(rd.RederiveError) as cm:                                   # the stand-in judge passes: the plan refuses
+            self.run_rederive(FakeApi(self.dir, self.kit, {}), reg, name="w-zero-stub")
+        self.assertIn("the draw record could not be built: plan: no reference draws in this attempt", str(cm.exception))
+        with self.assertRaises(rd.RederiveError) as cm:                                   # the real judge refuses first
+            self.run_real_judge(FakeApi(self.dir, self.kit, {}), reg, "w-zero-real")
+        self.assertIn("no reference draws", str(cm.exception))
+
+    def test_an_archive_whose_bytes_are_not_the_api_digest_is_refused(self):
+        reg = self.registered_of(FakeApi(self.dir, self.kit, all_approved()))
+        draws = all_approved()
+        draws[("ubuntu-24.04", 4)] = "baddigest"
+        with self.assertRaises(rd.RederiveError) as cm:
+            self.run_rederive(FakeApi(self.dir, self.kit, draws), reg, judge=self.judge_ok, name="w-digest")
+        self.assertIn("BAD RECORD", str(cm.exception))                                    # the draw record marks it; nothing is registered
+        self.assertFalse((self.dir / "w-digest" / "out").exists())
+        with self.assertRaises(rd.RederiveError) as cm:                                   # and the real judge refuses it too
+            self.run_real_judge(FakeApi(self.dir, self.kit, draws), reg, "w-digest-real")
+        self.assertIn("RUN_VERDICT_FAIL", str(cm.exception))
+        self.assertIn("provider digest", str(cm.exception))
+
+    def test_an_approved_draw_without_an_observed_tsv_is_refused(self):
+        reg = self.registered_of(FakeApi(self.dir, self.kit, all_approved()))
+        draws = all_approved()
+        draws[("ubuntu-22.04", 2)] = "noobserved"
+        with self.assertRaises(rd.RederiveError) as cm:
+            self.run_rederive(FakeApi(self.dir, self.kit, draws), reg, name="w-noobs")
+        self.assertIn("draw-ubuntu-22.04-2-a1: no timing/observed.tsv", str(cm.exception))
+        with self.assertRaises(rd.RederiveError) as cm:
+            self.run_real_judge(FakeApi(self.dir, self.kit, draws), reg, "w-noobs-real")
+        self.assertIn("RUN_VERDICT_FAIL", str(cm.exception))
+        self.assertFalse((self.dir / "w-noobs" / "out").exists())
+
+    def test_the_default_work_folder_is_under_the_current_directory_never_tmpdir(self):
+        src = (HERE / "g3_rederive.py").read_text()
+        self.assertIn("dir=pathlib.Path.cwd()", src)
+        self.assertNotIn("TMPDIR", src.split("def main")[1])
+        here, saved = os.getcwd(), os.environ.get("TMPDIR")
+        seen = []
+        saved_fn = rd.rederive
+        try:
+            os.chdir(self.dir)
+            os.environ["TMPDIR"] = "/nonexistent-tmpdir-must-not-be-used"
+            rd.rederive = lambda run, attempt, fetch, registered, work, **k: seen.append(pathlib.Path(work)) or []
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(rd.main(["1", "1"]), 0)
+        finally:
+            rd.rederive = saved_fn
+            os.chdir(here)
+            if saved is None:
+                os.environ.pop("TMPDIR", None)
+            else:
+                os.environ["TMPDIR"] = saved
+        self.assertEqual(seen[0].parent, self.dir)
+        self.assertFalse(seen[0].exists())                                                # deleted afterwards
 
     def test_the_judge_flags_are_the_timing_workflows(self):
         text = (REPO / ".github" / "workflows" / "ref-g3-timing.yml").read_text()

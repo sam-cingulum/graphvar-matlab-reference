@@ -6,8 +6,9 @@ usage: g3_rederive.py RUN ATTEMPT [--repo OWNER/NAME] [--registered DIR] [--work
   --registered the folder that holds the TIMING_OUTCOMES.json and TIMING_RUN.json to check (default: this folder, the committed
                pair). The private repository's copies are checked by naming their folder, with this script at the pinned
                harness commit.
-  --work       an empty or new folder for the fetched listings, archives, the kit and the output (default: a new folder under
-               $TMPDIR, deleted afterwards; with --work it is kept)
+  --work       an empty or new folder for the fetched listings, archives, the kit and the output (default: a new folder under the
+               current directory, deleted afterwards; with --work it is kept). It never defaults to $TMPDIR or /tmp (RAM on
+               the CI and development machines): run it from a folder on disk, or pass --work.
 
 It never reads a plan, an outcome or a verdict from anywhere but the run's own API data:
   1. the run (it must be a run of .github/workflows/ref-g3-timing.yml), the jobs of the attempt, the artifact listing and every
@@ -182,7 +183,10 @@ def rederive(run, attempt, fetch, registered, work, repo=DEFAULT_REPO, seed_file
 
     # 3. the draw record
     plan = work / "plan.json"
-    doc = go.build_plan(str(jobs), str(arts), str(zips), run, attempt, sha)
+    try:
+        doc = go.build_plan(str(jobs), str(arts), str(zips), run, attempt, sha)
+    except go.OutcomeError as exc:
+        raise RederiveError(f"the draw record could not be built: {exc}") from None
     plan_text = json.dumps(doc, indent=1, sort_keys=True) + "\n"
     plan.write_text(plan_text)
     states = {}
@@ -221,7 +225,10 @@ def rederive(run, attempt, fetch, registered, work, repo=DEFAULT_REPO, seed_file
         files.append(((row["os"], row["draw"]), str(path)))
 
     # 6. register, into the work folder
-    result, problems = go.register(str(kit), str(plan), files)
+    try:
+        result, problems = go.register(str(kit), str(plan), files)
+    except go.OutcomeError as exc:
+        raise RederiveError(f"register could not read the kit: {exc}") from None
     if problems:
         raise RederiveError("register refused: " + "; ".join(problems[:5]))
     got_outcomes, got_run = (t.encode() for t in go.registered_texts(result))
@@ -273,7 +280,7 @@ def main(argv):
         print(__doc__, file=sys.stderr)
         return 2
     keep = opts["--work"] is not None
-    work = pathlib.Path(opts["--work"]) if keep else pathlib.Path(tempfile.mkdtemp(prefix="g3-rederive-"))
+    work = pathlib.Path(opts["--work"]) if keep else pathlib.Path(tempfile.mkdtemp(prefix="g3-rederive-", dir=pathlib.Path.cwd()))
     if keep and work.exists() and any(work.iterdir()):
         print(f"REDERIVE_FAIL: --work {work} is not empty", file=sys.stderr)
         return 2
