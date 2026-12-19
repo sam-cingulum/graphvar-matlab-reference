@@ -103,7 +103,7 @@ rec.notes.lv = G3LV;
 rec.notes.guard_passed = P210.guard_passed;
 rec.notes.item_e = P210.item_e;
 rec.notes.item_e_empty = P210.item_e_empty;
-rec.notes.files = g3_record('collect', ctx.outDir, wd);
+rec.notes.files = g3_record('collect', ctx.outDir, wd, job.id);
 if isfile(fullfile(wd, 'results', 'default', 'Settings.mat'))
     Sg = load(fullfile(wd, 'results', 'default', 'Settings.mat'));
     rec.notes.settings = g3_record('enc', ctx.outDir, Sg.loc, job.id, 'loc');

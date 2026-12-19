@@ -422,5 +422,52 @@ class WordsTests(unittest.TestCase):
         self.assertEqual(words.check_sizes(other, "7", "1")[1], [])
 
 
+    def blob_tree(self, records, blobs):
+        """A results tree of the given {part file: [record dict]} and blob names (fabricated)."""
+        root = self.dir / "blobtree"
+        shutil.rmtree(root, ignore_errors=True)
+        (root / "blobs").mkdir(parents=True)
+        for rel, recs in records.items():
+            (root / rel).write_text("".join(json.dumps(r) + "\n" for r in recs))
+        for b in blobs:
+            (root / "blobs" / b).write_bytes(b"x" * 8)
+        return root
+
+    def test_a_blob_name_carries_its_record_s_job_id_and_is_named_once(self):
+        """Kit smoke, 20 Dec: collect() named a blob after the stored file alone, so three jobs shared 40 names and the last writer won."""
+        out = lambda n: {"size": [1, 5000], "blob": n}
+        job = lambda case, **notes: {"case": case, "part": "F10-268", "outputs": {"res": out(f"{case}__res.bin")}, "notes": notes}
+        good = {"g3_F10-268.jsonl": [
+            {"case": "F10-D268-var-begin", "part": "begin", "outputs": {}, "notes": {}},
+            job("F10-D268-var", files=[{"name": "RES_x.mat", "v_Result": {"class": "double", "words": out("F10-D268-var__RES_x_mat__Result.bin")},
+                                        "v_C": {"cells": [{"words": out("F10-D268-var__RES_x_mat__C_1.bin")}]}}],
+                    settings={"words": out("F10-D268-var__loc.bin")}),
+            job("F10-D268-sd", files=[{"name": "RES_x.mat", "v_Result": {"words": out("F10-D268-sd__RES_x_mat__Result.bin")}}])]}
+        names = ["F10-D268-var__res.bin", "F10-D268-var__RES_x_mat__Result.bin", "F10-D268-var__RES_x_mat__C_1.bin",
+                 "F10-D268-var__loc.bin", "F10-D268-sd__res.bin", "F10-D268-sd__RES_x_mat__Result.bin"]
+        files = words.tree_files(self.blob_tree(good, names))
+        self.assertEqual(len(files), 1 + len(names))
+        # the old form: the blob named after the file alone, and the same name in two jobs of two parts
+        old = {"g3_F10-268.jsonl": [job("F10-D268-var", files=[{"v_Result": {"words": out("RES_x_mat__Result_1.bin")}}])],
+               "g3_F6.jsonl": [job("F6-random-268", files=[{"v_Result": {"words": out("RES_x_mat__Result_1.bin")}}])]}
+        with self.assertRaisesRegex(SystemExit, "does not begin with the case"):
+            words.tree_files(self.blob_tree(old, ["F10-D268-var__res.bin", "F6-random-268__res.bin", "RES_x_mat__Result_1.bin"]))
+        # a record that names another job's blob
+        twice = {"g3_F10-268.jsonl": [job("F10-D268-var"), job("F10-D268-sd")],
+                 "g3_F6.jsonl": [dict(job("F6-random-268"), outputs={"res": out("F10-D268-var__res.bin")})]}
+        with self.assertRaisesRegex(SystemExit, "does not begin with the case"):
+            words.tree_files(self.blob_tree(twice, ["F10-D268-var__res.bin", "F10-D268-sd__res.bin"]))
+        same = {"g3_F10-268.jsonl": [job("F10-D268-var"), job("F10-D268-var")]}      # one case, twice (a repeated job)
+        with self.assertRaisesRegex(SystemExit, "already named by"):
+            words.tree_files(self.blob_tree(same, ["F10-D268-var__res.bin"]))
+        # a record that names a blob the tree does not hold, and a broken line
+        with self.assertRaisesRegex(SystemExit, "is not in the tree"):
+            words.tree_files(self.blob_tree({"g3_F10-268.jsonl": [job("F10-D268-var")]}, ["F10-D268-sd__res.bin"]))
+        root = self.blob_tree({"g3_F10-268.jsonl": [job("F10-D268-var")]}, ["F10-D268-var__res.bin"])
+        (root / "g3_F10-268.jsonl").write_text('{"case": "F10-D268-var", "blob": \n')
+        with self.assertRaisesRegex(SystemExit, "not JSON"):
+            words.tree_files(root)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -60,7 +60,10 @@ patient data, no libm in any word. `python3 -I -B firstblind/g3/make_input.py --
   for the part divided by 60.
 - The driver's scratch folder (`G3_WORK`) is `$RUNNER_TEMP/g3work`, outside `results/g3`. After the clean run
   `words.py check-tree results/g3` refuses anything but `g3_<part>.jsonl` and `blobs/<name>.bin`; if it fails the probed run
-  does not start.
+  does not start. It also reads every blob name the records carry: each must begin with its record's case (the job id) and `__`,
+  be named once in the whole tree, and have its file. The driver writes the same way (`g3_record.m`: a blob is named
+  `<job id>__<file>__<variable>.bin`, and a name written twice in a part stops the run, `g3:record:blob_twice`). The kit smoke
+  of 20 Dec named a stored variable's blob after its file alone, so three jobs overwrote each other's words.
 - `timing/steps.tsv` (first line `g3-steps-v1`, then `<part><TAB><outcome><TAB><timed_out>` for each part in `STEPS` order; the
   outcome is that clean step's `success`, `failure`, `cancelled` or `skipped`, and `timed_out` is 1 for `cancelled`) is in every
   approved draw's record. The private scorer reads only the outcome (a step timeout most likely ends as `failure`, a manual cancel looks like a
