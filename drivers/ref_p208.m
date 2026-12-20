@@ -446,6 +446,10 @@ if withSheet
         fprintf(fid, '%d;%s;%s\n', i, subs{i}.name, l);
     end
     fclose(fid);
+    % GroupCommunity (group type 2) loads <workspace>/ImportSettings.mat for userVar, the column of the subject name in the sheet (the 'ID'
+    % column, 2); a GraphVar workspace has this file from its data import (run 50695535920: every GC2 job stopped at GroupCommunity line 318 without it).
+    userVar = 2; %#ok<NASGU>
+    save(fullfile(wd, 'ImportSettings.mat'), 'userVar');
 end
 end
 
@@ -576,7 +580,7 @@ for it = 1:numel(thr)
             h = load([base 'Diversity_Pos_' tt '_2.mat']);
             c = load([base 'Affiliation_' tt '_2.mat']);
             qf = load([base 'Q_' tt '_2.mat']);
-            if g == 1, hz(:, 1:2) = [h.Result(:), z.Result(:)]; else, hz(:, 3:4) = [h.Result(:), z.Result(:)]; end
+            if g == 1, hz = zeros(numel(h.Result), 4); hz(:, 1:2) = [h.Result(:), z.Result(:)]; else, hz(:, 3:4) = [h.Result(:), z.Result(:)]; end
             q_vals{g} = qf; c_vals{g} = c;
         end
     catch err
@@ -636,6 +640,11 @@ lastwarn('');
 [res, lab, i1, i2, err] = call_group(ctx, jb2, wdB, filesB, brainB, 1, false); %#ok<ASGLU>
 if ~isempty(err), rec.error = err; end
 rec.outputs.res = double(~isempty(res) && res);
+if ~isempty(lab) && (ischar(lab) || iscell(lab) || isnumeric(lab))   % as the first job's record (the prediction has the groups' indices)
+    rec.notes.labels = lab_text(lab);
+    rec.outputs.idx1 = double(i1(:));
+    rec.outputs.idx2 = double(i2(:));
+end
 rec.notes.wraplog = fixlog(P208.log);
 rec.notes.counts = [P208.kNet P208.kMeas];
 rec.notes.files_graphvars = collect_dir(ctx, fullfile(wdB, 'results', 'default', 'GraphVars'), 'gv');
@@ -667,7 +676,7 @@ try
         h = load_one(gdir, ['*_modularity_group_' algName '_Diversity_Pos_*.mat']);
         c = load_one(gdir, ['*_modularity_group_' algName '_Affiliation_*.mat']);
         qf = load_one(gdir, ['*_modularity_group_' algName '_Q_*.mat']);
-        if g == 1, hz(:, 1:2) = [h.Result(:), z.Result(:)]; else, hz(:, 3:4) = [h.Result(:), z.Result(:)]; end
+        if g == 1, hz = zeros(numel(h.Result), 4); hz(:, 1:2) = [h.Result(:), z.Result(:)]; else, hz(:, 3:4) = [h.Result(:), z.Result(:)]; end
         q_vals{g} = qf; c_vals{g} = c;
         gvd{g} = fullfile(dn{g}, 'GraphVars');
     end
@@ -723,6 +732,7 @@ handles = struct('vpFiles', {files}, 'BrainMap', {nm});
 workspacePath = wdA;
 InterimResultsID = 'default';
 addpath(ctx.D.hzstubs, ctx.D.plotstubs);
+addpath(fullfile(ctx.gv, 'src', 'gui', 'GraphVar'), '-end');   % GraphVar_GroupCommunity_Plot_HZ lives here (the stubs come first on the path)
 rehash;
 P208.unit = 0; P208.log = {}; P208.dlg = {};
 P208.dirs = {fullfile(wdA, 'results', 'default', 'GroupCommunity'), fullfile(wdB, 'results', 'default', 'GroupCommunity')};
@@ -741,6 +751,7 @@ catch err
 end
 cd(pw);
 rmpath(ctx.D.hzstubs, ctx.D.plotstubs);
+rmpath(fullfile(ctx.gv, 'src', 'gui', 'GraphVar'));
 rehash;
 P208.unit = 0;
 [wmsg, wid] = lastwarn;
