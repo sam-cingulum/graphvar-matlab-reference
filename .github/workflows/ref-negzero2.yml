@@ -10,25 +10,19 @@ env:
   MKL_NUM_THREADS: "1"
   OMP_NUM_THREADS: "1"
 jobs:
-  small:
+  battery:
+    name: battery (${{ matrix.os }}, ${{ matrix.draw }}, ${{ matrix.group }})
+    # Each draw runs as four jobs, one per group of parts, so that the sum of a job's step ceilings stays under the hosted 360-minute job cap
+    # (a job cut by that cap would lose its upload). Group a: b10 w10 g10 e10; b: l10 p10 n5 mm net; c1: the n = 268 parts; c2: the n = 379 parts.
+    # Every group runs the part env first. The artifact is negzero2-<os>-<draw>-<group>; a draw's records are the union of its four groups.
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {os: ubuntu-22.04, draw: 1}
-          - {os: ubuntu-22.04, draw: 2}
-          - {os: ubuntu-22.04, draw: 3}
-          - {os: ubuntu-22.04, draw: 4}
-          - {os: ubuntu-24.04, draw: 1}
-          - {os: ubuntu-24.04, draw: 2}
-          - {os: ubuntu-24.04, draw: 3}
-          - {os: ubuntu-24.04, draw: 4}
-          - {os: ubuntu-22.04, draw: 5}
-          - {os: ubuntu-22.04, draw: 6}
-          - {os: ubuntu-24.04, draw: 5}
-          - {os: ubuntu-24.04, draw: 6}
+        os: [ubuntu-22.04, ubuntu-24.04]
+        draw: [1, 2, 3, 4, 5, 6]
+        group: [a, b, c1, c2]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 360
+    timeout-minutes: 360   # the hosted cap; the largest group's step ceilings sum to 250 minutes
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -65,85 +59,85 @@ jobs:
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_negzero2(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/negzero2', 'results/negzero2', 'env')
       - name: "Battery negzero2, part b10 (118 jobs)"
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'a' }}
         timeout-minutes: 45
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_negzero2(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/negzero2', 'results/negzero2', 'b10')
       - name: "Battery negzero2, part w10 (114 jobs)"
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'a' }}
         timeout-minutes: 45
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_negzero2(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/negzero2', 'results/negzero2', 'w10')
       - name: "Battery negzero2, part g10 (40 jobs)"
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'a' }}
         timeout-minutes: 35
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_negzero2(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/negzero2', 'results/negzero2', 'g10')
       - name: "Battery negzero2, part e10 (20 jobs)"
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'a' }}
         timeout-minutes: 35
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_negzero2(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/negzero2', 'results/negzero2', 'e10')
       - name: "Battery negzero2, part l10 (44 jobs)"
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'b' }}
         timeout-minutes: 65
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_negzero2(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/negzero2', 'results/negzero2', 'l10')
       - name: "Battery negzero2, part p10 (16 jobs)"
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'b' }}
         timeout-minutes: 50
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_negzero2(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/negzero2', 'results/negzero2', 'p10')
       - name: "Battery negzero2, part n5 (286 jobs)"
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'b' }}
         timeout-minutes: 50
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_negzero2(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/negzero2', 'results/negzero2', 'n5')
       - name: "Battery negzero2, part mm (208 jobs)"
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'b' }}
         timeout-minutes: 35
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_negzero2(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/negzero2', 'results/negzero2', 'mm')
       - name: "Battery negzero2, part net (20 jobs)"
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'b' }}
         timeout-minutes: 35
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_negzero2(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/negzero2', 'results/negzero2', 'net')
       - name: "Battery negzero2, part big268 (42 jobs)"
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'c1' }}
         timeout-minutes: 50
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_negzero2(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/negzero2', 'results/negzero2', 'big268')
       - name: "Battery negzero2, part big268m (12 jobs)"
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'c1' }}
         timeout-minutes: 50
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_negzero2(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/negzero2', 'results/negzero2', 'big268m')
       - name: "Battery negzero2, part big268h (12 jobs)"
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'c1' }}
         timeout-minutes: 95
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_negzero2(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/negzero2', 'results/negzero2', 'big268h')
       - name: "Battery negzero2, part big379 (16 jobs)"
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'c2' }}
         timeout-minutes: 50
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_negzero2(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/negzero2', 'results/negzero2', 'big379')
       - name: "Battery negzero2, part big379h (6 jobs)"
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'c2' }}
         timeout-minutes: 95
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
@@ -163,5 +157,5 @@ jobs:
         if: ${{ always() && steps.setup.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: negzero2-${{ matrix.os }}-${{ matrix.draw }}
+          name: negzero2-${{ matrix.os }}-${{ matrix.draw }}-${{ matrix.group }}
           path: results/negzero2
