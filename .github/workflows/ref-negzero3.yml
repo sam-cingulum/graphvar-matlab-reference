@@ -39,7 +39,7 @@ jobs:
           set -euo pipefail
           (cd cases/negzero3 && find . -type f | LC_ALL=C sort | xargs sha256sum) | tee results/negzero3/inputs_sha256.txt
           sha256sum tools/gen_negzero2.py tools/gen_negzero3.py drivers/ref_negzero3.m firstblind/g3/make_input.py firstblind/g3/menu_arm_table.tsv | tee -a results/negzero3/inputs_sha256.txt
-          find drivers/negzero3 drivers/g3 drivers/p210 -type f | LC_ALL=C sort | xargs sha256sum | tee -a results/negzero3/inputs_sha256.txt
+          find drivers/negzero2 drivers/g3 drivers/p210 -type f | LC_ALL=C sort | xargs sha256sum | tee -a results/negzero3/inputs_sha256.txt
       - name: Fetch and verify GraphVar 2.03a from NITRC (never committed)
         run: tools/fetch_graphvar.sh "$RUNNER_TEMP/gv"
       - name: Fetch and verify BCT 2019-03-03 (never committed)
