@@ -166,12 +166,59 @@ commit (`sam-cingulum/graphvar-matlab-reference/gate/open@<sha>` and `…/gate/c
 need `addpath(<gate dir>); graph_release_check(); rmpath(<gate dir>);` with the gate directory from
 `<out>/gate_dir.txt`. job-v1 is a firstblind, so it also needs everything under "Required for every firstblind".
 
+## Trial runs: every new MATLAB battery runs on a tiny made-up kit first (`trial-<battery>.yml`)
+
+**The rule (Sam, 21 Dec 2026).** A spec writer cannot run MATLAB, so a new reference battery's driver first runs in MATLAB on its ONE
+registered run (attempt 1, never rerun). Two P2-08 runs went to plain harness bugs (a missing path, a crash in a logger, setup bugs in
+the GC2 and GC3 jobs). So **each new MATLAB reference battery gets a short trial run on tiny made-up inputs, in a separate workflow,
+before its one real run. The trial is never scored, may be repeated until it passes, and never touches the locked predictions. The
+real run is dispatched only after the trial passes, on the same driver bytes.**
+
+What a trial lane is (first instance: `trial-p208.yml`, kit `tools/gen_p208_trial.py`, check `tools/trial_check.py`):
+- `trial-p208.yml` is `ref-p208.yml`'s battery, step for step: the same gate (`cpu_guard`, `gate/open`, `gate/close`), the same MATLAB
+  release and products, the same fetched GraphVar and BCT, the same logged copy, the same driver call per part. Only the kit
+  (`cases/p208-trial`), the results folder (`results/p208-trial`), the step timeouts (short) and the draws (3 per OS per group) differ.
+- The kit is written in exactly the schema of the battery's own generator, so the driver runs unchanged with `inDir = cases/p208-trial`:
+  every part, every job shape, small n, few subjects, few permutations, other seeds, no matrix of the real kit. It also holds the edge cases
+  that broke real runs. `TRIAL_EXPECT.json` beside it lists, per part, every record `case` the driver writes, and which cases may
+  carry an `error` on purpose (`error_ok`, only degenerate inputs GraphVar itself stops on; spec P2-08 sections 0.3 and 11.1).
+- Per job, `tools/trial_check.py RESULTS TRIAL_EXPECT.json --group G` passes only if every expected record exists, none unexpected,
+  no `error` unless allowed, and every job record has non-empty `outputs`. Per run, the `verdict` job (`trial_check.py verdict`, modelled
+  on `ref-g1-gated.yml`'s) is the answer, never the colour of single draws. **PASS only if** every group of parts has an approved-CPU draw,
+  every approved draw's MATLAB steps, gate close and `trial_check` passed, and the approved draws of one group wrote identical
+  `outputs_sha256.txt` (a run-dependent field, such as a clock reading, shows there). A refused CPU ends its draw as success and is not
+  counted. Read the summary table of the verdict job; each failed draw's `trial_check.txt` lists its reasons.
+- `gate/tests/test_gate.py` classifies it as `TRIAL`: the gated-file checks of `GATED` apply (actions pinned by SHA, open before and close
+  after MATLAB, release check in every command, refused-draw handling), the driver calls must equal the real workflow's with the
+  paths swapped, and `test_trial_workflows_never_touch_a_registered_kit` fails if a trial names a path without the `-trial` ending, an
+  artifact not named `trial-...`, a generator that is not `tools/gen_*_trial.py`, or if a gated workflow names a `-trial` path.
+
+**The lead's dispatch check before the real run.** The real run is dispatched on a commit whose driver files are byte-identical to those
+of a passing trial run: `drivers/ref_<battery>.m`, `drivers/<battery>/**`, and every `tools/*` file the real workflow hashes (P2-08:
+`tools/p208_make_logged.py`). Compare the driver lines of the two `inputs_sha256.txt` (the kit generator lines differ on purpose):
+
+    grep -E '  (drivers/|tools/p208_make_logged\.py$)' trial-p208-.../inputs_sha256.txt > trial.txt
+    grep -E '  (drivers/|tools/p208_make_logged\.py$)' p208-.../inputs_sha256.txt > real.txt
+    cmp trial.txt real.txt
+
+or, before the dispatch, `git diff --stat <trial commit> <real commit> -- drivers/ref_p208.m drivers/p208 tools/p208_make_logged.py` is empty. Any driver change after a passing trial needs a new trial.
+
+**Adding `trial-<battery>.yml` for the next battery** (copy the P2-08 pattern; touch no `ref-*.yml`, driver or generator of the battery):
+1. `tools/gen_<battery>_trial.py OUT_DIR`: a tiny kit in the schema of `tools/gen_<battery>.py`, plus `TRIAL_EXPECT.json` (`groups`, and per part
+   each record's `kind`, `error_ok`, `outputs`, optional `optional_if_error_of`), derived from the driver's own record-writing flow. Different
+   seeds, no copied matrix. Never edit the battery's own generator.
+2. `.github/workflows/trial-<battery>.yml`: copy `trial-p208.yml`, take the battery steps from `ref-<battery>.yml` with the trial paths, keep the gate
+   exactly, name every artifact `trial-...`, and keep the `trial check` step and the `verdict` job (it reads `TRIAL_EXPECT.json`, so the groups come from the kit).
+3. `gate/tests/test_gate.py`: add the file to `TRIAL` and `("trial-<battery>.yml", "verdict")` to `VERDICT_JOBS`; add the battery's kit and driver-call tests beside
+   `TrialKitTest` and `TrialWorkflowShapeTest` (they pin the p208 files today).
+4. Dispatch the trial (it may be repeated), read the verdict, then run the lead's check above, then dispatch the real run.
+
 ## Self-test
 
 `.github/workflows/gate-selftest.yml` runs `python3 -I gate/tests/test_gate.py` on every pull request, with no MATLAB.
 It covers the pins file, the vendored bytes and constants, CPU guard cases, binary-pin enforcement on a fake install,
 the probe verdicts, the G1 refusal step, the run verdict on fixture draw-record archives (digest, run, member and
-CRC checks), the paired workflow's shape, the pair gate's full cycle and each refusal on fabricated session records, `WRAPPER_TO_PROVIDER` on mock `libmwblas.so`/`libmwlapack.so` in MATLAB's recorded shape (built with
+CRC checks), the paired workflow's shape, the trial lane (kit, check, verdict, workflow shape; "Trial runs"), the pair gate's full cycle and each refusal on fabricated session records, `WRAPPER_TO_PROVIDER` on mock `libmwblas.so`/`libmwlapack.so` in MATLAB's recorded shape (built with
 the CPM suite's fixtures, copied verbatim into `tests/wrapper_fixtures.py` and checked against the vendored suite), the
 CPM ABI preflight on fake `mkl.so` builds, and every workflow's shape. On ubuntu-24.04 it also runs the CPM
 wrapper-target suite itself (`vendor/test_wrapper_target.py`, byte for byte; it needs Python 3.12, and ubuntu-22.04 has

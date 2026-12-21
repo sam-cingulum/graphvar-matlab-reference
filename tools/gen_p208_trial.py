@@ -1,0 +1,390 @@
+#!/usr/bin/env python3
+"""P2-08 TRIAL kit: a tiny made-up kit in exactly the schema of tools/gen_p208.py, for the trial lane (.github/workflows/trial-p208.yml).
+
+usage: python3 -I tools/gen_p208_trial.py OUT_DIR
+
+Writes OUT_DIR/p208_in.json and OUT_DIR/p208_in.bin (the files drivers/ref_p208.m reads as inDir; same keys, same job fields, same word
+layout as gen_p208.py) and OUT_DIR/TRIAL_EXPECT.json (what tools/trial_check.py holds a trial's records against). Deterministic: the
+files regenerate byte for byte. Synthetic data only; the trial is never scored and never touches a registered prediction.
+
+Why it exists: a driver is first run in MATLAB on its ONE registered run, and a plain harness bug (a missing path, a crash in a logger, a
+setup step that a job shape needs) costs that run. The trial runs the same driver bytes on this kit first, as often as needed.
+
+What the kit keeps from tools/gen_p208.py: every part (env rs cmp g1 g1m g1g g1i g1r g1f g1d g2 np np1k g3 z hz big1 big4 big2 big3), every job
+SHAPE of each part (kinds gc1 gc2 gc3 gc1dyn, arms G and E, both algorithms, thresholds of both types, the mask, the random networks, the sheet
+with its labels and omissions, the permutation test with its boxes, the second (-B) job of a pair, the Plot_HZ probe, the Z/E pairs) and the
+edge cases that broke runs: Newman jobs that yield a singleton community (isolated nodes, a pendant node, two nodes), GC2 jobs with a sheet
+(two groups), the GC3 permutation test, the hz probe.
+What it changes: n at most 24 (the real kit goes to 268), 8 subjects at most per group job, 12 at most per many-subjects job, 20 permutations at
+most, every seed, and every matrix (nothing is copied from the real kit; the test suite checks that no matrix is shared).
+
+TRIAL_EXPECT.json
+  groups   the workflow's four groups of parts (a: env rs cmp g1 g1m g1g g1i g1r g1f g1d; b: g2 np g3 z hz; c: np1k big1 big4; d: big2 big3)
+  parts    per part, every record `case` the driver writes for this kit, in the order it writes them:
+             kind        the record's `part` field: begin (a "<job>-begin" line), job, np (the permutation test), hz (the Plot_HZ probe),
+                         env, rs, cmp
+             error_ok    true only for a case that exercises an error path on purpose (a degenerate input GraphVar itself stops on, spec
+                         P2-08 section 0.3 and 11.1); every other record must carry no `error` field
+             outputs     true: the record must hold a non-empty `outputs` (unless it carries an allowed error)
+             optional_if_error_of   (only when set) the record may be absent when that other case carries an error: the permutation test of a
+                         second threshold is not run after the first one stopped
+"""
+import json
+import os
+import random
+import struct
+import sys
+
+J = 20261221          # the job seed of the battery (the same as the real kit: the driver seeds from it)
+
+W = []                # words
+sets = {}
+
+PARTS_BY_GROUP = {
+    'a': ['env', 'rs', 'cmp', 'g1', 'g1m', 'g1g', 'g1i', 'g1r', 'g1f', 'g1d'],
+    'b': ['g2', 'np', 'g3', 'z', 'hz'],
+    'c': ['np1k', 'big1', 'big4'],
+    'd': ['big2', 'big3'],
+}
+
+
+def put(M):
+    """append a matrix (list of rows) column-major; return its word offset"""
+    off = len(W)
+    n = len(M)
+    for j in range(n):
+        for i in range(n):
+            W.append(M[i][j])
+    return off
+
+
+def zeros(n):
+    return [[0.0] * n for _ in range(n)]
+
+
+def block_graph(rs, n, k, pin=0.8, pout=0.1, signed=False, comp=0, iso=0, pend=False):
+    """a symmetric weighted graph with k planted blocks (sizes as equal as possible), weights in (0, 1); signed: some weights negative;
+    comp: nodes of the last `comp` blocks are cut off from the rest; iso: the last `iso` nodes have no edge; pend: the last node has one
+    edge only, to node 0"""
+    M = zeros(n)
+    if n == 0:
+        return M
+    lab = [min(i * k // n, k - 1) for i in range(n)]
+    for i in range(n):
+        for j in range(i + 1, n):
+            same = lab[i] == lab[j]
+            cut = comp and ((lab[i] >= k - comp) != (lab[j] >= k - comp))
+            if iso and (i >= n - iso or j >= n - iso):
+                continue
+            if pend and j == n - 1:
+                continue
+            if cut:
+                continue
+            p = pin if same else pout
+            if rs.random() < p:
+                w = 0.4 + 0.6 * rs.random() if same else 0.3 * rs.random()
+                if signed and rs.random() < 0.25:
+                    w = -w
+                M[i][j] = w
+                M[j][i] = w
+    if pend and n > 1:
+        w = 0.3 + 0.4 * rs.random()
+        M[0][n - 1] = w
+        M[n - 1][0] = w
+    return M
+
+
+def clique_graph(n, size):
+    M = zeros(n)
+    for i in range(n):
+        for j in range(n):
+            if i != j and i // size == j // size:
+                M[i][j] = 1.0
+    return M
+
+
+def complete_graph(n):
+    return [[0.0 if i == j else 1.0 for j in range(n)] for i in range(n)]
+
+
+def negzero(M):
+    return [[(-0.0 if x == 0 else x) for x in r] for r in M]
+
+
+def add_set(name, mats, prefix='s'):
+    n = len(mats[0]) if mats else 0
+    sets[name] = {'n': n, 'subjects': [{'name': '%s%03d' % (prefix, i + 1), 'off': put(M), 'nwin': 0} for i, M in enumerate(mats)]}
+
+
+def add_dyn_set(name, n, nsub, nwin, rs):
+    subs = []
+    for i in range(nsub):
+        off = len(W)
+        for _w in range(nwin):
+            put(block_graph(rs, n, 3))
+        subs.append({'name': 's%03d' % (i + 1), 'off': off, 'nwin': nwin})
+    sets[name] = {'n': n, 'subjects': subs}
+
+
+def rsfor(tag):
+    """a stream per set, seeded from the tag; the base differs from the real kit's (208000), so no stream is shared"""
+    return random.Random(7208000 + sum(ord(c) * (i + 3) for i, c in enumerate(tag)))
+
+
+jobs = []
+
+
+def job(jid, part, **kw):
+    d = {'id': jid, 'part': part, 'arm': 'G', 'kind': 'gc1', 'algo': 1, 'gamma': 1, 'thr': [0], 'thrType': 4, 'wAdj': 0, 'mask': [],
+         'doRandom': 0, 'nRandom': 0, 'randFn': 'null_model_und_sign', 'labels': [], 'omit': [], 'field': 'grp', 'selField': 'grp',
+         'np': None, 'signed': 0, 'hz': 0}
+    d.update(kw)
+    jobs.append(d)
+    return d
+
+
+def npd(nperm, zh=1, mv=1, core='G', negz=0):
+    return {'nperm': nperm, 'doZh': zh, 'doMInVIn': mv, 'core': core, 'negz': negz}
+
+
+def lab(a, b, x='A', y='B'):
+    return [x] * a + [y] * b
+
+
+# Jobs whose records may carry an `error` on purpose (degenerate input GraphVar stops on; spec P2-08 section 0.3 and 11.1). Job ids, or
+# "<job id>-np<k>" for the permutation test of a job.
+ERROR_OK = set()
+
+
+def ok(*ids):
+    ERROR_OK.update(ids)
+
+
+def build():
+    # ------------------------------------------------------------------ sets
+    for n, k in ((0, 1), (1, 1), (2, 1), (5, 2), (9, 3)):
+        rs = rsfor('tb%d' % n)
+        mats = []
+        for s in range(3):
+            if n == 1:
+                M = [[0.5]]
+            elif n == 2:
+                M = [[0.0, 0.29 + 0.11 * s], [0.29 + 0.11 * s, 0.0]]
+            else:
+                M = block_graph(rs, n, k)
+            mats.append(M)
+        add_set('b%d' % n, mats)
+    rs = rsfor('x9'); add_set('x9', [block_graph(rs, 9, 3) for _ in range(12)])
+    rs = rsfor('x14'); add_set('x14', [block_graph(rs, 14, 4) for _ in range(10)])
+    rs = rsfor('b20'); add_set('b20', [block_graph(rs, 20, 4, pin=0.6, pout=0.05) for _ in range(4)])
+    rs = rsfor('sgn9'); add_set('sgn9', [block_graph(rs, 9, 3, signed=True) for _ in range(3)])
+    rs = rsfor('dis9'); add_set('dis9', [block_graph(rs, 9, 3, comp=1) for _ in range(3)])
+    rs = rsfor('iso9'); add_set('iso9', [block_graph(rs, 9, 3, iso=2) for _ in range(3)])
+    rs = rsfor('pend9'); add_set('pend9', [block_graph(rs, 9, 2, pend=True) for _ in range(3)])
+    add_set('tie9', [clique_graph(9, 3) for _ in range(3)])
+    add_set('cmp9', [complete_graph(9) for _ in range(3)])
+    add_set('edl9', [zeros(9) for _ in range(3)])
+    # two groups: the first four subjects have 3 blocks, the next four 4 blocks
+    rs = rsfor('grp9')
+    g9 = [block_graph(rs, 9, 3) for _ in range(4)] + [block_graph(rs, 9, 4) for _ in range(4)]
+    add_set('grp9', g9)
+    add_set('zgrp9', [negzero(M) for M in g9])
+    rs = rsfor('zb9'); zb = [block_graph(rs, 9, 3) for _ in range(3)]
+    add_set('zb9', [negzero(M) for M in zb])
+    add_set('eb9', zb)
+    # pre-calculated groups (GC3): A four subjects with 3 blocks, B three subjects with 4 blocks, C one subject
+    rs = rsfor('pA'); add_set('pA', [block_graph(rs, 9, 3) for _ in range(4)], 'a')
+    rs = rsfor('pB'); add_set('pB', [block_graph(rs, 9, 4) for _ in range(3)], 'b')
+    rs = rsfor('pC'); add_set('pC', [block_graph(rs, 9, 4) for _ in range(1)], 'c')
+    rs = rsfor('dyn6'); add_dyn_set('dyn6', 6, 2, 3, rs)
+    # the big parts, at n = 24
+    rs = rsfor('big24'); add_set('big24', [block_graph(rs, 24, 4, pin=0.5, pout=0.05) for _ in range(4)])
+    rs = rsfor('bigs24'); add_set('bigs24', [block_graph(rs, 24, 4, pin=0.5, pout=0.05, signed=True)])
+
+    # ------------------------------------------------------------------ part g1: GC1, All subjects (job path)
+    for algo, an in ((1, 'L'), (0, 'N')):
+        for n in (0, 1, 2, 5, 9):
+            for ns in (1, 2):
+                job('sh-%s-n%d-s%d' % (an, n, ns), 'g1', set='b%d' % n, nsub=ns, algo=algo)
+                if n <= 1:
+                    ok('sh-%s-n%d-s%d' % (an, n, ns))
+    # ---- g1m: more subjects, larger n
+    job('many-L-n9-s12', 'g1m', set='x9', nsub=12, algo=1)
+    job('many-N-n9-s12', 'g1m', set='x9', nsub=12, algo=0)
+    job('many-L-n14-s10', 'g1m', set='x14', nsub=10, algo=1)
+    job('sh-L-n20-s3', 'g1m', set='b20', nsub=3, algo=1)
+    job('sh-N-n20-s2', 'g1m', set='b20', nsub=2, algo=0)
+    job('g2-n20-L', 'g1m', kind='gc2', set='b20', nsub=4, algo=1, labels=lab(2, 2), np=npd(2))
+    # ---- g1g: GC4, the resolution (Louvain); the Newman job ignores it
+    for g in (0, 0.25, 0.5, 2, 4, 1000, 1e12, 'nan', -1):
+        job('gam-L-%s' % str(g).replace('.', 'p'), 'g1g', set='b9', nsub=2, algo=1, gamma=g)
+    ok('gam-L-1000', 'gam-L-1000000000000p0', 'gam-L-nan')
+    job('gam-N-3', 'g1g', set='b9', nsub=2, algo=0, gamma=3)
+    # ---- g1i: inputs
+    for algo, an in ((1, 'L'), (0, 'N')):
+        for wadj in (0, 1, 2):
+            job('sgn-%s-w%d' % (an, wadj), 'g1i', set='sgn9', nsub=3, algo=algo, wAdj=wadj, signed=1)
+        job('dis-%s' % an, 'g1i', set='dis9', nsub=3, algo=algo)
+        job('iso-%s' % an, 'g1i', set='iso9', nsub=3, algo=algo)       # isolated nodes: singleton communities
+        job('pend-%s' % an, 'g1i', set='pend9', nsub=3, algo=algo)     # a pendant node: a singleton community after a split
+        job('tie-%s' % an, 'g1i', set='tie9', nsub=3, algo=algo)
+        job('cmp-%s' % an, 'g1i', set='cmp9', nsub=3, algo=algo)
+        job('edl-%s' % an, 'g1i', set='edl9', nsub=3, algo=algo)
+        job('thp-%s' % an, 'g1i', set='b9', nsub=3, algo=algo, thr=[0.3, 0.6], thrType=1)
+        job('mask-%s' % an, 'g1i', set='b9', nsub=3, algo=algo, mask=[3, 8])
+    job('tha-L', 'g1i', set='b9', nsub=3, algo=1, thr=[0.2], thrType=2)
+    ok('sgn-L-w0', 'edl-L', 'edl-N')
+    # ---- g1r: random networks (doRandom): GraphVar's group step (arm G) and the engine's core (arm E)
+    for algo, an in ((1, 'L'), (0, 'N')):
+        job('rnd-%s-G' % an, 'g1r', set='b9', nsub=2, algo=algo, doRandom=1, nRandom=2, arm='G')
+        job('rnd-%s-E' % an, 'g1r', set='b9', nsub=2, algo=algo, doRandom=1, nRandom=2, arm='E')
+    job('rnd-L-otherfn', 'g1r', set='b9', nsub=2, algo=1, doRandom=1, nRandom=2, randFn='randmio_und', arm='G')
+    # ---- g1f: signed with the engine's objective, and the bug cases for the engine's core (arm E)
+    job('sgn-L-E', 'g1i', set='sgn9', nsub=3, algo=1, wAdj=0, signed=1, arm='E')
+    for nm, st, ns, algo, gam in (('n1', 'b1', 2, 1, 1), ('gam1e3', 'b9', 2, 1, 1000), ('edl', 'edl9', 2, 1, 1), ('edlN', 'edl9', 2, 0, 1),
+                                  ('n1N', 'b1', 2, 0, 1), ('n2', 'b2', 2, 1, 1), ('gam1e12', 'b9', 2, 1, 1e12)):
+        job('fix-%s-E' % nm, 'g1f', set=st, nsub=ns, algo=algo, gamma=gam, arm='E')
+    ok('fix-n1-E', 'fix-n1N-E')
+    # ---- g1d: dynamic subjects (documentation): n = 6, 2 subjects x 3 windows, both algorithms
+    for algo, an in ((1, 'L'), (0, 'N')):
+        job('dyn-%s' % an, 'g1d', kind='gc1dyn', set='dyn6', nsub=2, algo=algo)
+        ok('dyn-%s' % an)
+    # ------------------------------------------------------------------ part g2: GC2, Two groups, then the permutation test
+    G2 = [('eq', lab(4, 4)), ('uneq', lab(5, 3)), ('one', lab(1, 3)), ('one11', lab(1, 1)), ('three', lab(3, 3) + ['C']),
+          ('num', [1] * 4 + [2] * 4), ('prefix', lab(3, 3, 'A', 'AB'))]
+    for algo, an in ((1, 'L'), (0, 'N')):
+        for tag, lb in G2:
+            job('g2-%s-%s' % (tag, an), 'g2', kind='gc2', set='grp9', nsub=len(lb), algo=algo, labels=lb, np=npd(3))
+    job('g2-absent-L', 'g2', kind='gc2', set='grp9', nsub=8, algo=1, labels=lab(4, 4), selField='zzz')
+    job('g2-single-L', 'g2', kind='gc2', set='grp9', nsub=4, algo=1, labels=['A'] * 4)
+    job('g2-missing-L', 'g2', kind='gc2', set='grp9', nsub=8, algo=1, labels=lab(4, 4), omit=[3], np=npd(3))
+    job('g2-rnd-L', 'g2', kind='gc2', set='grp9', nsub=8, algo=1, labels=lab(4, 4), doRandom=1, nRandom=2)
+    job('g2-gam2-L', 'g2', kind='gc2', set='grp9', nsub=8, algo=1, gamma=2, labels=lab(4, 4), np=npd(3))
+    job('g2-thr2-L', 'g2', kind='gc2', set='grp9', nsub=8, algo=1, thr=[0.3, 0.6], thrType=1, labels=lab(4, 4), np=npd(2))
+    ok('g2-absent-L', 'g2-single-L', 'g2-rnd-L', 'g2-thr2-L-np1')
+    # the permutation test: nperm sweep and the two boxes (Louvain and Newman, equal groups)
+    for algo, an in ((1, 'L'), (0, 'N')):
+        for npm in (1, 2, 3, 10):
+            job('np-%s-n%d' % (an, npm), 'np', kind='gc2', set='grp9', nsub=8, algo=algo, labels=lab(4, 4), np=npd(npm))
+        for zh, mv in ((0, 0), (1, 0), (0, 1)):
+            job('np-%s-z%dv%d' % (an, zh, mv), 'np', kind='gc2', set='grp9', nsub=8, algo=algo, labels=lab(4, 4), np=npd(3, zh, mv))
+    for npm in (0, -1, 2.5):
+        jid = 'np-L-bad%s' % str(npm).replace('-', 'm').replace('.', 'p')
+        job(jid, 'np', kind='gc2', set='grp9', nsub=8, algo=1, labels=lab(4, 4), np=npd(npm))
+        ok(jid + '-np1')
+    # the engine's permutation core (arm E, the fixes on)
+    for algo, an in ((1, 'L'), (0, 'N')):
+        job('npE-%s-n3' % an, 'np', kind='gc2', set='grp9', nsub=8, algo=algo, labels=lab(4, 4), arm='E', np=npd(3, core='E'))
+        job('npE-%s-uneq' % an, 'np', kind='gc2', set='grp9', nsub=8, algo=algo, labels=lab(5, 3), arm='E', np=npd(3, core='E'))
+    # ------------------------------------------------------------------ part g3: GC3, pre-calculated groups (two GC1 jobs, then the test)
+    for algo, an in ((1, 'L'), (0, 'N')):
+        job('g3-%s-AB' % an, 'g3', kind='gc3', set='pA', set2='pB', nsub=4, nsub2=3, algo=algo, np=npd(3))
+        job('g3-%s-AC' % an, 'g3', kind='gc3', set='pA', set2='pC', nsub=4, nsub2=1, algo=algo, np=npd(3))
+    job('g3-L-AB-n6', 'g3', kind='gc3', set='pA', set2='pB', nsub=4, nsub2=3, algo=1, np=npd(6))
+    # ------------------------------------------------------------------ part z: Z/E pairs, one pair per item (a Z job and its E control)
+    for s, tag in (('zb9', 'Z'), ('eb9', 'E')):
+        for algo, an in ((1, 'L'), (0, 'N')):
+            job('z-gc1-%s-%s' % (an, tag), 'z', set=s, nsub=3, algo=algo)
+        job('z-gc4-L-%s' % tag, 'z', set=s, nsub=3, algo=1, gamma=2)
+    for s, tag in (('zgrp9', 'Z'), ('grp9', 'E')):
+        job('z-gc2-L-%s' % tag, 'z', kind='gc2', set=s, nsub=8, algo=1, labels=lab(4, 4), np=npd(3))
+    for tag, ng in (('Z', 1), ('E', 0)):
+        job('z-gc3-L-%s' % tag, 'z', kind='gc3', set='pA', set2='pB', nsub=4, nsub2=3, algo=1, np=npd(3, negz=ng))
+    # ------------------------------------------------------------------ part hz: the Plot_HZ window run with display-only stubs (a probe)
+    job('hz-gc1-L', 'hz', kind='gc1', set='b9', nsub=2, algo=1, hz=1)
+    job('hz-gc2-L', 'hz', kind='gc2', set='grp9', nsub=8, algo=1, labels=lab(4, 4), hz=1, np=npd(2))
+    job('hz-gc3-L', 'hz', kind='gc3', set='pA', set2='pB', nsub=4, nsub2=3, algo=1, hz=1, np=npd(2))
+    job('hz-gc2-N', 'hz', kind='gc2', set='grp9', nsub=8, algo=0, labels=lab(3, 5), hz=1, np=npd(2))
+    # ------------------------------------------------------------------ the permutation test with more permutations (part np1k)
+    for algo, an in ((1, 'L'), (0, 'N')):
+        job('np-%s-n20' % an, 'np1k', kind='gc2', set='grp9', nsub=8, algo=algo, labels=lab(4, 4), np=npd(20))
+    # ------------------------------------------------------------------ the big parts, at n = 24 (one part each)
+    job('big1-L', 'big1', set='big24', nsub=1, algo=1)
+    job('big2-N', 'big2', set='big24', nsub=2, algo=0)
+    job('big3-L', 'big3', kind='gc2', set='big24', nsub=4, algo=1, labels=lab(2, 2), np=npd(2))
+    job('big4-L-sgn', 'big4', set='bigs24', nsub=1, algo=1, wAdj=0, signed=1, arm='E')
+
+    # ------------------------------------------------------------------ direct calls
+    rsx = rsfor('cmp')
+    cmpc = [('one', [1], [1]), ('one-mod', [1] * 6, [1] * 6), ('ident', [1, 1, 2, 2, 3, 3], [1, 1, 2, 2, 3, 3]),
+            ('perm', [1, 1, 2, 2, 3, 3], [3, 3, 1, 1, 2, 2]), ('sizetie', [1, 1, 2, 2, 3, 3], [1, 2, 1, 2, 1, 2]),
+            ('uneq-m', [1, 1, 1, 2, 2, 3], [1, 2, 2, 2, 2, 2]), ('gap', [1, 1, 3, 3, 3, 1], [1, 2, 2, 1, 2, 1]),
+            ('gap2', [1, 1, 3, 3, 3, 1], [2, 2, 5, 5, 5, 2]), ('single', [1, 2, 3, 4], [1, 1, 2, 2]),
+            ('single2', [1, 2, 3, 4], [4, 3, 2, 1]), ('empty-b', [1, 2], []), ('len-mismatch', [1, 1, 2], [1, 2]),
+            ('zero-label', [0, 1, 1], [1, 1, 2])]
+    for i, (n, ma, mb) in enumerate([(2, 2, 2), (6, 2, 3), (9, 3, 3), (9, 9, 3), (20, 4, 4), (30, 6, 9), (9, 1, 5)]):
+        a = [1 + rsx.randrange(ma) for _ in range(n)]
+        b = [1 + rsx.randrange(mb) for _ in range(n)]
+        cmpc.append(('rnd%02d-n%d' % (i, n), a, b))
+    ok('cmp:empty-b')
+    rsc = [1, 2, 3, 5, 8, 13, 41, 100]
+    rs_cases = [{'id': 'rs-c%d-s%d' % (c, s), 'c': c, 'seed': 500 * s + c + 7} for c in rsc for s in (1, 2)] + \
+               [{'id': 'rs-c0-s1', 'c': 0, 'seed': 91}]
+    return {'J': J, 'sets': sets, 'jobs': jobs, 'cmp': [{'id': c[0], 'a': c[1], 'b': c[2]} for c in cmpc], 'rs': rs_cases}
+
+
+def rec(kind, error_ok=False, outputs=False, optional_if_error_of=None):
+    d = {'kind': kind, 'error_ok': bool(error_ok), 'outputs': bool(outputs)}
+    if optional_if_error_of:
+        d['optional_if_error_of'] = optional_if_error_of
+    return d
+
+
+def expected(d):
+    """TRIAL_EXPECT.json from the kit: the records drivers/ref_p208.m writes for it, by the driver's own control flow (run_chain, run_np2,
+    run_gc3, hz_call). A record that depends on a job that may stop on purpose is optional when that job carries an error."""
+    parts = {p: {} for g in PARTS_BY_GROUP.values() for p in g}
+    parts['env'] = {'p208-env': rec('env'), 'p208-env-logged': rec('env')}
+    for c in d['rs']:
+        parts['rs'][c['id']] = rec('rs', outputs=True)
+    for c in d['cmp']:
+        parts['cmp'][c['id']] = rec('cmp', error_ok=('cmp:' + c['id']) in ERROR_OK, outputs=True)
+    for jb in d['jobs']:
+        out = parts[jb['part']]
+        jid, kind = jb['id'], jb['kind']
+        job_ok = jid in ERROR_OK
+        out[jid + '-begin'] = rec('begin')
+        out[jid] = rec('job', error_ok=job_ok, outputs=True)
+        dep = jid if job_ok else None            # a record that follows a job that may stop is optional when it stops
+        if jb['hz'] == 1 and kind != 'gc3':
+            out[jid + '-hz-begin'] = rec('begin', optional_if_error_of=dep)
+            out[jid + '-hz'] = rec('hz', optional_if_error_of=dep)
+        elif kind == 'gc2' and jb['np']:
+            thr = jb['thr']
+            nthr = 1 if sum(thr) == 0 else len(thr)
+            prev = dep
+            for it in range(1, nthr + 1):
+                case = '%s-np%d' % (jid, it)
+                out[case + '-begin'] = rec('begin', optional_if_error_of=prev)
+                out[case] = rec('np', error_ok=case in ERROR_OK, outputs=jb['np']['core'] == 'E', optional_if_error_of=prev)
+                prev = case if case in ERROR_OK else prev
+        elif kind == 'gc3':
+            out[jid + '-B'] = rec('job', error_ok=(jid + '-B') in ERROR_OK, outputs=True, optional_if_error_of=dep)
+            if jb['hz'] == 1:
+                out[jid + '-hz-begin'] = rec('begin', optional_if_error_of=dep)
+                out[jid + '-hz'] = rec('hz', optional_if_error_of=dep)
+            else:
+                out[jid + '-np-begin'] = rec('begin', optional_if_error_of=dep)
+                out[jid + '-np'] = rec('np', error_ok=(jid + '-np') in ERROR_OK, outputs=jb['np']['core'] == 'E', optional_if_error_of=dep)
+    groups = {g: list(ps) for g, ps in PARTS_BY_GROUP.items()}
+    return {'kit': 'p208-trial', 'driver': 'drivers/ref_p208.m', 'groups': groups, 'parts': {p: parts[p] for g in groups.values() for p in g}}
+
+
+def main(out):
+    d = build()
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, 'p208_in.bin'), 'wb') as f:
+        f.write(b''.join(struct.pack('>d', x) for x in W))
+    with open(os.path.join(out, 'p208_in.json'), 'w') as f:
+        json.dump(d, f, sort_keys=True, separators=(',', ':'))
+        f.write('\n')
+    with open(os.path.join(out, 'TRIAL_EXPECT.json'), 'w') as f:
+        json.dump(expected(d), f, indent=1)
+        f.write('\n')
+    print('trial kit: jobs %d, sets %d, words %d, cmp %d, rs %d' % (len(jobs), len(sets), len(W), len(d['cmp']), len(d['rs'])))
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 2:
+        sys.exit('usage: gen_p208_trial.py OUT_DIR')
+    main(sys.argv[1])

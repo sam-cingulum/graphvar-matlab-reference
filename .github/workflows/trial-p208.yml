@@ -1,0 +1,289 @@
+name: "P2-08 TRIAL (tiny made-up kit) on genuine MATLAB, gated: run this before the registered ref-p208.yml run"
+# What this is: ref-p208.yml's battery, step for step, on a tiny made-up kit (tools/gen_p208_trial.py, TRIAL_EXPECT.json beside it), so that a
+# plain harness bug (a missing path, a crash in a logger, a setup step a job shape needs) is found here and not in the ONE registered run
+# of drivers/ref_p208.m. The trial is never scored and may be dispatched again and again until it passes; it never reads or writes
+# the registered kit or its results, and it never touches a locked prediction. The registered run is dispatched only after a trial PASSES, on a
+# commit whose driver files are byte-identical to the trial's (gate/README.md, "Trial runs").
+# Same environment as the registered run: the same gate (cpu_guard, gate/open, gate/close), the same MATLAB release and products, the same
+# fetched GraphVar and BCT, the same logged copy of modularity_und, the same driver call per part. Changed: the kit, the paths (cases/p208-trial,
+# results/p208-trial), short step timeouts, three draws per OS (the gate refuses unapproved CPUs, as in the registered run), and a check per job
+# (tools/trial_check.py) in place of scoring. A draw whose CPU is refused ends as success with a refusal record and is not counted.
+# The trial passes or fails in the `verdict` job (tools/trial_check.py verdict), never by the colour of single draws: PASS only if every group of
+# parts has an approved draw, every approved draw's MATLAB steps and trial_check passed, and the approved draws of one group wrote identical
+# outputs_sha256.txt (a run-dependent field in a record shows as a difference).
+on: workflow_dispatch
+permissions:
+  contents: read
+env:
+  MKL_CBWR: COMPATIBLE
+  MKL_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+jobs:
+  battery:
+    name: battery (${{ matrix.os }}, ${{ matrix.draw }}, ${{ matrix.group }})
+    # Groups of parts as in ref-p208.yml. a: env rs cmp g1 g1m g1g g1i g1r g1f g1d; b: g2 np g3 z hz; c: np1k big1 big4; d: big2 big3.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+        draw: [1, 2, 3]
+        group: [a, b, c, d]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      # A refused CPU (cpu_guard.sh exit 86) ends the draw early: the refusal is recorded (cpu.txt + refused.txt, uploaded as the draw
+      # record), every later step is skipped, and the job ends success. Any other guard failure fails the job.
+      - id: cpu
+        name: Approved CPU only
+        env:
+          DRAW: ${{ matrix.os }} draw ${{ matrix.draw }} group ${{ matrix.group }}
+        run: |
+          set -uo pipefail
+          mkdir -p results/p208-trial
+          rc=0
+          gate/cpu_guard.sh results/p208-trial/cpu.txt 2> "$RUNNER_TEMP/cpu_guard_stderr.txt" || rc=$?
+          cat "$RUNNER_TEMP/cpu_guard_stderr.txt" >&2
+          if [ "$rc" = 0 ]; then
+            echo "approved=true" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" = 86 ]; then
+            printf 'REFUSED\t%s\t%s\trun=%s attempt=%s sha=%s\n' "$DRAW" "$(head -n 1 "$RUNNER_TEMP/cpu_guard_stderr.txt")" \
+              "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" | tee results/p208-trial/refused.txt
+            echo "approved=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=CPU refused::$DRAW: $(head -n 1 "$RUNNER_TEMP/cpu_guard_stderr.txt"); draw recorded and skipped"
+          else
+            echo "cpu_guard.sh failed with exit $rc, which is not a refusal" >&2
+            exit "$rc"
+          fi
+      - name: Generate the trial kit (made-up inputs and TRIAL_EXPECT.json)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          python3 -I tools/gen_p208_trial.py cases/p208-trial
+      - name: Record input hashes
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: |
+          set -euo pipefail
+          (cd cases/p208-trial && find . -type f | LC_ALL=C sort | xargs sha256sum) | tee results/p208-trial/inputs_sha256.txt
+          sha256sum tools/gen_p208_trial.py tools/p208_make_logged.py drivers/ref_p208.m | tee -a results/p208-trial/inputs_sha256.txt
+          find drivers/p208 -type f | LC_ALL=C sort | xargs sha256sum | tee -a results/p208-trial/inputs_sha256.txt
+      - name: Fetch and verify GraphVar 2.03a from NITRC (never committed)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: tools/fetch_graphvar.sh "$RUNNER_TEMP/gv"
+      - name: Fetch and verify BCT 2019-03-03 (never committed)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: tools/fetch_bct.sh "$RUNNER_TEMP/bct"
+      - name: Generate the logged copy of modularity_und (run time only, never uploaded; its sha256 is recorded)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: |
+          set -euo pipefail
+          python3 -I tools/p208_make_logged.py "$RUNNER_TEMP/bct/2019_03_03_BCT" "$RUNNER_TEMP/p208logged" results/p208-trial/logged_sha256.txt
+      # No MEX file is built or used: every part is plain MATLAB (as in ref-p208.yml).
+      - id: setup
+        name: Genuine MATLAB R2026b, gated (exact CPU, pinned binaries, ABI preflight, effective-MKL probe)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        uses: ./gate/open
+        with:
+          products: Statistics_and_Machine_Learning_Toolbox
+          record: results/p208-trial/cpu.txt
+          out: results/p208-trial/gate
+      - name: "Trial p208, part env (environment, the logged copy, the window defaults)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-trial', 'results/p208-trial', 'env', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Trial p208, part rs (randsample against randperm)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-trial', 'results/p208-trial', 'rs', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Trial p208, part cmp (Compare_communities)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-trial', 'results/p208-trial', 'cmp', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Trial p208, part g1 (GC1 shapes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-trial', 'results/p208-trial', 'g1', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Trial p208, part g1m (GC1 many subjects)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-trial', 'results/p208-trial', 'g1m', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Trial p208, part g1g (GC4 resolution)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-trial', 'results/p208-trial', 'g1g', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Trial p208, part g1i (GC1 inputs)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-trial', 'results/p208-trial', 'g1i', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Trial p208, part g1r (GC1 random networks)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-trial', 'results/p208-trial', 'g1r', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Trial p208, part g1f (engine rule B1)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-trial', 'results/p208-trial', 'g1f', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Trial p208, part g1d (dynamic subjects)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-trial', 'results/p208-trial', 'g1d', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Trial p208, part g2 (GC2 two groups)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'b' }}
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-trial', 'results/p208-trial', 'g2', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Trial p208, part np (permutation test)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'b' }}
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-trial', 'results/p208-trial', 'np', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Trial p208, part g3 (GC3 pre-calculated groups)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'b' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-trial', 'results/p208-trial', 'g3', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Trial p208, part z (Z and E pairs)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'b' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-trial', 'results/p208-trial', 'z', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Trial p208, part hz (Plot_HZ probe)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'b' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-trial', 'results/p208-trial', 'hz', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Trial p208, part np1k (permutation test, 1000 permutations)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'c' }}
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-trial', 'results/p208-trial', 'np1k', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Trial p208, part big1 (n = 268, Louvain)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'c' }}
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-trial', 'results/p208-trial', 'big1', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Trial p208, part big4 (n = 268, signed, engine objective)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'c' }}
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-trial', 'results/p208-trial', 'big4', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Trial p208, part big2 (n = 268, Newman)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'd' }}
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-trial', 'results/p208-trial', 'big2', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Trial p208, part big3 (n = 268, two groups)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'd' }}
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-trial', 'results/p208-trial', 'big3', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: Genuine MATLAB R2026b, gated (closing effective-MKL probe)
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        uses: ./gate/close
+        with:
+          out: results/p208-trial/gate
+      - name: Hash outputs
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          mkdir -p results/p208-trial/blobs
+          (cd results/p208-trial && sha256sum p208_*.jsonl && find blobs -type f | LC_ALL=C sort | xargs -r cat | sha256sum | sed 's/-$/ blobs (concatenated, sorted by name)/') | tee results/p208-trial/outputs_sha256.txt
+      - name: Trial check (every expected record, no unexpected one, no error unless allowed, outputs not empty)
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          python3 -I tools/trial_check.py results/p208-trial cases/p208-trial/TRIAL_EXPECT.json --group "${{ matrix.group }}" | tee results/p208-trial/trial_check.txt
+      - name: Upload
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: trial-p208-${{ matrix.os }}-${{ matrix.draw }}-${{ matrix.group }}
+          path: results/p208-trial
+      - name: Draw record (the CPU refusal, or the gate's verdicts, the check and the output hashes)
+        if: ${{ always() && steps.cpu.outputs.approved != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: trial-draw-${{ matrix.os }}-${{ matrix.draw }}-${{ matrix.group }}-a${{ github.run_attempt }}
+          path: |
+            results/p208-trial/cpu.txt
+            results/p208-trial/refused.txt
+            results/p208-trial/gate/gate_open.txt
+            results/p208-trial/gate/gate_close.txt
+            results/p208-trial/trial_check.txt
+            results/p208-trial/outputs_sha256.txt
+          if-no-files-found: error
+  # The trial's verdict (tools/trial_check.py verdict, modelled on ref-g1-gated.yml's). It reads only draw-record archives fetched through this
+  # repository's own run API, each checked against the provider's SHA-256 digest before any record is read. PASS only if every group of parts has
+  # an approved-CPU draw, every approved draw's job ended success with GRAPH_GATE_PASS and TRIAL_CHECK_PASS, and the approved draws of one group
+  # wrote identical outputs_sha256.txt. It runs even if draws failed, and it needs every draw.
+  verdict:
+    needs: battery
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch this attempt's jobs, artifact listing and trial draw records (this repository's own run API)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          v="$RUNNER_TEMP/verdict"
+          mkdir -p "$v/zips"
+          gh api --paginate "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | {name, conclusion} | tojson' > "$v/jobs.jsonl"
+          gh api --paginate "repos/$REPO/actions/runs/$RUN/artifacts?per_page=100" --jq '.artifacts[] | tojson' > "$v/artifacts.jsonl"
+          python3 -I tools/trial_check.py fetch-list "$v/artifacts.jsonl" "$RUN" "$ATTEMPT" > "$v/fetch.txt"
+          while read -r id name; do
+            gh api "repos/$REPO/actions/artifacts/$id/zip" > "$v/zips/$name.zip"
+          done < "$v/fetch.txt"
+          python3 -I tools/gen_p208_trial.py "$v/kit"
+          cat "$v/jobs.jsonl" "$v/fetch.txt"
+      - name: Verdict (each archive's bytes checked against the provider's digest before its record is read)
+        env:
+          BATTERY_RESULT: ${{ needs.battery.result }}
+        run: >-
+          python3 -I tools/trial_check.py verdict "$RUNNER_TEMP/verdict/jobs.jsonl" "$RUNNER_TEMP/verdict/artifacts.jsonl"
+          "$RUNNER_TEMP/verdict/zips" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$BATTERY_RESULT"
+          "$RUNNER_TEMP/verdict/kit/TRIAL_EXPECT.json"
