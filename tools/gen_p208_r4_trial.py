@@ -30,14 +30,15 @@ TRIAL_EXPECT_R4.json
 import json
 import os
 import random
+import struct
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import gen_p208 as G  # noqa: E402
-import gen_p208_r4 as R  # noqa: E402
+import gen_p208 as G  # noqa: E402  (block_graph, add_set, job and the word layout, as gen_p208_conf.py; gen_p208.py's bytes are pinned)
 
 J = 20268208
+KIT = 'p208_r4_in'                 # the file names drivers/ref_p208_r4.m reads (the real kit's names, trial content)
 ID = 'tr4-'
 SET = 'tr4_'
 EXPECT_FILE = 'TRIAL_EXPECT_R4.json'
@@ -51,6 +52,27 @@ EXPECT_ERROR_R4 = {
     ID + 'sel-three-L-E': REFUSAL,
     ID + 'sel-three-N-E': REFUSAL,
 }
+
+
+def npd(nperm, zh=1, mv=1, core='G'):
+    return {'nperm': nperm, 'doZh': zh, 'doMInVIn': mv, 'core': core, 'negz': 0}
+
+
+def lab(*runs):
+    """labels in file order from (label, count) pairs"""
+    out = []
+    for value, count in runs:
+        out += [value] * count
+    return out
+
+
+def write_kit(out, name, d, words):
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, name + '.bin'), 'wb') as f:
+        f.write(b''.join(struct.pack('>d', x) for x in words))
+    with open(os.path.join(out, name + '.json'), 'w') as f:
+        json.dump(d, f, sort_keys=True, separators=(',', ':'))
+        f.write('\n')
 
 
 def rsfor9(tag):
@@ -75,7 +97,7 @@ def sets():
 
 
 def jobs():
-    j, npd, lab = G.job, R.npd, R.lab
+    j = G.job
     AB44, AB53 = lab(('A', 4), ('B', 4)), lab(('A', 5), ('B', 3))
     # ---------------------------------------------------------------- np4 (group a): GC2 core G, both switches, threshold; GC3
     j(ID + 'np-L-eq-n3', 'np4', kind='gc2', set='tr4_g9', nsub=8, algo=1, labels=AB44, np=npd(3))
@@ -218,7 +240,7 @@ def expected(d):
 
 def main(out):
     d, words = build()
-    R.write_kit(out, R.KIT, d, words)
+    write_kit(out, KIT, d, words)
     with open(os.path.join(out, EXPECT_FILE), 'w') as f:
         json.dump(expected(d), f, indent=1)
         f.write('\n')
