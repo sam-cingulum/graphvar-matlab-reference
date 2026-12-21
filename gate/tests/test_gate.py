@@ -1681,7 +1681,17 @@ class PairGateTest(unittest.TestCase):
 TRIAL_CHECK = REPO / "tools" / "trial_check.py"
 GEN_TRIAL = REPO / "tools" / "gen_p208_trial.py"
 GEN_REAL = REPO / "tools" / "gen_p208.py"
+GEN_REAL_CONF = REPO / "tools" / "gen_p208_conf.py"
 GEN_REAL_SHA256 = "4d893e407c059ac5a58872404ba828ebac19bb70f5cb578c6159176f60caf5e1"
+T = "tr-"          # every case id of the trial kit starts with this, and every set name with TS (the real kits' never do)
+TS = "tr_"
+
+
+def real_kits(folder):
+    """the registered kit files (main and conf) generated into `folder`"""
+    assert run_py(GEN_REAL, folder).returncode == 0
+    assert run_py(GEN_REAL_CONF, folder).returncode == 0
+    return folder
 
 
 def run_py(*args, env=None):
@@ -1699,6 +1709,7 @@ class TrialKitTestBase(unittest.TestCase):
         assert run.returncode == 0, run.stderr
         cls.expect = json.loads((cls.kit / "TRIAL_EXPECT.json").read_text())
         cls.q = json.loads((cls.kit / "p208_in.json").read_text())
+        cls.conf = json.loads((cls.kit / "p208_conf_in.json").read_text())
 
     @classmethod
     def tearDownClass(cls):
@@ -1723,7 +1734,7 @@ class TrialWorkflowShapeTest(unittest.TestCase):
 
     def test_the_driver_calls_are_the_registered_runs_on_the_trial_paths(self):
         real, trial = self.battery_steps(self.REAL), self.battery_steps(self.TEXT)
-        self.assertEqual(len(real), 20)
+        self.assertEqual(len(real), 21)
         self.assertEqual([r[0] for r in real], [t[0] for t in trial])
         for r, t in zip(real, trial):
             command = r[3]
@@ -1735,7 +1746,18 @@ class TrialWorkflowShapeTest(unittest.TestCase):
             self.assertLessEqual(t[2], 15, f"{t[0]}: the trial's step timeouts are short")
             self.assertLessEqual(t[2], r[2], t[0])
             self.assertIn(self.APPROVED, self.TEXT.split(f'part {t[0]} ', 1)[1].split("uses: matlab-actions", 1)[0])
-        self.assertEqual(self.TEXT.count("ref_p208("), 20)
+        self.assertEqual(self.TEXT.count("ref_p208("), 21)
+
+    def test_both_workflows_run_part_conf_in_group_a_on_the_driver_call_of_every_other_part(self):
+        for text in (self.REAL, self.TEXT):
+            conf = [step for step in self.battery_steps(text) if step[0] == "conf"]
+            self.assertEqual(len(conf), 1)
+            self.assertEqual(conf[0][1], "a")
+            self.assertIn("'conf', fullfile(getenv('RUNNER_TEMP'),'p208logged'))", conf[0][3])
+            parts = [step[0] for step in self.battery_steps(text) if step[1] == "a"]
+            self.assertEqual(parts[-1], "conf")                      # after g1d, the last part of group a
+        self.assertIn("python3 -I tools/gen_p208_conf.py cases/p208", self.REAL)
+        self.assertNotIn("gen_p208_conf", self.TEXT)               # the trial's own generator writes the trial's conf kit too
 
     def test_same_environment_as_the_registered_run(self):
         def top(text):
@@ -1748,11 +1770,12 @@ class TrialWorkflowShapeTest(unittest.TestCase):
             self.assertIn(key, self.REAL)
         self.assertIn("os: [ubuntu-22.04, ubuntu-24.04]", self.TEXT)
         self.assertIn("group: [a, b, c, d]", self.TEXT)
-        self.assertRegex(self.TEXT, r"draw: \[1, 2, 3\]")
+        self.assertRegex(self.TEXT, r"draw: \[1, 2, 3, 4, 5, 6\]")
+        self.assertIn("draw: [1, 2, 3, 4, 5, 6]", self.REAL)         # as many draws as the registered run
         self.assertIn("fail-fast: false", self.TEXT)
         # the same driver and helper bytes are hashed into inputs_sha256.txt as in the registered run (the lead compares those lines)
         self.assertIn("sha256sum tools/gen_p208_trial.py tools/p208_make_logged.py drivers/ref_p208.m", self.TEXT)
-        self.assertIn("sha256sum tools/gen_p208.py tools/p208_make_logged.py drivers/ref_p208.m", self.REAL)
+        self.assertIn("sha256sum tools/gen_p208.py tools/gen_p208_conf.py tools/p208_make_logged.py drivers/ref_p208.m", self.REAL)
         self.assertIn("find drivers/p208 -type f | LC_ALL=C sort | xargs sha256sum", self.TEXT)
 
     def test_the_groups_of_parts_are_those_of_trial_expect(self):
@@ -1866,7 +1889,9 @@ class TrialWorkflowShapeTest(unittest.TestCase):
 
 
 class TrialKitTest(TrialKitTestBase):
-    """tools/gen_p208_trial.py: the real kit's schema, tiny, deterministic, nothing copied from the real kit."""
+    """tools/gen_p208_trial.py: the real kit's schema, tiny, deterministic, nothing shared with a registered run's kit."""
+
+    KIT_FILES = ("p208_in.json", "p208_in.bin", "p208_conf_in.json", "p208_conf_in.bin", "TRIAL_EXPECT.json")
 
     def test_gen_p208_is_the_pinned_file_and_is_never_run_with_changes(self):
         self.assertEqual(sha(GEN_REAL), GEN_REAL_SHA256)
@@ -1875,97 +1900,189 @@ class TrialKitTest(TrialKitTestBase):
         with scratch_dir() as tmp:
             again = pathlib.Path(tmp) / "again"
             self.assertEqual(run_py(GEN_TRIAL, again).returncode, 0)
-            for name in ("p208_in.json", "p208_in.bin", "TRIAL_EXPECT.json"):
+            self.assertEqual(sorted(p.name for p in again.iterdir()), sorted(self.KIT_FILES))
+            for name in self.KIT_FILES:
                 self.assertEqual((again / name).read_bytes(), (self.kit / name).read_bytes(), name)
 
-    def matrices(self, q, binary):
-        out = {}
-        for name, s in q["sets"].items():
-            n = s["n"]
-            for sub in s["subjects"]:
-                for w in range(max(sub["nwin"], 1)):
-                    off = (sub["off"] + w * n * n) * 8
-                    out[(name, sub["name"], w)] = (n, binary[off:off + 8 * n * n])
-        return out
+    def run_overlap(self, trial, *real):
+        run = run_py(TRIAL_CHECK, "overlap", trial, *real)
+        return run.returncode, run.stdout
 
-    def test_no_matrix_is_shared_with_the_real_kit(self):
+    def test_nothing_is_shared_with_the_registered_kits(self):
+        """THE RULE for every trial kit: no input of any kind is one a registered run also uses (matrices, set names, case ids, cmp pairs,
+        partitions, randsample (c, seed) pairs, seeds, the job seed J), against the real main kit AND the real conf kit"""
         with scratch_dir() as tmp:
-            real = pathlib.Path(tmp) / "real"
-            self.assertEqual(run_py(GEN_REAL, real).returncode, 0)
+            real = real_kits(pathlib.Path(tmp) / "real")
+            code, out = self.run_overlap(self.kit, real)
+            self.assertEqual(code, 0, out)
+            self.assertTrue(out.startswith("KIT_OVERLAP_NONE\n"), out)
+            for kind in ("matrices", "set names", "job ids", "cmp ids", "rs ids", "cmp pairs", "partitions", "rs (c, seed)", "seeds", "job seed J"):
+                self.assertRegex(out, rf"(?m)^{re.escape(kind)} +[1-9]\d* +[1-9]\d* +0$")      # something to compare, and nothing shared
+            # and the same by hand for the strongest of them
             rq = json.loads((real / "p208_in.json").read_text())
-            real_m = {v for v in self.matrices(rq, (real / "p208_in.bin").read_bytes()).values() if v[0] > 0}
-            mine = {k: v for k, v in self.matrices(self.q, (self.kit / "p208_in.bin").read_bytes()).items() if v[0] > 0}
-            self.assertGreater(len(mine), 60)
-            self.assertEqual([k for k, v in mine.items() if v in real_m], [])
-            self.assertEqual(self.q["J"], json.loads((real / "p208_in.json").read_text())["J"])    # the driver seeds from J
+            rc = json.loads((real / "p208_conf_in.json").read_text())
+            for kit in (self.q, self.conf):
+                self.assertNotEqual(kit["J"], rq["J"])
+                self.assertNotEqual(kit["J"], rc["J"])
+                self.assertTrue(all(c["id"].startswith(T) for c in kit["cmp"] + kit["rs"] + kit["jobs"]))
+                self.assertTrue(all(name.startswith(TS) for name in kit["sets"]))
+                for job in kit["jobs"]:
+                    self.assertTrue(job["set"].startswith(TS) and job.get("set2", TS).startswith(TS), job["id"])
+            real_pairs = {(tuple(c["a"]), tuple(c["b"])) for c in rq["cmp"]}
+            self.assertEqual([c["id"] for c in self.q["cmp"] if (tuple(c["a"]), tuple(c["b"])) in real_pairs], [])
+            self.assertEqual(len(self.q["cmp"]), 20)
+
+    def test_the_overlap_check_finds_every_kind_of_shared_input(self):
+        """each kind of shared input fails the check, one at a time (a check that never fails proves nothing)"""
+        with scratch_dir() as tmp:
+            tmp = pathlib.Path(tmp)
+            real = real_kits(tmp / "real")
+            rq = json.loads((real / "p208_in.json").read_text())
+            rc = json.loads((real / "p208_conf_in.json").read_text())
+            self.assertEqual(self.run_overlap(real, real)[0], 1)                  # a real kit is all overlap
+
+            def mutate(name, change):
+                folder = tmp / name
+                shutil.copytree(self.kit, folder)
+                q = json.loads((folder / "p208_in.json").read_text())
+                change(q, folder)
+                (folder / "p208_in.json").write_text(json.dumps(q))
+                code, out = self.run_overlap(folder, real)
+                self.assertEqual(code, 1, name)
+                self.assertTrue(out.startswith("KIT_OVERLAP_FOUND\n"), out)
+                return out
+
+            def same_j(q, folder): q["J"] = rq["J"]
+            self.assertRegex(mutate("j", same_j), r"(?m)^job seed J +\d+ +\d+ +1$")
+            self.assertRegex(mutate("j2", lambda q, f: q.update(J=rc["J"])), r"(?m)^job seed J +\d+ +\d+ +1$")
+
+            def rs_pair(q, folder): q["rs"][0].update(c=rq["rs"][0]["c"], seed=rq["rs"][0]["seed"])
+            self.assertRegex(mutate("rs", rs_pair), r"(?m)^rs \(c, seed\) +\d+ +\d+ +1$")
+            self.assertRegex(mutate("rs2", lambda q, f: q["rs"][1].update(c=rc["rs"][0]["c"], seed=rc["rs"][0]["seed"])),
+                             r"(?m)^rs \(c, seed\) +\d+ +\d+ +1$")
+            self.assertRegex(mutate("seed", lambda q, f: q["rs"][2].update(seed=rq["rs"][0]["seed"])), r"(?m)^seeds +\d+ +\d+ +1$")
+            self.assertRegex(mutate("rsid", lambda q, f: q["rs"][0].update(id=rq["rs"][0]["id"])), r"(?m)^rs ids +\d+ +\d+ +1$")
+            self.assertRegex(mutate("jobid", lambda q, f: q["jobs"][0].update(id=rq["jobs"][0]["id"])), r"(?m)^job ids +\d+ +\d+ +1$")
+            self.assertRegex(mutate("jobid2", lambda q, f: q["jobs"][0].update(id=rc["jobs"][0]["id"])), r"(?m)^job ids +\d+ +\d+ +1$")
+            self.assertRegex(mutate("cmpid", lambda q, f: q["cmp"][0].update(id=rq["cmp"][0]["id"])), r"(?m)^cmp ids +\d+ +\d+ +1$")
+            self.assertRegex(mutate("cmp", lambda q, f: q["cmp"][0].update(a=rq["cmp"][2]["a"], b=rq["cmp"][2]["b"])),
+                             r"(?m)^cmp pairs +\d+ +\d+ +1$")
+            self.assertRegex(mutate("part", lambda q, f: q["cmp"][1].update(a=rq["cmp"][3]["a"])), r"(?m)^partitions +\d+ +\d+ +1$")
+
+            def set_name(q, folder):
+                q["sets"]["b12"] = q["sets"].pop(next(iter(q["sets"])))
+            self.assertRegex(mutate("set", set_name), r"(?m)^set names +\d+ +\d+ +1$")
+
+            # a trial matrix equal to a real one: the real 12 x 12 matrix of set b12, subject 1, appended to the trial kit as a set of its own
+            real_set = rq["sets"]["b12"]
+            at = real_set["subjects"][0]["off"] * 8
+            real_words = (real / "p208_in.bin").read_bytes()[at:at + 8 * 144]
+            self.assertEqual(len(real_words), 8 * 144)
+            self.assertNotIn(12, {s["n"] for s in self.q["sets"].values()})
+            folder = tmp / "matrix"
+            shutil.copytree(self.kit, folder)
+            q = json.loads((folder / "p208_in.json").read_text())
+            off = (folder / "p208_in.bin").stat().st_size // 8
+            with open(folder / "p208_in.bin", "ab") as f:
+                f.write(real_words)
+            q["sets"][TS + "probe"] = {"n": 12, "subjects": [{"name": "s001", "off": off, "nwin": 0}]}
+            (folder / "p208_in.json").write_text(json.dumps(q))
+            code, out = self.run_overlap(folder, real)
+            self.assertEqual(code, 1)
+            self.assertRegex(out, r"(?m)^matrices +\d+ +\d+ +1$")
+            self.assertIn("shared matrices: n=12", out)
+
+    def test_the_overlap_check_needs_kits_and_never_passes_on_an_empty_folder(self):
+        with scratch_dir() as tmp:
+            run = run_py(TRIAL_CHECK, "overlap", tmp, self.kit)
+            self.assertEqual(run.returncode, 1)
+            self.assertIn("TRIAL_OVERLAP_FAIL", run.stdout)
+        self.assertEqual(run_py(TRIAL_CHECK, "overlap").returncode, 2)
 
     def test_same_schema_as_the_real_kit(self):
         with scratch_dir() as tmp:
-            real = pathlib.Path(tmp) / "real"
-            self.assertEqual(run_py(GEN_REAL, real).returncode, 0)
+            real = real_kits(pathlib.Path(tmp) / "real")
             rq = json.loads((real / "p208_in.json").read_text())
+            rc = json.loads((real / "p208_conf_in.json").read_text())
         self.assertEqual(sorted(self.q), sorted(rq))
-        real_keys = set().union(*[set(j) for j in rq["jobs"]])
-        for job in self.q["jobs"]:
+        self.assertEqual(sorted(self.conf), sorted(rc))
+        real_keys = set().union(*[set(j) for j in rq["jobs"] + rc["jobs"]])
+        for job in self.q["jobs"] + self.conf["jobs"]:
             self.assertLessEqual(set(job), real_keys, job["id"])
             self.assertTrue({"id", "part", "arm", "kind", "algo", "gamma", "thr", "thrType", "wAdj", "mask", "doRandom", "nRandom",
                              "randFn", "labels", "omit", "field", "selField", "np", "signed", "hz", "set", "nsub"} <= set(job), job["id"])
         self.assertEqual(sorted(self.q["cmp"][0]), sorted(rq["cmp"][0]))
         self.assertEqual(sorted(self.q["rs"][0]), sorted(rq["rs"][0]))
+        self.assertEqual(sorted(self.conf["rs"][0]), sorted(rc["rs"][0]))
+        self.assertEqual(self.conf["cmp"], [])
         self.assertEqual(sorted(next(iter(self.q["sets"].values()))), sorted(next(iter(rq["sets"].values()))))
         self.assertEqual({j["kind"] for j in self.q["jobs"]}, {j["kind"] for j in rq["jobs"]})
         self.assertEqual({j["arm"] for j in self.q["jobs"]}, {j["arm"] for j in rq["jobs"]})
         self.assertEqual({j["algo"] for j in self.q["jobs"]}, {0, 1})
-        words = (self.kit / "p208_in.bin").stat().st_size // 8
-        self.assertEqual((self.kit / "p208_in.bin").stat().st_size % 8, 0)
-        for s in self.q["sets"].values():                      # every matrix lies inside the word file
-            for sub in s["subjects"]:
-                self.assertLessEqual(sub["off"] + max(sub["nwin"], 1) * s["n"] ** 2, words)
-        self.assertEqual(len({j["id"] for j in self.q["jobs"]}), len(self.q["jobs"]))
+        for name, kit in (("p208_in", self.q), ("p208_conf_in", self.conf)):
+            words = (self.kit / f"{name}.bin").stat().st_size // 8
+            self.assertEqual((self.kit / f"{name}.bin").stat().st_size % 8, 0)
+            for s in kit["sets"].values():                      # every matrix lies inside the word file
+                for sub in s["subjects"]:
+                    self.assertLessEqual(sub["off"] + max(sub["nwin"], 1) * s["n"] ** 2, words)
+            self.assertEqual(len({j["id"] for j in kit["jobs"]}), len(kit["jobs"]))
 
     def test_it_is_tiny(self):
-        self.assertLessEqual(max(s["n"] for s in self.q["sets"].values()), 24)
-        self.assertLessEqual((self.kit / "p208_in.bin").stat().st_size, 200000)
-        for j in self.q["jobs"]:
+        """n at most 24, except the two n = 70 jobs that reach the blob files"""
+        self.assertLessEqual(max(s["n"] for k, s in self.q["sets"].items() if k != TS + "b70"), 24)
+        self.assertEqual(self.q["sets"][TS + "b70"]["n"], 70)
+        self.assertLessEqual(max(s["n"] for s in self.conf["sets"].values()), 24)
+        self.assertLessEqual((self.kit / "p208_in.bin").stat().st_size, 300000)
+        self.assertLessEqual((self.kit / "p208_conf_in.bin").stat().st_size, 20000)
+        for j in self.q["jobs"] + self.conf["jobs"]:
             self.assertLessEqual(j["nsub"], 12, j["id"])
             if j["np"]:
                 self.assertLessEqual(j["np"]["nperm"], 20, j["id"])
-        self.assertEqual(len(self.q["jobs"]), 140)
+        self.assertEqual(len(self.q["jobs"]), 142)
+        self.assertEqual(len(self.conf["jobs"]), 2)
+        self.assertEqual([j["set"] for j in self.q["jobs"] if j["set"] == TS + "b70"], [TS + "b70"] * 2)
 
     def test_every_part_of_the_registered_run_and_its_job_shapes(self):
         driver = (REPO / "drivers" / "ref_p208.m").read_text()
         listed = re.search(r"case \{([^}]*)\}\n\s+do_jobs", driver)[1]
         parts = set(re.findall(r"'(\w+)'", listed)) | {"env", "rs", "cmp"}
-        self.assertEqual(len(parts), 20)
+        self.assertIn("case 'conf', do_rs(ctx); do_jobs(ctx, 'conf');", driver)
+        parts.add("conf")
+        self.assertEqual(len(parts), 21)
         self.assertEqual(set(self.expect["parts"]), parts)
-        self.assertEqual({j["part"] for j in self.q["jobs"]} | {"env", "rs", "cmp"}, parts)
+        self.assertEqual({j["part"] for j in self.q["jobs"]} | {"env", "rs", "cmp", "conf"}, parts)
+        self.assertEqual({j["part"] for j in self.conf["jobs"]}, {"conf"})
         # the parts the real workflow names are the parts of the trial's groups
         real_parts = re.findall(r"part (\w+) \(", (WORKFLOWS / "ref-p208.yml").read_text())
         self.assertEqual(sorted(real_parts), sorted(p for g in self.expect["groups"].values() for p in g))
-        # the shapes the real kit has in each part: kind, arm, algorithm, thresholds, mask, random networks, sheet, np boxes
+        self.assertEqual(self.expect["groups"]["a"][-1], "conf")
+        # the shapes the real kits have in each part: kind, arm, algorithm, thresholds, mask, random networks, sheet, np boxes
         shapes = lambda jobs: {(j["part"], j["kind"], j["arm"], j["algo"], j["thrType"], len(j["thr"]) > 1, bool(j["mask"]), j["doRandom"],
                                bool(j["labels"]), bool(j["omit"]), j["selField"] != j["field"], j["signed"], j["hz"],
                                (j["np"] or {}).get("core"), (j["np"] or {}).get("negz"), (j["np"] or {}).get("doZh"),
                                (j["np"] or {}).get("doMInVIn"), j["wAdj"]) for j in jobs}
         with scratch_dir() as tmp:
-            real = pathlib.Path(tmp) / "real"
-            self.assertEqual(run_py(GEN_REAL, real).returncode, 0)
+            real = real_kits(pathlib.Path(tmp) / "real")
             rq = json.loads((real / "p208_in.json").read_text())
-        self.assertEqual(shapes(rq["jobs"]) - shapes(self.q["jobs"]), set())
+            rc = json.loads((real / "p208_conf_in.json").read_text())
+        self.assertEqual(shapes(rq["jobs"] + rc["jobs"]) - shapes(self.q["jobs"] + self.conf["jobs"]), set())
+        # the two conf jobs: GraphVar's random-network box with nRandom 4 (Louvain) and 6 (Newman), as the real conf kit's
+        self.assertEqual([(j["algo"], j["doRandom"], j["nRandom"], j["arm"]) for j in self.conf["jobs"]],
+                         [(j["algo"], j["doRandom"], j["nRandom"], j["arm"]) for j in rc["jobs"]])
 
     def test_the_edge_cases_that_broke_real_runs_are_in(self):
         jobs = {j["id"]: j for j in self.q["jobs"]}
         # a Newman job whose partition has a singleton community (BCT hands eig a 1-by-1 matrix): isolated nodes, a pendant node, two nodes
         for jid, name in (("iso-N", "iso9"), ("pend-N", "pend9"), ("sh-N-n2-s2", "b2")):
-            self.assertEqual((jobs[jid]["algo"], jobs[jid]["set"]), (0, name))
-        iso = self.q["sets"]["iso9"]
+            self.assertEqual((jobs[T + jid]["algo"], jobs[T + jid]["set"]), (0, TS + name))
+        iso = self.q["sets"][TS + "iso9"]
         raw = (self.kit / "p208_in.bin").read_bytes()
         n = iso["n"]
         first = raw[iso["subjects"][0]["off"] * 8:(iso["subjects"][0]["off"] + n * n) * 8]
         import struct
         M = struct.unpack(">%dd" % (n * n), first)
         self.assertEqual([any(M[j * n + i] != 0 for j in range(n)) for i in range(n)][-2:], [False, False])
-        pend = self.q["sets"]["pend9"]
+        pend = self.q["sets"][TS + "pend9"]
         P = struct.unpack(">%dd" % (n * n), raw[pend["subjects"][0]["off"] * 8:(pend["subjects"][0]["off"] + n * n) * 8])
         self.assertEqual(sum(1 for j in range(n) if P[j * n + n - 1] != 0), 1)
         # GC2 jobs with a sheet (two groups), the permutation test, GC3 with its second job, the hz probe of every kind
@@ -1981,7 +2098,7 @@ class TrialKitTest(TrialKitTestBase):
         hz = {j["kind"] for j in jobs.values() if j["hz"] == 1}
         self.assertEqual(hz, {"gc1", "gc2", "gc3"})
         for jid in ("hz-gc1-L", "hz-gc2-L", "hz-gc3-L", "hz-gc2-N"):
-            self.assertIn(jid + "-hz", self.expect["parts"]["hz"])
+            self.assertIn(T + jid + "-hz", self.expect["parts"]["hz"])
         self.assertTrue(any(j["np"] and j["np"]["negz"] == 1 for j in jobs.values()))
 
     def test_the_kit_reaches_the_paths_of_harness_fix_3(self):
@@ -1999,6 +2116,49 @@ class TrialKitTest(TrialKitTestBase):
             if j["kind"] == "gc3":
                 self.assertIn(j["id"] + "-B", self.expect["parts"][j["part"]])                          # the -B record
 
+    def test_part_conf_is_what_the_driver_runs_for_it(self):
+        """the driver's conf branch reads the conf kit, runs do_rs on its rs cases and do_jobs(ctx, 'conf') on its jobs; the expectation holds
+        exactly those records, and the trial kit's conf files are the file pair the driver reads"""
+        driver = (REPO / "drivers" / "ref_p208.m").read_text()
+        self.assertIn("if strcmp(part, 'conf'), inName = 'p208_conf_in'; end", driver)
+        self.assertIn("fullfile(inDir, [inName '.json'])", driver)
+        self.assertIn("fullfile(inDir, [inName '.bin'])", driver)
+        want = self.expect["parts"]["conf"]
+        self.assertEqual(len(want), len(self.conf["rs"]) + 2 * len(self.conf["jobs"]))
+        for c in self.conf["rs"]:
+            self.assertEqual(want[c["id"]]["kind"], "rs")
+        for j in self.conf["jobs"]:
+            self.assertEqual((want[j["id"]]["kind"], want[j["id"] + "-begin"]["kind"]), ("job", "begin"))
+        self.assertEqual(sorted(want), sorted([c["id"] for c in self.conf["rs"]] + [j["id"] + s for j in self.conf["jobs"] for s in ("", "-begin")]))
+        self.assertEqual(len({c["id"] for c in self.conf["rs"]}), len(self.conf["rs"]))
+        # no rs or cmp case of the main kit is expected in part conf, and no conf case in part rs
+        self.assertEqual(set(self.expect["parts"]["rs"]), {c["id"] for c in self.q["rs"]})
+
+    def test_the_trial_cases_that_must_write_blob_files(self):
+        """an rs case of more than 4,096 words writes blob files (the driver's limit), in the main kit and in the conf kit"""
+        for kit, part in ((self.q, "rs"), (self.conf, "conf")):
+            big = [c for c in kit["rs"] if c["c"] > 4096]
+            self.assertEqual(len(big), 1)
+            self.assertEqual([c for c, s in self.expect["parts"][part].items() if s.get("blobs")], [big[0]["id"]])
+        for part, want in self.expect["parts"].items():
+            for case, spec in want.items():
+                if spec.get("blobs"):
+                    self.assertEqual(spec["kind"], "rs", case)
+        driver = (REPO / "drivers" / "ref_p208.m").read_text()
+        self.assertIn("if numel(v) > 4096", driver)
+        self.assertIn("name = sprintf('%s__%s.bin', regexprep(caseId, '[^A-Za-z0-9_-]', '_'), regexprep(fld, '[^A-Za-z0-9_-]', '_'));", driver)
+
+    def test_every_blob_the_driver_writes_for_a_record_is_named_from_that_records_case_id(self):
+        """trial_check's blob rule (a blob name starts with the sanitised case id and __) is the driver's: every collect_dir call passes
+        a tag that starts with the record's own case id"""
+        driver = (REPO / "drivers" / "ref_p208.m").read_text()
+        calls = re.findall(r"collect_dir\(ctx, [^\n]*, (\[[^\]\n]*\])\);\n", driver)
+        self.assertEqual(len(calls), len(re.findall(r"(?m)^\s*\S+ = collect_dir\(", driver)))     # none is left out of the pattern
+        self.assertGreaterEqual(len(calls), 11)
+        for tag in calls:
+            self.assertRegex(tag, r"^\[(rec|recn)\.case '__(gv|gc|gvA|gvB|gcB)'\]$")
+        self.assertNotIn("'gv')", driver.split("function f = collect_dir")[0])         # no tag without the case id (defect 6)
+
     def test_trial_expect_is_what_the_driver_writes(self):
         driver = (REPO / "drivers" / "ref_p208.m").read_text()
         for literal in ("newrec('p208-env', 'env')", "newrec('p208-env-logged', 'env')", "newrec([jb.id '-begin'], 'begin')",
@@ -2012,22 +2172,42 @@ class TrialKitTest(TrialKitTestBase):
         for part, want in self.expect["parts"].items():
             for case, spec in want.items():
                 self.assertIn(spec["kind"], ("begin", "job", "np", "hz", "env", "rs", "cmp"), case)
-                self.assertEqual(sorted(spec), sorted({"kind", "error_ok", "outputs"} | ({"optional_if_error_of"} & set(spec))), case)
+                self.assertEqual(sorted(spec), sorted({"kind", "error_ok", "outputs"} | ({"optional_if_error_of", "blobs"} & set(spec))), case)
                 if spec.get("optional_if_error_of"):
                     self.assertIn(spec["optional_if_error_of"], want, case)
                     self.assertTrue(want[spec["optional_if_error_of"]]["error_ok"], case)
-        for j in self.q["jobs"]:
+        for j in self.q["jobs"] + self.conf["jobs"]:
             want = self.expect["parts"][j["part"]]
             self.assertEqual(want[j["id"]]["kind"], "job")
             self.assertEqual(want[j["id"] + "-begin"]["kind"], "begin")
         # a case with an allowed error is an error path the real kit exercises on purpose (spec P2-08 sections 0.3, 11.1)
         allowed = {c for part in self.expect["parts"].values() for c, s in part.items() if s["error_ok"]}
-        self.assertTrue(allowed <= ids | {c for c in cases if c.endswith(("-np1", "-np"))} | {"empty-b"}, sorted(allowed))
+        self.assertTrue(allowed <= ids | {c for c in cases if c.endswith(("-np1", "-np"))} | {T + "empty-b"}, sorted(allowed))
         self.assertLessEqual(len(allowed), 30)
         for c in allowed:
-            self.assertFalse(c.startswith(("hz-", "z-", "big", "npE-", "g2-eq", "np-L-n", "np-N-n")), c)
+            self.assertFalse(c.startswith((T + "hz-", T + "z-", T + "big", T + "npE-", T + "g2-eq", T + "np-L-n", T + "np-N-n", T + "cf-")), c)
         self.assertEqual(len(self.expect["parts"]["g3"]), 25)
         self.assertEqual(len(self.expect["parts"]["hz"]), 17)
+        self.assertTrue(all(c.startswith(T) for c in cases if c not in ("p208-env", "p208-env-logged")))
+
+
+def blob_name(case, field):
+    """drivers/ref_p208.m enc_plain: <case>__<variable>.bin, a character outside A-Za-z0-9_- as _"""
+    return re.sub(r"[^A-Za-z0-9_-]", "_", case) + "__" + re.sub(r"[^A-Za-z0-9_-]", "_", field) + ".bin"
+
+
+def named_blobs(node, found=None):
+    found = [] if found is None else found
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "blob" and isinstance(value, str):
+                found.append(value)
+            else:
+                named_blobs(value, found)
+    elif isinstance(node, list):
+        for value in node:
+            named_blobs(value, found)
+    return found
 
 
 def good_records(expect, group, errors=()):
@@ -2043,6 +2223,9 @@ def good_records(expect, group, errors=()):
             r = {"case": case, "part": spec["kind"], "outputs": {}, "notes": {}}
             if spec["kind"] == "job" or spec["outputs"]:
                 r["outputs"] = {"res": {"size": [1, 1], "hex": ["3ff0000000000000"]}}
+            if spec.get("blobs"):                                   # arrays of more than 4,096 words, as the driver writes them
+                r["outputs"]["rs_perm"] = {"size": [1, 4100], "blob": blob_name(case, "rs_perm")}
+                r["outputs"]["rs_scalar_perm"] = {"size": [1, 4100], "blob": blob_name(case, "rs_scalar_perm")}
             if case in errors:
                 r["error"] = {"identifier": "MATLAB:unassignedOutputs", "message": "Output argument not assigned"}
             lines.append(r)
@@ -2050,19 +2233,25 @@ def good_records(expect, group, errors=()):
     return out
 
 
-def write_records(folder, records):
+def write_records(folder, records, blobs=None):
+    """the part files, and a blobs/ folder with the files the records name (or exactly `blobs`, when given)"""
     folder.mkdir(parents=True, exist_ok=True)
     for part, lines in records.items():
         (folder / f"p208_{part}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in lines))
+    names = blobs if blobs is not None else sorted({n for lines in records.values() for r in lines for n in named_blobs(r)})
+    if names:
+        (folder / "blobs").mkdir()
+        for name in names:
+            (folder / "blobs" / name).write_bytes(b"\0" * 8)
 
 
 class TrialCheckTest(TrialKitTestBase):
     """tools/trial_check.py RESULTS TRIAL_EXPECT [--group G]"""
 
-    def check(self, records, group="b", expect=None, extra=()):
+    def check(self, records, group="b", expect=None, extra=(), blobs=None):
         with scratch_dir() as tmp:
             tmp = pathlib.Path(tmp)
-            write_records(tmp / "res", records)
+            write_records(tmp / "res", records, blobs)
             path = self.kit / "TRIAL_EXPECT.json"
             if expect is not None:
                 path = tmp / "expect.json"
@@ -2110,7 +2299,7 @@ class TrialCheckTest(TrialKitTestBase):
         self.assertIn("np: np-L-n999: not expected in this part", out)
         rec = good_records(self.expect, "b")
         rec["np"].append(rec["g3"][0])                       # a case of another part
-        self.assertIn("np: g3-L-AB-begin: not expected in this part", self.check(rec)[1])
+        self.assertIn(f"np: {T}g3-L-AB-begin: not expected in this part", self.check(rec)[1])
 
     def test_an_error_fails_unless_the_case_allows_it(self):
         rec = good_records(self.expect, "b")
@@ -2123,7 +2312,7 @@ class TrialCheckTest(TrialKitTestBase):
             first = [r for r in rec[part] if r["part"] != "begin"][0]
             first["error"] = {"identifier": "x", "message": "y"}
             self.assertEqual(self.check(rec)[0], 1, part)
-        rec = good_records(self.expect, "b", {"g2-absent-L"})
+        rec = good_records(self.expect, "b", {T + "g2-absent-L"})
         self.assertEqual(self.check(rec)[0], 0)
 
     def test_an_error_that_is_not_an_object_still_counts(self):
@@ -2131,52 +2320,52 @@ class TrialCheckTest(TrialKitTestBase):
         rec["big1"][1]["error"] = "boom"
         code, out, _ = self.check(rec, "c")
         self.assertEqual(code, 1)
-        self.assertIn("big1: big1-L: error boom", out)
+        self.assertIn(f"big1: {T}big1-L: error boom", out)
 
     def test_empty_outputs_fail_for_a_job_even_with_an_allowed_error(self):
         rec = good_records(self.expect, "d")
         rec["big2"][1]["outputs"] = {}
         code, out, _ = self.check(rec, "d")
         self.assertEqual(code, 1)
-        self.assertIn("big2: big2-N: `outputs` is empty", out)
-        rec = good_records(self.expect, "a", {"sh-L-n0-s1"})
-        job = [r for r in rec["g1"] if r["case"] == "sh-L-n0-s1"][0]
+        self.assertIn(f"big2: {T}big2-N: `outputs` is empty", out)
+        rec = good_records(self.expect, "a", {T + "sh-L-n0-s1"})
+        job = [r for r in rec["g1"] if r["case"] == T + "sh-L-n0-s1"][0]
         job["outputs"] = {}
-        self.assertIn("g1: sh-L-n0-s1: `outputs` is empty", self.check(rec, "a")[1])
+        self.assertIn(f"g1: {T}sh-L-n0-s1: `outputs` is empty", self.check(rec, "a")[1])
         rec = good_records(self.expect, "a")
-        [r for r in rec["g1"] if r["case"] == "sh-L-n5-s1"][0].pop("outputs")
-        self.assertIn("g1: sh-L-n5-s1: `outputs` is empty", self.check(rec, "a")[1])
+        [r for r in rec["g1"] if r["case"] == T + "sh-L-n5-s1"][0].pop("outputs")
+        self.assertIn(f"g1: {T}sh-L-n5-s1: `outputs` is empty", self.check(rec, "a")[1])
 
     def test_empty_outputs_fail_for_an_rs_record_but_not_for_a_begin_or_a_gc2_np_record(self):
         rec = good_records(self.expect, "a")
         rec["rs"][0]["outputs"] = {}
-        self.assertIn("rs: rs-c1-s1: `outputs` is empty", self.check(rec, "a")[1])
+        self.assertIn(f"rs: {T}rs-c1-s1: `outputs` is empty", self.check(rec, "a")[1])
         rec = good_records(self.expect, "b")
         np = [r for r in rec["np"] if r["part"] == "np"]
-        self.assertTrue(all(r["outputs"] == {} for r in np if not r["case"].startswith("npE-")))
+        self.assertTrue(all(r["outputs"] == {} for r in np if not r["case"].startswith(T + "npE-")))
         self.assertEqual(self.check(rec)[0], 0)
-        engine = [r for r in np if r["case"].startswith("npE-")][0]
+        engine = [r for r in np if r["case"].startswith(T + "npE-")][0]
         engine["outputs"] = {}
         self.assertIn(f"np: {engine['case']}: `outputs` is empty", self.check(rec)[1])
 
     def test_a_cmp_record_with_an_allowed_error_may_have_no_outputs(self):
-        rec = good_records(self.expect, "a", {"empty-b"})
-        empty = [r for r in rec["cmp"] if r["case"] == "empty-b"][0]
+        rec = good_records(self.expect, "a", {T + "empty-b"})
+        empty = [r for r in rec["cmp"] if r["case"] == T + "empty-b"][0]
         self.assertEqual(empty["outputs"], {"res": {"size": [1, 1], "hex": ["3ff0000000000000"]}})
         empty["outputs"] = {}
         self.assertEqual(self.check(rec, "a")[0], 0)
 
     def test_a_wrong_record_part_fails(self):
         rec = good_records(self.expect, "b")
-        [r for r in rec["hz"] if r["case"] == "hz-gc1-L-hz"][0]["part"] = "job"
+        [r for r in rec["hz"] if r["case"] == T + "hz-gc1-L-hz"][0]["part"] = "job"
         code, out, _ = self.check(rec)
         self.assertEqual(code, 1)
-        self.assertIn("hz: hz-gc1-L-hz: record part is 'job', expected 'hz'", out)
+        self.assertIn(f"hz: {T}hz-gc1-L-hz: record part is 'job', expected 'hz'", out)
 
     def test_a_case_written_twice_or_a_line_that_is_not_json_fails(self):
         rec = good_records(self.expect, "c")
         rec["big1"].append(dict(rec["big1"][1]))
-        self.assertIn("big1: big1-L: two records", self.check(rec, "c")[1])
+        self.assertIn(f"big1: {T}big1-L: two records", self.check(rec, "c")[1])
         with scratch_dir() as tmp:
             tmp = pathlib.Path(tmp)
             write_records(tmp / "res", good_records(self.expect, "d"))
@@ -2188,17 +2377,113 @@ class TrialCheckTest(TrialKitTestBase):
             self.assertIn("p208_big2.jsonl line 4: not a record with a string `case`", run.stdout)
 
     def test_a_case_after_a_stopped_threshold_is_optional_only_then(self):
-        thr2 = {"g2-thr2-L-np1"}
+        thr2 = {T + "g2-thr2-L-np1"}
         rec = good_records(self.expect, "b", thr2)
         names = [r["case"] for r in rec["g2"]]
-        self.assertIn("g2-thr2-L-np1", names)
-        self.assertNotIn("g2-thr2-L-np2", names)
+        self.assertIn(T + "g2-thr2-L-np1", names)
+        self.assertNotIn(T + "g2-thr2-L-np2", names)
         self.assertEqual(self.check(rec)[0], 0)
         rec = good_records(self.expect, "b")
-        rec["g2"] = [r for r in rec["g2"] if r["case"] not in ("g2-thr2-L-np2", "g2-thr2-L-np2-begin")]
+        rec["g2"] = [r for r in rec["g2"] if r["case"] not in (T + "g2-thr2-L-np2", T + "g2-thr2-L-np2-begin")]
         code, out, _ = self.check(rec)
         self.assertEqual(code, 1)
-        self.assertIn("g2: g2-thr2-L-np2: no record", out)
+        self.assertIn(f"g2: {T}g2-thr2-L-np2: no record", out)
+
+    # ---- blob files (the case id in every blob name, defect 6 of the P2-08 harness)
+    def big_rs(self, rec):
+        return [r for r in rec["rs"] if r["case"] == T + "rs-c4100-s1"][0]
+
+    def test_a_trial_whose_blobs_carry_their_case_ids_passes(self):
+        rec = good_records(self.expect, "a")
+        self.assertEqual(len(named_blobs(self.big_rs(rec))), 2)
+        code, out, _ = self.check(rec, "a")
+        self.assertEqual(code, 0, out)
+        # a collect_dir blob nested in a record: <case>__<gv|gc|gvA|gvB|gcB>__<file>__<variable>.bin, the case id sanitised
+        rec = good_records(self.expect, "a")
+        job = [r for r in rec["g1m"] if r["case"] == T + "sh-L-n70-s2"][0]
+        job["notes"]["files_graphvars"] = [{"name": "Network.mat", "v_Mat": {"class": "double", "words": {"size": [70, 70], "blob":
+                                            blob_name(job["case"] + "__gv", "Network.mat__Mat")}}}]
+        job["notes"]["files_group_B"] = [{"v_idx": {"words": {"blob": blob_name(job["case"] + "__gcB", "Comm.mat__idx")}}}]
+        self.assertEqual(len(named_blobs(job)), 2)
+        self.assertEqual(self.check(rec, "a")[0], 0)
+
+    def test_a_blob_that_does_not_start_with_its_cases_id_fails(self):
+        for wrong in ("gv__Network.mat__Mat.bin", "rs_perm.bin", T + "rs-c4100-s1_rs_perm.bin", T + "rs-c4101-s1__rs_perm.bin"):
+            rec = good_records(self.expect, "a")
+            self.big_rs(rec)["outputs"]["rs_perm"]["blob"] = wrong
+            code, out, _ = self.check(rec, "a")
+            self.assertEqual(code, 1, wrong)
+            self.assertIn(f"rs: {T}rs-c4100-s1: blob {wrong} does not start with {T}rs-c4100-s1__", out)
+
+    def test_two_records_naming_one_blob_file_fail(self):
+        rec = good_records(self.expect, "a")
+        mine = self.big_rs(rec)["outputs"]["rs_perm"]["blob"]
+        other = [r for r in rec["rs"] if r["case"] == T + "rs-c1-s1"][0]
+        other["outputs"]["rs_perm"] = {"size": [1, 4100], "blob": mine}
+        code, out, _ = self.check(rec, "a")
+        self.assertEqual(code, 1)
+        self.assertIn(f"does not start with {T}rs-c1-s1__", out)             # a shared blob is some record's blob under another case's name
+        # the same case id behind two records is the driver defect itself: two records, one name
+        rec = good_records(self.expect, "a")
+        job = [r for r in rec["g1"] if r["case"] == T + "sh-L-n5-s1"][0]
+        job["notes"]["files_graphvars"] = [{"v_a": {"words": {"blob": blob_name(job["case"] + "__gv", "f.mat__a")}}}]
+        twin = [r for r in rec["g1"] if r["case"] == T + "sh-L-n5-s2"][0]
+        twin["notes"]["files_graphvars"] = [{"v_a": {"words": {"blob": blob_name(job["case"] + "__gv", "f.mat__a")}}}]
+        code, out, _ = self.check(rec, "a")
+        self.assertEqual(code, 1)
+        self.assertIn(f"g1: {T}sh-L-n5-s2: blob {T}sh-L-n5-s1__gv__f_mat__a.bin does not start with {T}sh-L-n5-s2__", out)
+        self.assertIn(f"g1: {T}sh-L-n5-s2: blob {T}sh-L-n5-s1__gv__f_mat__a.bin is also named by {T}sh-L-n5-s1", out)
+
+    def test_one_record_naming_a_blob_twice_is_not_a_second_record(self):
+        rec = good_records(self.expect, "a")
+        big = self.big_rs(rec)
+        big["outputs"]["rp_perm"] = dict(big["outputs"]["rs_perm"])          # the same file under two variables of one record
+        self.assertEqual(self.check(rec, "a")[0], 0)
+
+    def test_a_blob_file_no_record_names_fails(self):
+        rec = good_records(self.expect, "a")
+        names = sorted({n for lines in rec.values() for r in lines for n in named_blobs(r)})
+        code, out, _ = self.check(rec, "a", blobs=names + [T + "sh-L-n5-s1__gv__Network_mat__Mat.bin"])
+        self.assertEqual(code, 1)
+        self.assertIn(f"blobs/{T}sh-L-n5-s1__gv__Network_mat__Mat.bin: no record names this blob file", out)
+
+    def test_a_named_blob_file_that_is_not_in_blobs_fails(self):
+        rec = good_records(self.expect, "a")
+        names = sorted({n for lines in rec.values() for r in lines for n in named_blobs(r)})
+        missing = blob_name(T + "rs-c4100-s1", "rs_scalar_perm")
+        self.assertIn(missing, names)
+        code, out, _ = self.check(rec, "a", blobs=[n for n in names if n != missing])
+        self.assertEqual(code, 1)
+        self.assertIn(f"{T}rs-c4100-s1: names blob {missing}, which is not in blobs/", out)
+        code, out, _ = self.check(rec, "a", blobs=[])
+        self.assertEqual(code, 1)
+        self.assertIn("which is not in blobs/", out)
+
+    def test_a_case_that_must_write_blobs_names_at_least_one(self):
+        for field in ("rs_perm", "rs_scalar_perm"):
+            rec = good_records(self.expect, "a")
+            del self.big_rs(rec)["outputs"][field]
+            self.assertEqual(self.check(rec, "a")[0], 0, field)               # one blob is enough
+        rec = good_records(self.expect, "a")
+        self.big_rs(rec)["outputs"] = {"rs_perm": {"size": [1, 4100], "hex": ["3ff0000000000000"]}}
+        code, out, _ = self.check(rec, "a")
+        self.assertEqual(code, 1)
+        self.assertIn(f"rs: {T}rs-c4100-s1: names no blob file, but its arrays have more than 4,096 words", out)
+
+    def test_conf_records_are_checked_in_group_a(self):
+        rec = good_records(self.expect, "a")
+        self.assertEqual(sorted(rec["conf"][0]), ["case", "notes", "outputs", "part"])
+        gone = [r for r in rec["conf"] if r["case"].endswith("cf-pf6-N")][0]
+        rec["conf"].remove(gone)
+        code, out, _ = self.check(rec, "a")
+        self.assertEqual(code, 1)
+        self.assertIn(f"conf: {gone['case']}: no record", out)
+        rec = good_records(self.expect, "a")
+        [r for r in rec["conf"] if r["part"] == "rs"][0]["error"] = {"identifier": "x", "message": "y"}
+        self.assertEqual(self.check(rec, "a")[0], 1)
+        rec = good_records(self.expect, "a")
+        del rec["conf"]
+        self.assertIn("conf: p208_conf.jsonl is missing", self.check(rec, "a")[1])
 
     def test_a_group_checks_only_its_own_parts(self):
         rec = good_records(self.expect, "a")
@@ -2231,7 +2516,7 @@ class TrialCheckTest(TrialKitTestBase):
         with scratch_dir() as tmp:
             run = run_py(TRIAL_CHECK, tmp, self.kit / "TRIAL_EXPECT.json")
             self.assertEqual(run.returncode, 1)
-            self.assertEqual(run.stdout.count("is missing"), 20)
+            self.assertEqual(run.stdout.count("is missing"), 21)
 
 
 class TrialVerdictTest(TrialKitTestBase):
@@ -2314,7 +2599,7 @@ class TrialVerdictTest(TrialKitTestBase):
         self.assertEqual(code, 0, out)
         self.assertIn("TRIAL_VERDICT_PASS", out)
         self.assertIn("**PASS**: 4 approved-CPU draw(s), 4 refused, 8 draw(s) in attempt 1.", summary)
-        self.assertIn("| a | env rs cmp g1 g1m g1g g1i g1r g1f g1d | 1 | 1 | yes |", summary)
+        self.assertIn("| a | env rs cmp g1 g1m g1g g1i g1r g1f g1d conf | 1 | 1 | yes |", summary)
         self.assertIn("| d | big2 big3 | 1 | 1 | yes |", summary)
 
     def test_several_approved_draws_of_a_group_with_the_same_hashes_pass(self):

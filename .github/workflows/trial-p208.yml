@@ -6,7 +6,7 @@ name: "P2-08 TRIAL (tiny made-up kit) on genuine MATLAB, gated: run this before 
 # commit whose driver files are byte-identical to the trial's (gate/README.md, "Trial runs").
 # Same environment as the registered run: the same gate (cpu_guard, gate/open, gate/close), the same MATLAB release and products, the same
 # fetched GraphVar and BCT, the same logged copy of modularity_und, the same driver call per part. Changed: the kit, the paths (cases/p208-trial,
-# results/p208-trial), short step timeouts, three draws per OS (the gate refuses unapproved CPUs, as in the registered run), and a check per job
+# results/p208-trial), short step timeouts, six draws per OS (as many as the registered run: the gate refuses unapproved CPUs, and a group needs one approved draw), and a check per job
 # (tools/trial_check.py) in place of scoring. A draw whose CPU is refused ends as success with a refusal record and is not counted.
 # The trial passes or fails in the `verdict` job (tools/trial_check.py verdict), never by the colour of single draws: PASS only if every group of
 # parts has an approved draw, every approved draw's MATLAB steps and trial_check passed, and the approved draws of one group wrote identical
@@ -21,12 +21,12 @@ env:
 jobs:
   battery:
     name: battery (${{ matrix.os }}, ${{ matrix.draw }}, ${{ matrix.group }})
-    # Groups of parts as in ref-p208.yml. a: env rs cmp g1 g1m g1g g1i g1r g1f g1d; b: g2 np g3 z hz; c: np1k big1 big4; d: big2 big3.
+    # Groups of parts as in ref-p208.yml. a: env rs cmp g1 g1m g1g g1i g1r g1f g1d conf; b: g2 np g3 z hz; c: np1k big1 big4; d: big2 big3.
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
-        draw: [1, 2, 3]
+        draw: [1, 2, 3, 4, 5, 6]
         group: [a, b, c, d]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -57,7 +57,7 @@ jobs:
             echo "cpu_guard.sh failed with exit $rc, which is not a refusal" >&2
             exit "$rc"
           fi
-      - name: Generate the trial kit (made-up inputs and TRIAL_EXPECT.json)
+      - name: Generate the trial kits (made-up inputs for the main kit and for part conf, and TRIAL_EXPECT.json)
         if: ${{ steps.cpu.outputs.approved == 'true' }}
         timeout-minutes: 5
         run: |
@@ -150,6 +150,12 @@ jobs:
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-trial', 'results/p208-trial', 'g1d', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Trial p208, part conf (confirmations: randsample, random-network box order)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-trial', 'results/p208-trial', 'conf', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
       - name: "Trial p208, part g2 (GC2 two groups)"
         if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'b' }}
         timeout-minutes: 15
