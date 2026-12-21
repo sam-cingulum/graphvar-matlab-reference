@@ -14,6 +14,9 @@ if ischar(a)
         m = numel(T.keys);
         S = struct('key', zeros(m, 4), 'n', zeros(m, 1), 'd', [], 'v1', [], 'calls', T.calls, 'conflicts', T.conflicts);
         for i = 1:m
+            if ~isequal(size(T.keys{i}), [1 4])
+                error('p208:log:keyShape', 'p208_log get: stored key %d has size %s, expected 1x4', i, mat2str(size(T.keys{i})));
+            end
             S.key(i, :) = T.keys{i};
             S.n(i) = numel(T.d{i});
             S.d = [S.d; T.d{i}];

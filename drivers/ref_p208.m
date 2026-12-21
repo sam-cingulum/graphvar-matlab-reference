@@ -100,6 +100,13 @@ rec = struct('case', caseId, 'part', part, 'outputs', struct(), 'notes', struct(
 end
 
 function emit(out, outDir, rec)
+% Run-dependent fields (rec.timing) go to outDir/timing_<part>.jsonl, which is not in outputs_sha256.txt (p208_*.jsonl only), so a
+% group's records are byte-identical between jobs.
+tm = [];
+if isfield(rec, 'timing')
+    tm = rec.timing;
+    rec = rmfield(rec, 'timing');
+end
 f = fieldnames(rec.outputs);
 o2 = struct();
 for i = 1:numel(f)
@@ -109,6 +116,13 @@ rec.outputs = o2;
 fid = fopen(out, 'a');
 fprintf(fid, '%s\n', jsonencode(rec));
 fclose(fid);
+if ~isempty(tm)
+    [~, nm] = fileparts(out);
+    tm.case = rec.case;
+    fid = fopen(fullfile(outDir, [strrep(nm, 'p208_', 'timing_') '.jsonl']), 'a');
+    fprintf(fid, '%s\n', jsonencode(tm));
+    fclose(fid);
+end
 end
 
 function s = enc_plain(v, outDir, caseId, fld)
@@ -154,6 +168,24 @@ end
 
 function t = clip(t, n)
 if numel(t) > n, t = t(1:n); end
+end
+
+function w = which_probe(ctx)
+% which() of p208_dig, p208_log and every function p208_dig uses, taken just before p208_log('get'); the MATLAB root is
+% replaced by <MATLAB>. 'shadowed' lists any name that is neither built-in nor under the MATLAB root (nor the driver folder for
+% the two harness functions).
+nm = {'p208_dig', 'p208_log', 'double', 'isempty', 'typecast', 'numel', 'sum', 'mod', 'isequal', 'size', 'mat2str', 'error'};
+w = struct();
+sh = {};
+for k = 1:numel(nm)
+    p = which(nm{k});
+    p = strrep(clean(p, ctx), matlabroot, '<MATLAB>');
+    w.(nm{k}) = p;
+    isH = any(strcmp(nm{k}, {'p208_dig', 'p208_log'}));
+    if isH, bad = isempty(strfind(p, '<DRV>')); else, bad = isempty(strfind(p, 'built-in')) && isempty(strfind(p, '<MATLAB>')); end
+    if bad, sh{end+1} = nm{k}; end %#ok<AGROW>
+end
+w.shadowed = sh;
 end
 
 function p = clean(p, ctx)
@@ -480,7 +512,7 @@ if ~isempty(lab) && (ischar(lab) || iscell(lab) || isnumeric(lab))
     rec.outputs.idx1 = double(i1(:));
     rec.outputs.idx2 = double(i2(:));
 end
-rec.notes.seconds_x1000 = round(1000 * toc(t0));
+rec.timing = struct('seconds_x1000', round(1000 * toc(t0)));
 [wmsg, wid] = lastwarn;
 rec.notes.lastwarn = struct('id', wid, 'msg', wmsg);
 rec.notes.dialogs = P208.dlg;
@@ -488,6 +520,7 @@ rec.notes.wraplog = fixlog(P208.log);
 rec.notes.counts = [P208.kNet P208.kMeas];
 rec.notes.files_graphvars = collect_dir(ctx, fullfile(wd, 'results', 'default', 'GraphVars'), 'gv');
 rec.notes.files_group = collect_dir(ctx, fullfile(wd, 'results', 'default', 'GroupCommunity'), 'gc');
+rec.notes.which_get = which_probe(ctx);
 S = p208_log('get');
 rec.outputs.eig_key = S.key;
 rec.outputs.eig_n = S.n;
@@ -607,6 +640,7 @@ rec.notes.wraplog = fixlog(P208.log);
 rec.notes.counts = [P208.kNet P208.kMeas];
 rec.notes.files_graphvars = collect_dir(ctx, fullfile(wdB, 'results', 'default', 'GraphVars'), 'gv');
 rec.notes.files_group = collect_dir(ctx, fullfile(wdB, 'results', 'default', 'GroupCommunity'), 'gc');
+rec.notes.which_get = which_probe(ctx);
 S = p208_log('get');
 rec.outputs.eig_key = S.key; rec.outputs.eig_n = S.n; rec.outputs.eig_d = S.d; rec.outputs.eig_v1 = S.v1;
 emit(ctx.out, ctx.outDir, rec);
