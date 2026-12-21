@@ -47,10 +47,16 @@ NPERM_GC3 = (5,)
 GROUPS = {'a': ['env4', 'np4'], 'b': ['npe4', 'sel4', 'hz4']}
 
 # ------------------------------------------------------------------------------------------------ the expected-error table (R32: may change)
-REFUSAL = {'identifier': 'GV:group:moreThanTwoLabels', 'top': 'p208_select:106'}     # FIRST GUESS, replace with the first trial's top frame
+REFUSAL = {'identifier': 'GV:group:moreThanTwoLabels', 'top': 'p208_select:106'}     # trial 1 (run 50755350772): as first guessed
+# trial 1: GraphVar's Plot_HZ step does not find the group file it names for these labels; AS_READ (R26), recorded, unscored
+HZ_B9 = {'identifier': 'MATLAB:load:couldNotReadFile', 'top': 'GraphVar_GroupCommunity_Plot_HZ:62'}
 EXPECT_ERROR_R4 = {
     ID + 'sel-three-L-E': REFUSAL,
     ID + 'sel-three-N-E': REFUSAL,
+    ID + 'b9-m2-2p5-L-hz': HZ_B9,
+    ID + 'b9-2p5-66-L-hz': HZ_B9,
+    ID + 'b9-m2-66-L-hz': HZ_B9,
+    ID + 'b9-2-2p5-L-hz': HZ_B9,
 }
 
 
