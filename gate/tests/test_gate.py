@@ -3274,9 +3274,17 @@ class TrialCheckR4Test(TrialKitR4Base):
         self.assertEqual(code, 1, out)
         self.assertIn(f"sel4: {T4}sel-three-N-E-np1: not expected in this part", out)
 
-    def test_every_other_record_of_the_first_trial_expects_no_error(self):
-        errors = {c for p in self.expect4["parts"].values() for c, s in p.items() if s["error"] is not None}
-        self.assertEqual(errors, {T4 + "sel-three-L-E", T4 + "sel-three-N-E"})
+    def test_only_the_refusals_and_the_b9_plot_steps_expect_an_error(self):
+        """the table run 4 was dispatched with (trial 1, run 50755350772, set it; trial 2, run 50756443346, passed on it)"""
+        errors = {c: s["error"] for p in self.expect4["parts"].values() for c, s in p.items() if s["error"] is not None}
+        refusal = {"identifier": "GV:group:moreThanTwoLabels", "top": "p208_select:106"}
+        plot = {"identifier": "MATLAB:load:couldNotReadFile", "top": "GraphVar_GroupCommunity_Plot_HZ:62"}
+        want = {T4 + "sel-three-L-E": refusal, T4 + "sel-three-N-E": refusal}
+        want.update({T4 + "b9-%s-L-hz" % tag: plot for tag in ("m2-2p5", "2p5-66", "m2-66", "2-2p5")})
+        self.assertEqual(errors, want)
+        for case in want:
+            if case.endswith("-hz"):
+                self.assertTrue(self.expect4["parts"]["hz4"][case].get("as_read"), case)
 
 
 class TrialVerdictR4Test(TrialKitR4Base):

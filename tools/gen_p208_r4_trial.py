@@ -24,8 +24,9 @@ TRIAL_EXPECT_R4.json
            must carry), outputs, n (job records), blobs (only when true), as_read (only when true: an AS_READ record; for env4 its load_error
            and openfig_error are allowed), optional_if_error_of (only when set)
   EXPECT_ERROR_R4 is the expected-error table. R32: between the first trial and the real run only this table (and so TRIAL_EXPECT_R4.json)
-  may change. The refusal twins' top frame p208_select:106 is a FIRST GUESS (the line where the error( statement starts in p208_select.m
-  e9ace068), to be replaced by the first trial's value. The B9 and hz probe outcomes are unknown before the first trial: null here.
+  may change. Trial 1 (run 50755350772) set it: the refusal twins' top frame p208_select:106 (the line where the error( statement starts
+  in p208_select.m e9ace068) held as first guessed, and the four B9 -hz records end in GraphVar's Plot_HZ step not finding a group file
+  it named. Trial 2 (run 50756443346) passed on this table, and the real run 4 (run 50757196360) was dispatched on the same commit.
 """
 import json
 import os
@@ -47,10 +48,16 @@ NPERM_GC3 = (5,)
 GROUPS = {'a': ['env4', 'np4'], 'b': ['npe4', 'sel4', 'hz4']}
 
 # ------------------------------------------------------------------------------------------------ the expected-error table (R32: may change)
-REFUSAL = {'identifier': 'GV:group:moreThanTwoLabels', 'top': 'p208_select:106'}     # FIRST GUESS, replace with the first trial's top frame
+REFUSAL = {'identifier': 'GV:group:moreThanTwoLabels', 'top': 'p208_select:106'}     # trial 1 (run 50755350772): as first guessed
+# trial 1: GraphVar's Plot_HZ step does not find the group file it names for these labels; AS_READ (R26), recorded, unscored
+HZ_B9 = {'identifier': 'MATLAB:load:couldNotReadFile', 'top': 'GraphVar_GroupCommunity_Plot_HZ:62'}
 EXPECT_ERROR_R4 = {
     ID + 'sel-three-L-E': REFUSAL,
     ID + 'sel-three-N-E': REFUSAL,
+    ID + 'b9-m2-2p5-L-hz': HZ_B9,
+    ID + 'b9-2p5-66-L-hz': HZ_B9,
+    ID + 'b9-m2-66-L-hz': HZ_B9,
+    ID + 'b9-2-2p5-L-hz': HZ_B9,
 }
 
 
