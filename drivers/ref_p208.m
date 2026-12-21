@@ -8,7 +8,9 @@ function ref_p208(bctDir, gvDir, inDir, outDir, part, logDir)
 % (drivers/p208/wrap, wrapN) put the engine's seed into MATLAB's stream before each evaluation that draws (spec P2-08 section 8); arm E
 % (drivers/p208/wrapE, common/p208_core_*) runs the engine's rule where it differs from GraphVar's on purpose (spec section 9), written
 % from the spec's words. BCT 2019-03-03 is first on the path; the logged copy of modularity_und (tools/p208_make_logged.py) is in front of it.
-% Parts: env  rs  cmp  g1 g1m g1g g1i g1r g1f g1d  g2  np np1k  g3  z  hz  big1 big2 big3 big4   (spec section 11)
+% Parts: env  rs  cmp  g1 g1m g1g g1i g1r g1f g1d  g2  np np1k  g3  z  hz  big1 big2 big3 big4  conf   (spec section 11)
+% conf (new): fresh confirmation inputs for two post-hoc rules, from its own kit p208_conf_in.json/.bin: randsample cases (the rs part's code) and
+% two random-network-box jobs (the job code). Every blob file name carries the case id (<case>__<gv|gc|gvA|gvB|gcB>__<file>__<variable>.bin).
 gvs = fullfile(gvDir, 'src');
 if ~isfolder(outDir), mkdir(outDir); end
 if ~isfolder(fullfile(outDir, 'blobs')), mkdir(fullfile(outDir, 'blobs')); end
@@ -24,8 +26,10 @@ here = fileparts(mfilename('fullpath'));
 D = struct('common', fullfile(here, 'p208', 'common'), 'stubs', fullfile(here, 'p208', 'stubs'), 'wrap', fullfile(here, 'p208', 'wrap'), ...
     'wrapN', fullfile(here, 'p208', 'wrapN'), 'wrapE', fullfile(here, 'p208', 'wrapE'), 'hzstubs', fullfile(here, 'p208', 'hzstubs'), ...
     'plotstubs', fullfile(here, 'p208', 'plotstubs'), 'logged', logDir, 'gvcl', fullfile(getenv_or(outDir), 'p208gvcl'));
-q = jsondecode(fileread(fullfile(inDir, 'p208_in.json')));
-X = readwords(fullfile(inDir, 'p208_in.bin'));
+inName = 'p208_in';
+if strcmp(part, 'conf'), inName = 'p208_conf_in'; end   % part conf has a kit of its own (tools/gen_p208_conf.py); the main kit is untouched
+q = jsondecode(fileread(fullfile(inDir, [inName '.json'])));
+X = readwords(fullfile(inDir, [inName '.bin']));
 tmp = getenv('RUNNER_TEMP');
 if isempty(tmp), tmp = outDir; end
 ctx = struct('q', {q}, 'X', {X}, 'D', {D}, 'out', out, 'outDir', outDir, 'tmp', fullfile(tmp, ['p208work_' part]), 'bct', bctDir, 'gv', gvDir, ...
@@ -44,6 +48,7 @@ switch part
     case 'env', do_env(ctx);
     case 'rs', do_rs(ctx);
     case 'cmp', do_cmp(ctx);
+    case 'conf', do_rs(ctx); do_jobs(ctx, 'conf');
     case {'g1', 'g1m', 'g1g', 'g1i', 'g1r', 'g1f', 'g1d', 'g2', 'np', 'np1k', 'g3', 'z', 'hz', 'big1', 'big2', 'big3', 'big4'}
         do_jobs(ctx, part);
     otherwise, error('ref_p208:part', 'unknown part %s', part);
@@ -522,8 +527,8 @@ rec.notes.lastwarn = struct('id', wid, 'msg', wmsg);
 rec.notes.dialogs = P208.dlg;
 rec.notes.wraplog = fixlog(P208.log);
 rec.notes.counts = [P208.kNet P208.kMeas];
-rec.notes.files_graphvars = collect_dir(ctx, fullfile(wd, 'results', 'default', 'GraphVars'), 'gv');
-rec.notes.files_group = collect_dir(ctx, fullfile(wd, 'results', 'default', 'GroupCommunity'), 'gc');
+rec.notes.files_graphvars = collect_dir(ctx, fullfile(wd, 'results', 'default', 'GraphVars'), [rec.case '__gv']);
+rec.notes.files_group = collect_dir(ctx, fullfile(wd, 'results', 'default', 'GroupCommunity'), [rec.case '__gc']);
 rec.notes.which_get = which_probe(ctx);
 S = p208_log('get');
 rec.outputs.eig_key = S.key;
@@ -621,7 +626,7 @@ for it = 1:numel(thr)
     rec.notes.wraplog = fixlog(P208.log);
     rec.notes.counts = [P208.kNet P208.kMeas];
     rec.notes.hz_in = enc(ctx, hz, rec.case, 'hz_in');
-    rec.notes.files_graphvars = collect_dir(ctx, gv, 'gv');
+    rec.notes.files_graphvars = collect_dir(ctx, gv, [rec.case '__gv']);
     emit(ctx.out, ctx.outDir, rec);
     if isfield(rec, 'error') && ~isempty(fieldnames(rec.error)), return; end
 end
@@ -647,8 +652,8 @@ if ~isempty(lab) && (ischar(lab) || iscell(lab) || isnumeric(lab))   % as the fi
 end
 rec.notes.wraplog = fixlog(P208.log);
 rec.notes.counts = [P208.kNet P208.kMeas];
-rec.notes.files_graphvars = collect_dir(ctx, fullfile(wdB, 'results', 'default', 'GraphVars'), 'gv');
-rec.notes.files_group = collect_dir(ctx, fullfile(wdB, 'results', 'default', 'GroupCommunity'), 'gc');
+rec.notes.files_graphvars = collect_dir(ctx, fullfile(wdB, 'results', 'default', 'GraphVars'), [rec.case '__gv']);
+rec.notes.files_group = collect_dir(ctx, fullfile(wdB, 'results', 'default', 'GroupCommunity'), [rec.case '__gc']);
 rec.notes.which_get = which_probe(ctx);
 S = p208_log('get');
 rec.outputs.eig_key = S.key; rec.outputs.eig_n = S.n; rec.outputs.eig_d = S.d; rec.outputs.eig_v1 = S.v1;
@@ -705,8 +710,8 @@ recn.notes.lastwarn = struct('id', wid, 'msg', wmsg);
 recn.notes.wraplog = fixlog(P208.log);
 recn.notes.counts = [P208.kNet P208.kMeas];
 recn.notes.hz_in = enc(ctx, hz, recn.case, 'hz_in');
-recn.notes.files_graphvars_A = collect_dir(ctx, gvd{1}, 'gvA');
-recn.notes.files_graphvars_B = collect_dir(ctx, gvd{2}, 'gvB');
+recn.notes.files_graphvars_A = collect_dir(ctx, gvd{1}, [recn.case '__gvA']);
+recn.notes.files_graphvars_B = collect_dir(ctx, gvd{2}, [recn.case '__gvB']);
 emit(ctx.out, ctx.outDir, recn);
 if isfolder(wdA), rmdir(wdA, 's'); end
 if isfolder(wdB), rmdir(wdB, 's'); end
@@ -759,11 +764,11 @@ rec.notes.lastwarn = struct('id', wid, 'msg', wmsg);
 rec.notes.dialogs = P208.dlg;
 rec.notes.wraplog = fixlog(P208.log);
 rec.notes.counts = [P208.kNet P208.kMeas];
-rec.notes.files_graphvars = collect_dir(ctx, fullfile(wdA, 'results', 'default', 'GraphVars'), 'gv');
-rec.notes.files_group = collect_dir(ctx, fullfile(wdA, 'results', 'default', 'GroupCommunity'), 'gc');
+rec.notes.files_graphvars = collect_dir(ctx, fullfile(wdA, 'results', 'default', 'GraphVars'), [rec.case '__gv']);
+rec.notes.files_group = collect_dir(ctx, fullfile(wdA, 'results', 'default', 'GroupCommunity'), [rec.case '__gc']);
 if gtype == 3
-    rec.notes.files_graphvars_B = collect_dir(ctx, fullfile(wdB, 'results', 'default', 'GraphVars'), 'gvB');
-    rec.notes.files_group_B = collect_dir(ctx, fullfile(wdB, 'results', 'default', 'GroupCommunity'), 'gcB');
+    rec.notes.files_graphvars_B = collect_dir(ctx, fullfile(wdB, 'results', 'default', 'GraphVars'), [rec.case '__gvB']);
+    rec.notes.files_group_B = collect_dir(ctx, fullfile(wdB, 'results', 'default', 'GroupCommunity'), [rec.case '__gcB']);
 end
 emit(ctx.out, ctx.outDir, rec);
 end

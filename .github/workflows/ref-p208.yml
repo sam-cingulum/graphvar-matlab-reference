@@ -13,7 +13,7 @@ jobs:
   battery:
     name: battery (${{ matrix.os }}, ${{ matrix.draw }}, ${{ matrix.group }})
     # Each draw runs as four jobs, one per group of parts, so that the sum of a job's step ceilings stays under the hosted 360-minute job cap
-    # (a job cut by that cap would lose its upload). Group a: env rs cmp g1 g1m g1g g1i g1r g1f g1d; b: g2 np g3 z hz; c: np1k big1 big4;
+    # (a job cut by that cap would lose its upload). Group a: env rs cmp g1 g1m g1g g1i g1r g1f g1d conf; b: g2 np g3 z hz; c: np1k big1 big4;
     # d: big2 big3. The artifact is p208-<os>-<draw>-<group>; a draw's records are the union of its four groups.
     strategy:
       fail-fast: false
@@ -34,11 +34,12 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I tools/gen_p208.py cases/p208
+          python3 -I tools/gen_p208_conf.py cases/p208
       - name: Record input hashes
         run: |
           set -euo pipefail
           (cd cases/p208 && find . -type f | LC_ALL=C sort | xargs sha256sum) | tee results/p208/inputs_sha256.txt
-          sha256sum tools/gen_p208.py tools/p208_make_logged.py drivers/ref_p208.m | tee -a results/p208/inputs_sha256.txt
+          sha256sum tools/gen_p208.py tools/gen_p208_conf.py tools/p208_make_logged.py drivers/ref_p208.m | tee -a results/p208/inputs_sha256.txt
           find drivers/p208 -type f | LC_ALL=C sort | xargs sha256sum | tee -a results/p208/inputs_sha256.txt
       - name: Fetch and verify GraphVar 2.03a from NITRC (never committed)
         run: tools/fetch_graphvar.sh "$RUNNER_TEMP/gv"
@@ -116,6 +117,12 @@ jobs:
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208', 'results/p208', 'g1d', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Battery p208, part conf (confirmations: randsample, random-network box order)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 30
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208', 'results/p208', 'conf', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
       - name: "Battery p208, part g2 (GC2 two groups)"
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'b' }}
         timeout-minutes: 60
