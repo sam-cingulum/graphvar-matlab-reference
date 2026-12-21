@@ -177,26 +177,47 @@ real run is dispatched only after the trial passes, on the same driver bytes.**
 What a trial lane is (first instance: `trial-p208.yml`, kit `tools/gen_p208_trial.py`, check `tools/trial_check.py`):
 - `trial-p208.yml` is `ref-p208.yml`'s battery, step for step: the same gate (`cpu_guard`, `gate/open`, `gate/close`), the same MATLAB
   release and products, the same fetched GraphVar and BCT, the same logged copy, the same driver call per part. Only the kit
-  (`cases/p208-trial`), the results folder (`results/p208-trial`), the step timeouts (short) and the draws (6 per OS per group, as many as the real run, because a group needs one approved CPU) differ.
+  (`cases/p208-trial`), the results folder (`results/p208-trial`), the step timeouts (short; 60 minutes for `np1k`, which holds the two nperm-1000 scale jobs) and the draws (6 per OS per group, as many as the real run, because a group needs two approved CPUs) differ.
 - The kit is written in exactly the schema of the battery's own generator, so the driver runs unchanged with `inDir = cases/p208-trial`:
   every part, every job shape, small n, few subjects, few permutations. It also holds the edge cases that broke real runs. A part with a kit
   of its own (P2-08 `conf`: `p208_conf_in.json/.bin`) gets a trial kit of its own, written by the same generator. `TRIAL_EXPECT.json` beside
-  it lists, per part, every record `case` the driver writes, and which cases may carry an `error` on purpose (`error_ok`, only degenerate
-  inputs GraphVar itself stops on; spec P2-08 sections 0.3 and 11.1), and which cases must write blob files (`blobs`).
+  it lists, per part, every record `case` the driver writes with its EXACT outcome (`error`: `null`, no error allowed, or the
+  `identifier` and the top stack frame `top` of the one error the record must carry; taken from a trial run, never a permission), the node count `n`
+  of every job record, and which cases must write blob files (`blobs`); and the `scale` jobs (nperm 100 and 1000).
 - **No input of any kind is shared with a registered run (Lead, 21 Dec 2026).** Not a matrix, a cmp partition or partition pair, a
   randsample (c, seed) or any seed, a case id, a set name, nor the job seed J, against every kit of the real run (main and conf). The trial's ids
   start with `tr-` and its set names with `tr_`. `python3 -I tools/trial_check.py overlap TRIAL_KIT_DIR REAL_KIT_DIR` prints the table and
   exits 1 on any overlap; `TrialKitTest` runs it on the generated kits and mutates each kind of input to see it fail.
-- A trial kit also makes the driver write blob files (arrays of more than 4,096 words): rs cases with that many words, and two n = 70 jobs.
-  `trial_check` holds each blob to the driver's name rule: a blob named by a record starts with that record's case id and `__` (the case id with
+- A trial kit also makes the driver write blob files (arrays of more than 4,096 words): rs cases with that many words, and two n = 70 jobs
+  (`tr-sh-L-n70-s2`, `tr-g2-n70-L`) whose job records and permutation-test record (`tr-g2-n70-L-np1`) must name blobs. `trial_check` holds
+  each blob to the driver's name rule: a blob named by a record starts with that record's case id and `__` (the case id with
   each character outside `A-Za-z0-9_-` written as `_`), no two records name one blob file, every file in `blobs/` is named by some record, and every
-  named file is there. A blob name without its case id was the way two cases could share one file (P2-08 bundle 4, defect 6).
-- Per job, `tools/trial_check.py RESULTS TRIAL_EXPECT.json --group G` passes only if every expected record exists, none unexpected,
-  no `error` unless allowed, and every job record has non-empty `outputs`. Per run, the `verdict` job (`trial_check.py verdict`, modelled
-  on `ref-g1-gated.yml`'s) is the answer, never the colour of single draws. **PASS only if** every group of parts has an approved-CPU draw,
-  every approved draw's MATLAB steps, gate close and `trial_check` passed, and the approved draws of one group wrote identical
-  `outputs_sha256.txt` (a run-dependent field, such as a clock reading, shows there). A refused CPU ends its draw as success and is not
-  counted. Read the summary table of the verdict job; each failed draw's `trial_check.txt` lists its reasons.
+  named file is there. A blob name without its case id was the way two cases could share one file (P2-08 bundle 4, defect 6). Each blob file
+  also has 8 bytes x prod(size) (the driver writes binary64 whatever the class of the stored variable), and where the variable gives its class and
+  size, the blob's size is that size.
+- Per job, `tools/trial_check.py RESULTS TRIAL_EXPECT.json --group G` passes only if every expected record exists, none unexpected, and
+  - (T1) every record has its exact outcome: no error where `error` is `null`, and exactly the expected identifier and top frame where it is set
+    (no error, or another one, fails; the message is not compared);
+  - (T3) no fault below the top level of any record: `notes.files_*[].error` (a saved file that failed to load), `notes.rp_error`,
+    `notes.rs_scalar_error`, the env record's `load_error` and `openfig_error`, a non-empty `which_get.shadowed`, `eig.conflicts` > 0. Nothing
+    allows these, with one exception (the lead's ruling 7, a known recording gap: `collect_dir` reads GraphVar's Modules text export with `load`,
+    which cannot parse it): 5 saved-file errors `MATLAB:load:numColumnsNotSame` in `notes.files_group` of the 3 hz records `tr-hz-gc1-L-hz`
+    (`All_subjects_Modules_GroupCommunity_0.txt`), `tr-hz-gc2-L-hz` and `tr-hz-gc2-N-hz` (`A_` and `B_Modules_GroupCommunity_0.txt`) are
+    REQUIRED (the record's `nested` list in `TRIAL_EXPECT.json`: field, file name, identifier); no other file may error, in these records or any other;
+  - (T4) every job record whose `outputs.res` is 1 on a set of 2 or more nodes shows `notes.counts(2) > 0` (the wrappers were engaged);
+  - every job record has non-empty `outputs`.
+  Its output ends with the seconds of each part (`timing_<part>.jsonl`, the driver's clock around each job's group call) and, for the scale jobs,
+  the seconds and the record sizes in bytes. The driver does not time the permutation-test stage, so the wall time of a whole part is the provider's
+  step time: the verdict summary lists it per part (min, max, slowest draw) and every draw's job summary ends with the seconds table.
+  Per run, the `verdict` job (`trial_check.py verdict`, modelled on `ref-g1-gated.yml`'s) is the answer, never the colour of single draws.
+  **PASS only if** every group of parts has at least 2 approved-CPU draws (T5), every approved draw's MATLAB steps, gate close and
+  `trial_check` passed, and the approved draws of one group wrote identical `outputs_sha256.txt` (a run-dependent field, such as a clock
+  reading, shows there). A group with fewer than 2 approved draws is **COVERAGE** (last line `TRIAL_VERDICT_COVERAGE`, exit 3): a shortfall
+  of the run, listed apart from real failures (`TRIAL_VERDICT_FAIL`); dispatch the trial again. A refused CPU ends its draw as success and
+  is not counted. Read the summary table of the verdict job; each failed draw's `trial_check.txt` lists its reasons.
+- The scale jobs (gap A): `np-L-n100` and `np-N-n100` in part `np`, `np-L-n1000` and `np-N-n1000` in part `np1k`, the shape of the real
+  jobs of the same name (equal groups, nperm 100 and 1000, core G) on the 9-node, 8-subject set of the other np jobs. The trial's `np1k` step
+  holds exactly the real `np1k` step's two jobs, so its wall time is the estimate for the real step (cap 120 minutes there, 60 here).
 - `gate/tests/test_gate.py` classifies it as `TRIAL`: the gated-file checks of `GATED` apply (actions pinned by SHA, open before and close
   after MATLAB, release check in every command, refused-draw handling), the driver calls must equal the real workflow's with the
   paths swapped, and `test_trial_workflows_never_touch_a_registered_kit` fails if a trial names a path without the `-trial` ending, an
@@ -214,7 +235,7 @@ or, before the dispatch, `git diff --stat <trial commit> <real commit> -- driver
 
 **Adding `trial-<battery>.yml` for the next battery** (copy the P2-08 pattern; touch no `ref-*.yml`, driver or generator of the battery):
 1. `tools/gen_<battery>_trial.py OUT_DIR`: a tiny kit in the schema of `tools/gen_<battery>.py`, plus `TRIAL_EXPECT.json` (`groups`, and per part
-   each record's `kind`, `error_ok`, `outputs`, optional `optional_if_error_of`, `blobs`), derived from the driver's own record-writing flow. Nothing
+   each record's `kind`, exact `error`, `outputs`, `n` for a job record, optional `optional_if_error_of`, `blobs`; and the `scale` jobs), derived from the driver's own record-writing flow. Nothing
    shared with the battery's real kits (`trial_check.py overlap`, see above). Never edit the battery's own generator.
 2. `.github/workflows/trial-<battery>.yml`: copy `trial-p208.yml`, take the battery steps from `ref-<battery>.yml` with the trial paths, keep the gate
    exactly, name every artifact `trial-...`, and keep the `trial check` step and the `verdict` job (it reads `TRIAL_EXPECT.json`, so the groups come from the kit).

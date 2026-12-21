@@ -13,6 +13,7 @@ import importlib.util
 import io
 import itertools
 import json
+import math
 import mmap
 import os
 import pathlib
@@ -1743,7 +1744,7 @@ class TrialWorkflowShapeTest(unittest.TestCase):
                 command = command.replace(old, new)
             self.assertEqual(command, t[3], r[0])
             self.assertEqual(r[1], t[1], r[0])
-            self.assertLessEqual(t[2], 15, f"{t[0]}: the trial's step timeouts are short")
+            self.assertLessEqual(t[2], 60 if t[0] == "np1k" else 15, f"{t[0]}: the trial's step timeouts are short (np1k: 60)")
             self.assertLessEqual(t[2], r[2], t[0])
             self.assertIn(self.APPROVED, self.TEXT.split(f'part {t[0]} ', 1)[1].split("uses: matlab-actions", 1)[0])
         self.assertEqual(self.TEXT.count("ref_p208("), 21)
@@ -1840,6 +1841,27 @@ class TrialWorkflowShapeTest(unittest.TestCase):
         self.assertIn('"$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$BATTERY_RESULT"', judge)
         self.assertIn('"$RUNNER_TEMP/verdict/kit/TRIAL_EXPECT.json"', judge)
         self.assertIn("BATTERY_RESULT: ${{ needs.battery.result }}", judge)
+
+    def test_the_np1k_step_has_time_for_1000_permutations_and_the_job_for_every_step(self):
+        """gap A: the trial's np1k step holds the two scale jobs (nperm 1000) and gets 60 minutes; the job's cap holds that step and the others"""
+        np1k = [step for step in self.battery_steps(self.TEXT) if step[0] == "np1k"]
+        self.assertEqual([(s[1], s[2]) for s in np1k], [("c", 60)])
+        body = WorkflowTest.jobs(None, self.TEXT)["battery"]
+        job_cap = int(re.search(r"\n    timeout-minutes: (\d+)\n", "\n" + body)[1])
+        group_c = sum(step[2] for step in self.battery_steps(self.TEXT) if step[1] == "c")
+        self.assertGreaterEqual(job_cap, group_c + 30, "the job cap holds group c's steps and the set-up steps")
+        self.assertLessEqual(job_cap, 360)
+
+    def test_seconds_reach_the_job_summary_and_the_verdict_gets_the_step_times(self):
+        steps = self.steps()
+        seconds = [s for s in steps if s.startswith("name: Seconds and record sizes")]
+        self.assertEqual(len(seconds), 1)
+        self.assertIn("sed -n '/^seconds (/,$p' results/p208-trial/trial_check.txt", seconds[0])
+        self.assertIn('>> "$GITHUB_STEP_SUMMARY"', seconds[0])
+        names = [s.splitlines()[0] for s in steps]
+        self.assertGreater(names.index(seconds[0].splitlines()[0]), names.index([s for s in names if s.startswith("name: Trial check")][0]))
+        fetch = run_block(self.TEXT, "      - name: Fetch this attempt's jobs")
+        self.assertIn("steps: [.steps[] | {name, started_at, completed_at}]", fetch)
 
     def test_the_workflow_is_dispatch_only_and_names_no_registered_result(self):
         self.assertIn("\non: workflow_dispatch\n", self.TEXT)
@@ -2037,8 +2059,9 @@ class TrialKitTest(TrialKitTestBase):
         for j in self.q["jobs"] + self.conf["jobs"]:
             self.assertLessEqual(j["nsub"], 12, j["id"])
             if j["np"]:
-                self.assertLessEqual(j["np"]["nperm"], 20, j["id"])
-        self.assertEqual(len(self.q["jobs"]), 142)
+                scale = re.fullmatch(T + r"np-[LN]-n(100|1000)", j["id"])               # the four scale jobs (gap A)
+                self.assertLessEqual(j["np"]["nperm"], int(scale[1]) if scale else 20, j["id"])
+        self.assertEqual(len(self.q["jobs"]), 146)
         self.assertEqual(len(self.conf["jobs"]), 2)
         self.assertEqual([j["set"] for j in self.q["jobs"] if j["set"] == TS + "b70"], [TS + "b70"] * 2)
 
@@ -2134,16 +2157,59 @@ class TrialKitTest(TrialKitTestBase):
         # no rs or cmp case of the main kit is expected in part conf, and no conf case in part rs
         self.assertEqual(set(self.expect["parts"]["rs"]), {c["id"] for c in self.q["rs"]})
 
+    def test_the_scale_jobs_have_the_shape_of_the_real_np_n100_and_n1000_jobs(self):
+        """gap A: nperm 100 (L and N) in part np and nperm 1000 (L and N) in part np1k, equal groups, set sizes like the other np jobs"""
+        with scratch_dir() as tmp:
+            real = real_kits(pathlib.Path(tmp) / "real")
+            rq = json.loads((real / "p208_in.json").read_text())
+        real_jobs = {j["id"]: j for j in rq["jobs"]}
+        trial_jobs = {j["id"]: j for j in self.q["jobs"]}
+        scale = [(an, npm, part) for npm, part in ((100, "np"), (1000, "np1k")) for an in "LN"]
+        self.assertEqual(self.expect["scale"], [T + f"np-{an}-n{npm}" for an, npm, _ in sorted(scale, key=lambda x: (x[1], x[0]))])
+        for an, npm, part in scale:
+            mine, theirs = trial_jobs[T + f"np-{an}-n{npm}"], real_jobs[f"np-{an}-n{npm}"]
+            self.assertEqual((mine["part"], theirs["part"]), (part, part))
+            self.assertEqual(mine["np"], theirs["np"])                          # nperm, doZh 1, doMInVIn 1, core G, negz 0
+            self.assertEqual(mine["np"]["nperm"], npm)
+            strip = lambda j: {k: v for k, v in j.items() if k not in ("id", "set", "nsub", "labels")}
+            self.assertEqual(strip(mine), strip(theirs))                         # the same shape in every other field
+            self.assertEqual(sorted(set(mine["labels"])), ["A", "B"])
+            self.assertEqual(mine["labels"].count("A"), mine["labels"].count("B"))     # equal groups
+            self.assertEqual((mine["set"], mine["nsub"], len(mine["labels"])), (TS + "grp9", 8, 8))
+            self.assertEqual(self.q["sets"][mine["set"]]["n"], 9)                # a set size of the other np jobs
+            want = self.expect["parts"][part]
+            for suffix in ("", "-begin", "-np1", "-np1-begin"):
+                self.assertIn(T + f"np-{an}-n{npm}" + suffix, want)
+            self.assertIsNone(want[T + f"np-{an}-n{npm}-np1"]["error"])
+            self.assertNotIn("blobs", want[T + f"np-{an}-n{npm}-np1"])
+        for part in ("np", "np1k"):                                              # no scale job in the other part
+            self.assertEqual(sorted(j["np"]["nperm"] for j in self.q["jobs"] if j["part"] == part and j["np"] and j["np"]["nperm"] >= 100),
+                             [100, 100] if part == "np" else [1000, 1000])
+
     def test_the_trial_cases_that_must_write_blob_files(self):
-        """an rs case of more than 4,096 words writes blob files (the driver's limit), in the main kit and in the conf kit"""
+        """an rs case of more than 4,096 words writes blob files (the driver's limit), in the main kit and in the conf kit; so do the job
+        records and the permutation-test record of a set of more than 64 nodes (T2: tr-sh-L-n70-s2, tr-g2-n70-L, tr-g2-n70-L-np1)"""
         for kit, part in ((self.q, "rs"), (self.conf, "conf")):
             big = [c for c in kit["rs"] if c["c"] > 4096]
             self.assertEqual(len(big), 1)
-            self.assertEqual([c for c, s in self.expect["parts"][part].items() if s.get("blobs")], [big[0]["id"]])
+            self.assertEqual([c for c, s in self.expect["parts"][part].items() if s.get("blobs") and s["kind"] == "rs"], [big[0]["id"]])
+        flagged = {case: spec["kind"] for want in self.expect["parts"].values() for case, spec in want.items() if spec.get("blobs")}
+        self.assertEqual({c: k for c, k in flagged.items() if k != "rs"},
+                         {T + "sh-L-n70-s2": "job", T + "g2-n70-L": "job", T + "g2-n70-L-np1": "np"})
+        for case, kind in flagged.items():
+            self.assertIn(kind, ("rs", "job", "np"), case)
+        # exactly the job and np records of a set with n * n > 4,096 (and no error), nothing else
+        big_sets = {name for name, s in self.q["sets"].items() if s["n"] ** 2 > 4096}
+        self.assertEqual(big_sets, {TS + "b70"})
+        jobs = {j["id"]: j for j in self.q["jobs"] + self.conf["jobs"]}
         for part, want in self.expect["parts"].items():
             for case, spec in want.items():
-                if spec.get("blobs"):
-                    self.assertEqual(spec["kind"], "rs", case)
+                if spec["kind"] in ("job", "np") and spec["error"] is None:
+                    base = case.rsplit("-np", 1)[0] if spec["kind"] == "np" else case
+                    if base not in jobs:                                         # the -B job of a GC3 pair: second set of 9 nodes
+                        self.assertEqual((base.endswith("-B"), spec.get("blobs")), (True, None), case)
+                        continue
+                    self.assertEqual(bool(spec.get("blobs")), jobs[base]["set"] in big_sets, case)
         driver = (REPO / "drivers" / "ref_p208.m").read_text()
         self.assertIn("if numel(v) > 4096", driver)
         self.assertIn("name = sprintf('%s__%s.bin', regexprep(caseId, '[^A-Za-z0-9_-]', '_'), regexprep(fld, '[^A-Za-z0-9_-]', '_'));", driver)
@@ -2172,20 +2238,26 @@ class TrialKitTest(TrialKitTestBase):
         for part, want in self.expect["parts"].items():
             for case, spec in want.items():
                 self.assertIn(spec["kind"], ("begin", "job", "np", "hz", "env", "rs", "cmp"), case)
-                self.assertEqual(sorted(spec), sorted({"kind", "error_ok", "outputs"} | ({"optional_if_error_of", "blobs"} & set(spec))), case)
+                self.assertEqual(sorted(spec), sorted({"kind", "error", "outputs"} | ({"optional_if_error_of", "blobs", "n", "nested"} & set(spec))), case)
+                self.assertEqual("n" in spec, spec["kind"] == "job", case)                   # T4: every job record says how many nodes
+                if spec["error"] is not None:                                   # T1: the exact outcome, never a bare permission
+                    self.assertEqual(sorted(spec["error"]), ["identifier", "top"], case)
+                    self.assertTrue(all(isinstance(v, str) for v in spec["error"].values()), case)
+                    self.assertRegex(spec["error"]["top"], r"^[A-Za-z_][A-Za-z0-9_]*:\d+$", case)
                 if spec.get("optional_if_error_of"):
                     self.assertIn(spec["optional_if_error_of"], want, case)
-                    self.assertTrue(want[spec["optional_if_error_of"]]["error_ok"], case)
+                    self.assertIsNotNone(want[spec["optional_if_error_of"]]["error"], case)
         for j in self.q["jobs"] + self.conf["jobs"]:
             want = self.expect["parts"][j["part"]]
             self.assertEqual(want[j["id"]]["kind"], "job")
             self.assertEqual(want[j["id"] + "-begin"]["kind"], "begin")
-        # a case with an allowed error is an error path the real kit exercises on purpose (spec P2-08 sections 0.3, 11.1)
-        allowed = {c for part in self.expect["parts"].values() for c, s in part.items() if s["error_ok"]}
+        # a case with an expected error is an error path the real kit exercises on purpose (spec P2-08 sections 0.3, 11.1) or a GraphVar
+        # fact trial run 2 found: 28 records, each with its identifier and top frame
+        allowed = {c for part in self.expect["parts"].values() for c, s in part.items() if s["error"] is not None}
         self.assertTrue(allowed <= ids | {c for c in cases if c.endswith(("-np1", "-np"))} | {T + "empty-b"}, sorted(allowed))
-        self.assertLessEqual(len(allowed), 30)
+        self.assertEqual(len(allowed), 28)
         for c in allowed:
-            self.assertFalse(c.startswith((T + "hz-", T + "z-", T + "big", T + "npE-", T + "g2-eq", T + "np-L-n", T + "np-N-n", T + "cf-")), c)
+            self.assertFalse(c.startswith((T + "hz-", T + "z-", T + "big", T + "npE-", T + "g2-eq", T + "cf-")), c)
         self.assertEqual(len(self.expect["parts"]["g3"]), 25)
         self.assertEqual(len(self.expect["parts"]["hz"]), 17)
         self.assertTrue(all(c.startswith(T) for c in cases if c not in ("p208-env", "p208-env-logged")))
@@ -2210,48 +2282,86 @@ def named_blobs(node, found=None):
     return found
 
 
-def good_records(expect, group, errors=()):
-    """{part: [record lines]} of a trial that did everything right (the allowed errors in `errors` happened, and then the cases
-    that depend on them did not run)"""
+def blob_sizes(node, found=None):
+    """{blob file: size} of every {"size": ..., "blob": ...} node of a record"""
+    found = {} if found is None else found
+    if isinstance(node, dict):
+        if isinstance(node.get("blob"), str):
+            found[node["blob"]] = node["size"]
+        else:
+            for value in node.values():
+                blob_sizes(value, found)
+    elif isinstance(node, list):
+        for value in node:
+            blob_sizes(value, found)
+    return found
+
+
+ONE = {"size": [1, 1], "hex": ["3ff0000000000000"]}
+
+
+def good_records(expect, group):
+    """{part: [record lines]} of a trial that did everything right: every case carries exactly its expected error (and the cases that
+    follow a stopped job or threshold are absent), no case carries another; a job of 2 or more nodes shows its wrappers engaged; a case
+    that must write blobs names them (an rs case: two arrays of 4,100 words; a job or np record: a 70 x 70 matrix in a stored file)"""
     out = {}
     for part in expect["groups"][group]:
         lines = []
         for case, spec in expect["parts"][part].items():
             dep = spec.get("optional_if_error_of")
-            if dep and dep in errors:
+            if dep and expect["parts"][part][dep]["error"] is not None:
                 continue
             r = {"case": case, "part": spec["kind"], "outputs": {}, "notes": {}}
             if spec["kind"] == "job" or spec["outputs"]:
-                r["outputs"] = {"res": {"size": [1, 1], "hex": ["3ff0000000000000"]}}
-            if spec.get("blobs"):                                   # arrays of more than 4,096 words, as the driver writes them
+                r["outputs"] = {"res": dict(ONE)}
+            if spec["kind"] == "job" and spec["n"] >= 2:
+                r["notes"]["counts"] = [3, 7]
+            if spec.get("blobs") and spec["kind"] == "rs":              # arrays of more than 4,096 words, as the driver writes them
                 r["outputs"]["rs_perm"] = {"size": [1, 4100], "blob": blob_name(case, "rs_perm")}
                 r["outputs"]["rs_scalar_perm"] = {"size": [1, 4100], "blob": blob_name(case, "rs_scalar_perm")}
-            if case in errors:
-                r["error"] = {"identifier": "MATLAB:unassignedOutputs", "message": "Output argument not assigned"}
+            elif spec.get("blobs"):
+                r["notes"]["files_graphvars"] = [{"name": "Network.mat", "v_Mat": {"class": "double", "size": [70, 70], "words": {
+                    "size": [70, 70], "blob": blob_name(case + "__gv", "Network.mat__Mat")}}}]
+            for a in spec.get("nested", []):                          # the known saved-file errors (ruling 7), each in its own list
+                r["notes"].setdefault(a["field"], []).append({"name": a["name"], "bytes_nonzero": 1, "error": {
+                    "identifier": a["identifier"], "message": "Unable to read file", "top": "collect_dir:217"}})
+            if spec["error"] is not None:
+                r["error"] = dict(spec["error"], message="what MATLAB said")
             lines.append(r)
         out[part] = lines
     return out
 
 
-def write_records(folder, records, blobs=None):
-    """the part files, and a blobs/ folder with the files the records name (or exactly `blobs`, when given)"""
+def write_records(folder, records, blobs=None, lengths=None):
+    """the part files, and a blobs/ folder with the files the records name, each 8 bytes x prod(size) long (or exactly `blobs`, when given;
+    lengths: {file: bytes} to write instead)"""
     folder.mkdir(parents=True, exist_ok=True)
     for part, lines in records.items():
         (folder / f"p208_{part}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in lines))
-    names = blobs if blobs is not None else sorted({n for lines in records.values() for r in lines for n in named_blobs(r)})
+    sizes = {}
+    for lines in records.values():
+        for r in lines:
+            blob_sizes(r, sizes)
+    names = blobs if blobs is not None else sorted(sizes)
     if names:
         (folder / "blobs").mkdir()
         for name in names:
-            (folder / "blobs" / name).write_bytes(b"\0" * 8)
+            try:
+                n = max(0, int(8 * math.prod(sizes.get(name, [1]))))
+            except TypeError:                                          # a size that is no list of numbers (a mutation of a test)
+                n = 8
+            (folder / "blobs" / name).write_bytes(b"\0" * (lengths or {}).get(name, n))
 
 
 class TrialCheckTest(TrialKitTestBase):
     """tools/trial_check.py RESULTS TRIAL_EXPECT [--group G]"""
 
-    def check(self, records, group="b", expect=None, extra=(), blobs=None):
+    def check(self, records, group="b", expect=None, extra=(), blobs=None, lengths=None, timing=None):
         with scratch_dir() as tmp:
             tmp = pathlib.Path(tmp)
-            write_records(tmp / "res", records, blobs)
+            write_records(tmp / "res", records, blobs, lengths)
+            for part, lines in (timing or {}).items():
+                (tmp / "res" / f"timing_{part}.jsonl").write_text("".join(json.dumps(t) + "\n" for t in lines))
             path = self.kit / "TRIAL_EXPECT.json"
             if expect is not None:
                 path = tmp / "expect.json"
@@ -2259,8 +2369,11 @@ class TrialCheckTest(TrialKitTestBase):
             run = run_py(TRIAL_CHECK, tmp / "res", path, *(["--group", group] if group else []), *extra)
             return run.returncode, run.stdout, run.stderr
 
-    def all_errors_ok(self, group):
-        return {c for p in self.expect["groups"][group] for c, s in self.expect["parts"][p].items() if s["error_ok"]}
+    def expected_errors(self, group):
+        return {c: s["error"] for p in self.expect["groups"][group] for c, s in self.expect["parts"][p].items() if s["error"] is not None}
+
+    def find(self, rec, case):
+        return [r for lines in rec.values() for r in lines if r["case"] == case][0]
 
     def test_a_complete_trial_passes_in_every_group(self):
         for group in "abcd":
@@ -2270,11 +2383,70 @@ class TrialCheckTest(TrialKitTestBase):
             for part in self.expect["groups"][group]:
                 self.assertRegex(out, rf"(?m)^{part} +\d+ +\d+ +\d+ +0$")
 
-    def test_every_allowed_error_may_happen(self):
+    def test_every_expected_error_is_in_the_trial_that_does_everything_right(self):
+        seen = set()
         for group in "abcd":
-            errors = self.all_errors_ok(group)
-            code, out, _ = self.check(good_records(self.expect, group, errors), group)
-            self.assertEqual(code, 0, out)
+            rec = good_records(self.expect, group)
+            for case, error in self.expected_errors(group).items():
+                got = self.find(rec, case)["error"]
+                self.assertEqual((got["identifier"], got["top"]), (error["identifier"], error["top"]), case)
+                seen.add(case)
+            self.assertEqual(self.check(rec, group)[0], 0)
+        self.assertEqual(len(seen), 28)
+        # the four errors trial run 2 found, by identifier and top frame
+        for case, ident, top in ((T + "g2-num-L-np1", "MATLAB:load:couldNotReadFile", "run_np2:584"),
+                                 (T + "g2-num-N-np1", "MATLAB:load:couldNotReadFile", "run_np2:584"),
+                                 (T + "np-L-n1-np1", "MATLAB:subsassigndimmismatch", "GroupCommunity_nonpar_Q:102"),
+                                 (T + "np-N-n1-np1", "MATLAB:subsassigndimmismatch", "GroupCommunity_nonpar_Q:103")):
+            self.assertIn((case, ident, top), {(c, e["identifier"], e["top"]) for c, e in self.expected_errors("b").items()})
+
+    def test_T1_an_expected_error_must_happen_with_its_identifier_and_its_top_frame(self):
+        """the exact outcome of a record: a mutation of each part of it fails"""
+        case = T + "g2-num-L-np1"
+        want = self.expect["parts"]["g2"][case]["error"]
+        rec = good_records(self.expect, "b")
+        self.assertEqual(self.check(rec)[0], 0)
+        r = self.find(rec, case)
+        r["error"]["message"] = "a different message of the same error"
+        self.assertEqual(self.check(rec)[0], 0, "the message is not compared")
+        for change, text in ((lambda e: e.update(identifier="MATLAB:load:somethingElse"), "'MATLAB:load:somethingElse' at run_np2:584"),
+                             (lambda e: e.update(top="run_np2:585"), "at run_np2:585, expected 'MATLAB:load:couldNotReadFile' at run_np2:584"),
+                             (lambda e: e.pop("top"), "at ?, expected"),
+                             (lambda e: e.pop("identifier"), "error '' at run_np2:584"),
+                             (lambda e: e.clear(), "none recorded")):
+            rec = good_records(self.expect, "b")
+            change(self.find(rec, case)["error"])
+            code, out, _ = self.check(rec)
+            self.assertEqual(code, 1, text)
+            self.assertIn(f"g2: {case}: ", out)
+            self.assertIn(text, out)
+        rec = good_records(self.expect, "b")                                 # no error at all where one is expected
+        del self.find(rec, case)["error"]
+        code, out, _ = self.check(rec)
+        self.assertEqual(code, 1)
+        self.assertIn(f"g2: {case}: expected error '{want['identifier']}' at {want['top']}, none recorded", out)
+        rec = good_records(self.expect, "b")                                 # an error that is not an object
+        self.find(rec, case)["error"] = "boom"
+        self.assertIn("error 'boom' at ?, expected", self.check(rec)[1])
+
+    def test_T1_a_case_that_did_not_error_in_trial_2_must_not_error(self):
+        """the two ERROR_OK cases of the old kit that ran clean in trial run 2 now allow nothing"""
+        rec = good_records(self.expect, "a")
+        self.assertIsNone(self.expect["parts"]["g1i"][T + "edl-N"]["error"])
+        self.find(rec, T + "edl-N")["error"] = {"identifier": "MATLAB:unassignedOutputs", "top": "p208_call:61", "message": "x"}
+        self.assertIn(f"g1i: {T}edl-N: error MATLAB:unassignedOutputs: x", self.check(rec, "a")[1])
+        rec = good_records(self.expect, "b")
+        self.assertIsNone(self.expect["parts"]["np"][T + "np-L-bad2p5-np1"]["error"])
+        self.find(rec, T + "np-L-bad2p5-np1")["error"] = {"identifier": "MATLAB:save:varNotFound", "message": "y"}
+        self.assertIn(f"np: {T}np-L-bad2p5-np1: error MATLAB:save:varNotFound: y", self.check(rec)[1])
+
+    def test_T1_an_error_in_the_wrong_case_still_fails_and_the_right_one_must_still_happen(self):
+        rec = good_records(self.expect, "b")
+        other = self.find(rec, T + "g2-eq-L")
+        other["error"] = {"identifier": "MATLAB:load:couldNotReadFile", "top": "run_np2:584", "message": "z"}
+        code, out, _ = self.check(rec)
+        self.assertEqual(code, 1)
+        self.assertIn(f"g2: {T}g2-eq-L: error MATLAB:load:couldNotReadFile: z", out)
 
     def test_a_missing_case_fails(self):
         rec = good_records(self.expect, "b")
@@ -2312,7 +2484,8 @@ class TrialCheckTest(TrialKitTestBase):
             first = [r for r in rec[part] if r["part"] != "begin"][0]
             first["error"] = {"identifier": "x", "message": "y"}
             self.assertEqual(self.check(rec)[0], 1, part)
-        rec = good_records(self.expect, "b", {T + "g2-absent-L"})
+        rec = good_records(self.expect, "b")                  # the same record with its expected error is fine (T1 pins identifier and top)
+        self.assertEqual(self.find(rec, T + "g2-absent-L")["error"]["identifier"], "MATLAB:badsubscript")
         self.assertEqual(self.check(rec)[0], 0)
 
     def test_an_error_that_is_not_an_object_still_counts(self):
@@ -2328,8 +2501,9 @@ class TrialCheckTest(TrialKitTestBase):
         code, out, _ = self.check(rec, "d")
         self.assertEqual(code, 1)
         self.assertIn(f"big2: {T}big2-N: `outputs` is empty", out)
-        rec = good_records(self.expect, "a", {T + "sh-L-n0-s1"})
+        rec = good_records(self.expect, "a")
         job = [r for r in rec["g1"] if r["case"] == T + "sh-L-n0-s1"][0]
+        self.assertIn("error", job)
         job["outputs"] = {}
         self.assertIn(f"g1: {T}sh-L-n0-s1: `outputs` is empty", self.check(rec, "a")[1])
         rec = good_records(self.expect, "a")
@@ -2349,8 +2523,9 @@ class TrialCheckTest(TrialKitTestBase):
         self.assertIn(f"np: {engine['case']}: `outputs` is empty", self.check(rec)[1])
 
     def test_a_cmp_record_with_an_allowed_error_may_have_no_outputs(self):
-        rec = good_records(self.expect, "a", {T + "empty-b"})
+        rec = good_records(self.expect, "a")
         empty = [r for r in rec["cmp"] if r["case"] == T + "empty-b"][0]
+        self.assertEqual(empty["error"]["identifier"], "MATLAB:UndefinedFunction")
         self.assertEqual(empty["outputs"], {"res": {"size": [1, 1], "hex": ["3ff0000000000000"]}})
         empty["outputs"] = {}
         self.assertEqual(self.check(rec, "a")[0], 0)
@@ -2376,14 +2551,22 @@ class TrialCheckTest(TrialKitTestBase):
             self.assertIn("p208_big2.jsonl line 3: not JSON", run.stdout)
             self.assertIn("p208_big2.jsonl line 4: not a record with a string `case`", run.stdout)
 
+    def test_a_missing_scale_record_fails(self):
+        for group, part, case in (("b", "np", T + "np-N-n100-np1"), ("c", "np1k", T + "np-L-n1000"), ("c", "np1k", T + "np-N-n1000-np1-begin")):
+            rec = good_records(self.expect, group)
+            rec[part] = [r for r in rec[part] if r["case"] != case]
+            code, out, _ = self.check(rec, group)
+            self.assertEqual(code, 1, case)
+            self.assertIn(f"{part}: {case}: no record", out)
+
     def test_a_case_after_a_stopped_threshold_is_optional_only_then(self):
-        thr2 = {T + "g2-thr2-L-np1"}
-        rec = good_records(self.expect, "b", thr2)
+        rec = good_records(self.expect, "b")
         names = [r["case"] for r in rec["g2"]]
         self.assertIn(T + "g2-thr2-L-np1", names)
         self.assertNotIn(T + "g2-thr2-L-np2", names)
         self.assertEqual(self.check(rec)[0], 0)
         rec = good_records(self.expect, "b")
+        del self.find(rec, T + "g2-thr2-L-np1")["error"]               # the first threshold did NOT stop: the second one's records are required
         rec["g2"] = [r for r in rec["g2"] if r["case"] not in (T + "g2-thr2-L-np2", T + "g2-thr2-L-np2-begin")]
         code, out, _ = self.check(rec)
         self.assertEqual(code, 1)
@@ -2401,9 +2584,8 @@ class TrialCheckTest(TrialKitTestBase):
         # a collect_dir blob nested in a record: <case>__<gv|gc|gvA|gvB|gcB>__<file>__<variable>.bin, the case id sanitised
         rec = good_records(self.expect, "a")
         job = [r for r in rec["g1m"] if r["case"] == T + "sh-L-n70-s2"][0]
-        job["notes"]["files_graphvars"] = [{"name": "Network.mat", "v_Mat": {"class": "double", "words": {"size": [70, 70], "blob":
-                                            blob_name(job["case"] + "__gv", "Network.mat__Mat")}}}]
-        job["notes"]["files_group_B"] = [{"v_idx": {"words": {"blob": blob_name(job["case"] + "__gcB", "Comm.mat__idx")}}}]
+        self.assertEqual(len(named_blobs(job)), 1)                              # the one the expectation requires
+        job["notes"]["files_group_B"] = [{"v_idx": {"words": {"size": [70, 70], "blob": blob_name(job["case"] + "__gcB", "Comm.mat__idx")}}}]
         self.assertEqual(len(named_blobs(job)), 2)
         self.assertEqual(self.check(rec, "a")[0], 0)
 
@@ -2426,9 +2608,9 @@ class TrialCheckTest(TrialKitTestBase):
         # the same case id behind two records is the driver defect itself: two records, one name
         rec = good_records(self.expect, "a")
         job = [r for r in rec["g1"] if r["case"] == T + "sh-L-n5-s1"][0]
-        job["notes"]["files_graphvars"] = [{"v_a": {"words": {"blob": blob_name(job["case"] + "__gv", "f.mat__a")}}}]
+        job["notes"]["files_graphvars"] = [{"v_a": {"words": {"size": [1, 1], "blob": blob_name(job["case"] + "__gv", "f.mat__a")}}}]
         twin = [r for r in rec["g1"] if r["case"] == T + "sh-L-n5-s2"][0]
-        twin["notes"]["files_graphvars"] = [{"v_a": {"words": {"blob": blob_name(job["case"] + "__gv", "f.mat__a")}}}]
+        twin["notes"]["files_graphvars"] = [{"v_a": {"words": {"size": [1, 1], "blob": blob_name(job["case"] + "__gv", "f.mat__a")}}}]
         code, out, _ = self.check(rec, "a")
         self.assertEqual(code, 1)
         self.assertIn(f"g1: {T}sh-L-n5-s2: blob {T}sh-L-n5-s1__gv__f_mat__a.bin does not start with {T}sh-L-n5-s2__", out)
@@ -2443,7 +2625,7 @@ class TrialCheckTest(TrialKitTestBase):
     def test_a_blob_file_no_record_names_fails(self):
         rec = good_records(self.expect, "a")
         names = sorted({n for lines in rec.values() for r in lines for n in named_blobs(r)})
-        code, out, _ = self.check(rec, "a", blobs=names + [T + "sh-L-n5-s1__gv__Network_mat__Mat.bin"])
+        code, out, _ = self.check(rec, "a", blobs=names + [T + "sh-L-n5-s1__gv__Network_mat__Mat.bin"], lengths={T + "sh-L-n5-s1__gv__Network_mat__Mat.bin": 8})
         self.assertEqual(code, 1)
         self.assertIn(f"blobs/{T}sh-L-n5-s1__gv__Network_mat__Mat.bin: no record names this blob file", out)
 
@@ -2470,6 +2652,230 @@ class TrialCheckTest(TrialKitTestBase):
         self.assertEqual(code, 1)
         self.assertIn(f"rs: {T}rs-c4100-s1: names no blob file, but its arrays have more than 4,096 words", out)
 
+    def test_T2_the_n70_job_records_and_the_np_record_must_name_blobs(self):
+        for part, case in (("g1m", T + "sh-L-n70-s2"), ("g1m", T + "g2-n70-L"), ("g1m", T + "g2-n70-L-np1")):
+            self.assertTrue(self.expect["parts"][part][case]["blobs"], case)
+            rec = good_records(self.expect, "a")
+            self.assertEqual(self.check(rec, "a")[0], 0, case)
+            self.find(rec, case)["notes"].pop("files_graphvars")                   # a record whose files hold no blob: the defect-6 path unused
+            code, out, _ = self.check(rec, "a")
+            self.assertEqual(code, 1, case)
+            self.assertIn(f"{part}: {case}: names no blob file, but its arrays have more than 4,096 words", out)
+        rec = good_records(self.expect, "a")                                       # a smaller job needs none
+        self.assertNotIn("blobs", self.expect["parts"]["g1m"][T + "g2-n20-L"])
+        self.assertEqual(named_blobs(self.find(rec, T + "g2-n20-L")), [])
+
+    def test_T2_every_blob_file_has_8_bytes_times_prod_of_size(self):
+        rec = good_records(self.expect, "a")
+        mine = [n for lines in rec.values() for r in lines for n in named_blobs(r) if n.startswith(T + "sh-L-n70-s2__")][0]
+        self.assertEqual(self.check(rec, "a")[0], 0)
+        for wrong in (8 * 4900 - 1, 8 * 4900 + 1, 4 * 4900, 8, 0):
+            code, out, _ = self.check(rec, "a", lengths={mine: wrong})
+            self.assertEqual(code, 1, wrong)
+            self.assertIn(f"blob {mine}: {wrong} bytes, but 8 x prod([70, 70]) = 39200", out)
+        rec = good_records(self.expect, "a")                                       # the rs arrays: 1 x 4100 and 4100 x 1
+        rs = [n for n in named_blobs(self.big_rs(rec)) if n.endswith("rs_perm.bin")][0]
+        code, out, _ = self.check(rec, "a", lengths={rs: 8 * 4099})
+        self.assertEqual(code, 1)
+        self.assertIn(f"rs: {T}rs-c4100-s1: blob {rs}: 32792 bytes, but 8 x prod([1, 4100]) = 32800", out)
+
+    def test_T2_the_size_of_a_blob_node_must_be_a_real_size_and_the_variables_own(self):
+        rec = good_records(self.expect, "a")
+        job = self.find(rec, T + "sh-L-n70-s2")
+        node = job["notes"]["files_graphvars"][0]["v_Mat"]
+        node["words"]["size"] = [70, 69]                                           # the node's size is not the variable's
+        code, out, _ = self.check(rec, "a", lengths={node["words"]["blob"]: 8 * 70 * 69})
+        self.assertEqual(code, 1)
+        self.assertIn("differs from the variable's size [70, 70]", out)
+        for bad in ("70x70", [], [70, -1], [70.5, 2], [True, 2]):
+            rec = good_records(self.expect, "a")
+            node = self.find(rec, T + "sh-L-n70-s2")["notes"]["files_graphvars"][0]["v_Mat"]
+            node["words"]["size"] = node["size"] = bad
+            code, out, _ = self.check(rec, "a")
+            self.assertEqual(code, 1, bad)
+            self.assertIn("`size` is", out, bad)
+        rec = good_records(self.expect, "a")
+        self.find(rec, T + "sh-L-n70-s2")["notes"]["files_graphvars"][0]["v_Mat"]["class"] = "cell"
+        self.assertIn("which has no words", self.check(rec, "a")[1])
+        for cls in ("single", "int32", "logical", "uint8"):                      # the file is binary64 whatever the class (double() in the driver)
+            rec = good_records(self.expect, "a")
+            self.find(rec, T + "sh-L-n70-s2")["notes"]["files_graphvars"][0]["v_Mat"]["class"] = cls
+            self.assertEqual(self.check(rec, "a")[0], 0, cls)
+
+    # ---- T3: faults recorded below the top level of a record
+    def test_T3_nested_faults_fail_whatever_the_record(self):
+        err = {"identifier": "MATLAB:load:numColumnsNotSame", "message": "Unable to read file", "top": "x:1"}
+        cases = {
+            "a saved file that failed to load": ("g1", T + "sh-L-n5-s1", lambda r: r["notes"].update(
+                files_group=[{"name": "A.txt", "bytes_nonzero": 1, "error": err}]),
+                "notes.files_group[0] (A.txt): error MATLAB:load:numColumnsNotSame: Unable to read file"),
+            "a second group's file": ("g1", T + "sh-L-n5-s1", lambda r: r["notes"].update(
+                files_graphvars_B=[{"name": "ok.mat"}, {"name": "B.mat", "error": err}]), "notes.files_graphvars_B[1] (B.mat): error"),
+            "rp_error": ("rs", T + "rs-c1-s1", lambda r: r["notes"].update(rp_error=err), "notes.rp_error: MATLAB:load:numColumnsNotSame"),
+            "rs_scalar_error": ("rs", T + "rs-c1-s1", lambda r: r["notes"].update(rs_scalar_error=err), "notes.rs_scalar_error:"),
+            "the env record's load_error": ("env", "p208-env", lambda r: r["notes"].update(fig={"load_error": err, "method": "openfig"}),
+                                            "notes.fig.load_error:"),
+            "the env record's openfig_error": ("env", "p208-env", lambda r: r["notes"].update(fig={"openfig_error": err}),
+                                               "notes.fig.openfig_error:"),
+            "a shadowed function": ("g1", T + "sh-L-n5-s1", lambda r: r["notes"].update(which_get={"double": "built-in", "shadowed": ["sum"]}),
+                                    "notes.which_get.shadowed: shadowed ['sum']"),
+            "eig conflicts": ("g1", T + "sh-L-n5-s1", lambda r: r["notes"].update(eig={"calls": 9, "conflicts": 2}), "notes.eig.conflicts: 2 conflicts"),
+        }
+        for why, (part, case, change, text) in cases.items():
+            rec = good_records(self.expect, "a")
+            change(self.find(rec, case))
+            code, out, _ = self.check(rec, "a")
+            self.assertEqual(code, 1, why)
+            self.assertIn(f"{part}: {case}: {text}", out, why)
+        rec = good_records(self.expect, "a")                                       # nothing wrong: empty or zero values pass
+        r = self.find(rec, T + "sh-L-n5-s1")
+        r["notes"].update(files_group=[{"name": "A.txt", "bytes_nonzero": 1}], which_get={"double": "built-in", "shadowed": []},
+                          eig={"calls": 74000, "conflicts": 0}, rp_error={}, files_graphvars_A=[])
+        self.assertEqual(self.check(rec, "a")[0], 0)
+
+    def test_T3_a_nested_fault_fails_a_record_that_has_its_expected_error_too(self):
+        rec = good_records(self.expect, "b")
+        r = self.find(rec, T + "g2-num-L-np1")
+        r["notes"]["files_graphvars_A"] = [{"name": "z.mat", "error": {"identifier": "x", "message": "y"}}]
+        code, out, _ = self.check(rec)
+        self.assertEqual(code, 1)
+        self.assertIn(f"g2: {T}g2-num-L-np1: notes.files_graphvars_A[0] (z.mat): error x: y", out)
+
+    # ---- T3, the known recording gap (ruling 7): exactly 5 saved-file errors in the 3 hz records are required, nothing else is allowed
+    KNOWN = {T + "hz-gc1-L-hz": ["All_subjects_Modules_GroupCommunity_0.txt"],
+             T + "hz-gc2-L-hz": ["A_Modules_GroupCommunity_0.txt", "B_Modules_GroupCommunity_0.txt"],
+             T + "hz-gc2-N-hz": ["A_Modules_GroupCommunity_0.txt", "B_Modules_GroupCommunity_0.txt"]}
+
+    def test_T3_known_gap_is_exactly_the_five_ruled_entries(self):
+        got = {c: [a["name"] for a in s["nested"]] for c, s in self.expect["parts"]["hz"].items() if s.get("nested")}
+        self.assertEqual(got, self.KNOWN)
+        for c, s in self.expect["parts"]["hz"].items():
+            for a in s.get("nested", []):
+                self.assertEqual((a["field"], a["identifier"]), ("files_group", "MATLAB:load:numColumnsNotSame"), c)
+        self.assertEqual(sum(len(v) for v in self.KNOWN.values()), 5)
+        for part, cases in self.expect["parts"].items():                           # no record of another part or case names one
+            for c, s in cases.items():
+                self.assertEqual("nested" in s, part == "hz" and c in self.KNOWN, (part, c))
+
+    def test_T3_the_five_known_entries_present_pass(self):
+        rec = good_records(self.expect, "b")
+        self.assertEqual(self.find(rec, T + "hz-gc2-L-hz")["notes"]["files_group"][1]["name"], "B_Modules_GroupCommunity_0.txt")
+        self.assertEqual(self.check(rec)[0], 0)
+
+    def test_T3_a_known_entry_missing_fails(self):
+        for case, names in self.KNOWN.items():
+            for name in names:
+                rec = good_records(self.expect, "b")
+                r = self.find(rec, case)
+                r["notes"]["files_group"] = [a for a in r["notes"]["files_group"] if a["name"] != name]
+                code, out, _ = self.check(rec)
+                self.assertEqual(code, 1, (case, name))
+                self.assertIn(f"hz: {case}: notes.files_group lacks the known error MATLAB:load:numColumnsNotSame in {name}", out)
+        rec = good_records(self.expect, "b")                                         # the file is there, but loaded without an error
+        del self.find(rec, T + "hz-gc1-L-hz")["notes"]["files_group"][0]["error"]
+        code, out, _ = self.check(rec)
+        self.assertEqual(code, 1)
+        self.assertIn("lacks the known error", out)
+
+    def test_T3_another_file_erroring_in_a_known_record_fails(self):
+        for case in self.KNOWN:
+            for field in ("files_group", "files_graphvars"):
+                rec = good_records(self.expect, "b")
+                r = self.find(rec, case)
+                err = {"identifier": "MATLAB:load:numColumnsNotSame", "message": "Unable to read file", "top": "collect_dir:217"}
+                r["notes"].setdefault(field, []).append({"name": "Other_Modules_GroupCommunity_0.txt", "error": err})
+                code, out, _ = self.check(rec)
+                self.assertEqual(code, 1, (case, field))
+                self.assertIn(f"hz: {case}: notes.{field}[", out)
+                self.assertIn("(Other_Modules_GroupCommunity_0.txt): error MATLAB:load:numColumnsNotSame", out)
+
+    def test_T3_a_known_file_with_another_identifier_or_field_fails(self):
+        for case, names in self.KNOWN.items():
+            rec = good_records(self.expect, "b")
+            self.find(rec, case)["notes"]["files_group"][0]["error"]["identifier"] = "MATLAB:load:cannotOpenFile"
+            code, out, _ = self.check(rec)
+            self.assertEqual(code, 1, case)
+            self.assertIn(f"hz: {case}: notes.files_group[0] ({names[0]}): error MATLAB:load:cannotOpenFile", out)
+            self.assertIn(f"hz: {case}: notes.files_group lacks the known error MATLAB:load:numColumnsNotSame in {names[0]}", out)
+            rec = good_records(self.expect, "b")                                     # the same error in another list of notes
+            r = self.find(rec, case)
+            r["notes"]["files_graphvars"] = r["notes"].pop("files_group")
+            code, out, _ = self.check(rec)
+            self.assertEqual(code, 1, case)
+            self.assertIn(f"hz: {case}: notes.files_graphvars[0]", out)
+            self.assertIn(f"hz: {case}: notes.files_group lacks the known error", out)
+
+    def test_T3_the_same_error_in_a_record_without_the_entry_fails(self):
+        rec = good_records(self.expect, "b")
+        r = self.find(rec, T + "hz-gc3-L-hz")                                         # a gc3 job's hz record has no allowance
+        r["notes"]["files_group"] = [{"name": "A_Modules_GroupCommunity_0.txt", "error": {"identifier": "MATLAB:load:numColumnsNotSame"}}]
+        code, out, _ = self.check(rec)
+        self.assertEqual(code, 1)
+        self.assertIn(f"hz: {T}hz-gc3-L-hz: notes.files_group[0] (A_Modules_GroupCommunity_0.txt): error", out)
+        rec = good_records(self.expect, "b")                                          # a known file twice: the second one is a fault
+        r = self.find(rec, T + "hz-gc1-L-hz")
+        r["notes"]["files_group"].append(dict(r["notes"]["files_group"][0]))
+        self.assertEqual(self.check(rec)[0], 1)
+
+    # ---- T4: the wrappers were engaged
+    def test_T4_a_job_with_res_1_and_2_or_more_nodes_needs_counts_2_above_zero(self):
+        case = T + "sh-L-n5-s1"
+        self.assertEqual(self.expect["parts"]["g1"][case]["n"], 5)
+        for counts, ok in (([0, 0], False), ([9, 0], False), ([0, 6], True), ([3, 7], True), (None, False), ([5], False), ("8 8", False),
+                           ([1, "x"], False), ([1, True], False), ([1, -1], False), ([1, 0.5], True)):
+            rec = good_records(self.expect, "a")
+            notes = self.find(rec, case)["notes"]
+            if counts is None:
+                notes.pop("counts")
+            else:
+                notes["counts"] = counts
+            code, out, _ = self.check(rec, "a")
+            self.assertEqual(code, 0 if ok else 1, (counts, out))
+            if not ok:
+                self.assertIn(f"g1: {case}: res is 1 on 5 nodes, but notes.counts is {counts!r}: counts(2) must be above 0", out)
+
+    def test_T4_it_is_for_jobs_with_res_1_and_2_or_more_nodes_only(self):
+        for case, part in ((T + "sh-L-n1-s1", "g1"), (T + "sh-L-n0-s1", "g1")):                 # fewer than 2 nodes: they error anyway
+            self.assertLess(self.expect["parts"][part][case]["n"], 2)
+            rec = good_records(self.expect, "a")
+            self.find(rec, case)["notes"] = {}
+            self.assertEqual(self.check(rec, "a")[0], 0, case)
+        rec = good_records(self.expect, "a")                                       # res is not 1 (the job stopped, e.g. by a bad sheet)
+        job = self.find(rec, T + "sh-L-n5-s1")
+        job["notes"] = {}
+        job["outputs"]["res"] = {"size": [1, 1], "hex": ["0000000000000000"]}
+        self.assertEqual(self.check(rec, "a")[0], 0)
+        job["outputs"]["res"] = {"size": [1, 1], "hex": ["3ff0000000000000"]}
+        self.assertEqual(self.check(rec, "a")[0], 1)
+        for part, case in (("hz", T + "hz-gc1-L-hz"), ("np", T + "np-L-n3-np1")):               # not a job record: no counts needed
+            self.assertNotIn("n", self.expect["parts"][part][case])
+        rec = good_records(self.expect, "c")
+        self.find(rec, T + "big1-L")["notes"] = {}
+        self.assertIn(f"big1: {T}big1-L: res is 1 on 24 nodes", self.check(rec, "c")[1])
+        rec = good_records(self.expect, "b")                                       # the second job of a pair (-B) too
+        self.find(rec, T + "g3-L-AB-B")["notes"] = {}
+        self.assertIn(f"g3: {T}g3-L-AB-B: res is 1 on 9 nodes", self.check(rec)[1])
+
+    # ---- seconds and record sizes
+    def test_the_seconds_of_each_part_and_the_scale_jobs_are_printed(self):
+        rec = good_records(self.expect, "c")
+        timing = {"np1k": [{"seconds_x1000": 2694, "case": T + "np-N-n20"}, {"seconds_x1000": 123456, "case": T + "np-L-n1000"},
+                           {"seconds_x1000": 654321, "case": T + "np-N-n1000"}], "big1": [{"seconds_x1000": 1100, "case": T + "big1-L"}]}
+        code, out, _ = self.check(rec, "c", timing=timing)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"(?m)^seconds \(timing_<part>\.jsonl")
+        self.assertRegex(out, r"(?m)^np1k +3 +780\.471$")
+        self.assertRegex(out, r"(?m)^big1 +1 +1\.100$")
+        self.assertRegex(out, r"(?m)^case +seconds +job bytes +np bytes$")
+        self.assertRegex(out, rf"(?m)^{T}np-L-n1000 +123\.456 +\d+ +\d+$")
+        self.assertRegex(out, rf"(?m)^{T}np-N-n1000 +654\.321 +\d+ +\d+$")
+        self.assertNotIn(T + "np-L-n100 ", out)                                    # part np is not in group c
+        self.assertEqual(self.expect["scale"], [T + "np-L-n100", T + "np-N-n100", T + "np-L-n1000", T + "np-N-n1000"])
+        code, out, _ = self.check(good_records(self.expect, "b"), "b", timing={"np": [{"seconds_x1000": 40100, "case": T + "np-L-n100"}]})
+        self.assertRegex(out, rf"(?m)^{T}np-L-n100 +40\.100 +\d+ +\d+$")
+        self.assertRegex(out, rf"(?m)^{T}np-N-n100 +- +\d+ +\d+$")                # a scale job with no timing line
+        self.assertNotIn("seconds (", self.check(good_records(self.expect, "c"), "c")[1])  # no timing files: no section
+
     def test_conf_records_are_checked_in_group_a(self):
         rec = good_records(self.expect, "a")
         self.assertEqual(sorted(rec["conf"][0]), ["case", "notes", "outputs", "part"])
@@ -2494,11 +2900,12 @@ class TrialCheckTest(TrialKitTestBase):
         self.assertIn("g2: p208_g2.jsonl is missing", out)
 
     def test_the_table_lists_each_part(self):
-        code, out, _ = self.check(good_records(self.expect, "b", self.all_errors_ok("b")), "b")
+        code, out, _ = self.check(good_records(self.expect, "b"), "b")
         self.assertEqual(code, 0)
         self.assertRegex(out, r"part +expected +found +errors ok +problems")
         self.assertRegex(out, r"(?m)^g3 +25 +25 +0 +0$")
-        self.assertRegex(out, r"(?m)^g2 +76 +\d+ +4 +0$")
+        self.assertRegex(out, r"(?m)^g2 +76 +\d+ +6 +0$")                           # errors ok: the expected errors that happened exactly
+        self.assertRegex(out, r"(?m)^np +\d+ +\d+ +4 +0$")
 
     def test_bad_usage_and_bad_input(self):
         run = run_py(TRIAL_CHECK)
@@ -2524,9 +2931,10 @@ class TrialVerdictTest(TrialKitTestBase):
     RUN, SHA = "4242", "b" * 40
     GOOD = "9" * 64
 
-    def verdict(self, draws, battery_result="success", attempt="1", extra=(), tamper=None, expect=None, outputs=None):
-        """draws: [(os, draw, group, job conclusion, kind)], kind in pass refused gatefail checkfail none both approved_nogate"""
-        outputs = outputs or {}
+    def verdict(self, draws, battery_result="success", attempt="1", extra=(), tamper=None, expect=None, outputs=None, steps=None):
+        """draws: [(os, draw, group, job conclusion, kind)], kind in pass refused gatefail checkfail none both approved_nogate;
+        steps: {(os, draw, group): [step dicts of the provider's job record]}"""
+        outputs, steps = outputs or {}, steps or {}
         with scratch_dir() as tmp:
             tmp = pathlib.Path(tmp)
             zips = tmp / "zips"
@@ -2538,7 +2946,7 @@ class TrialVerdictTest(TrialKitTestBase):
                 members = {}
                 if draw is not None:
                     os_, d, g, conclusion, kind = draw
-                    jobs.append({"name": f"battery ({os_}, {d}, {g})", "conclusion": conclusion})
+                    jobs.append({"name": f"battery ({os_}, {d}, {g})", "conclusion": conclusion, "steps": steps.get((os_, d, g), [])})
                     if kind == "none":
                         continue
                     model = "AMD EPYC 7763 64-Core Processor" if kind != "refused" else "Intel(R) Xeon(R) 6975P-C"
@@ -2587,33 +2995,92 @@ class TrialVerdictTest(TrialKitTestBase):
             return run.returncode, run.stdout, summary.read_text() if summary.exists() else ""
 
     def run_of(self, **groups):
-        """one approved draw and one refused draw in every group; groups={'b': 'gatefail'} replaces a group's approved draw"""
+        """one refused draw and two approved draws (T5: a group needs 2) in every group; groups={'b': 'gatefail'} replaces the second one"""
         draws = []
         for g in "abcd":
             draws.append(("ubuntu-22.04", 1, g, "success", "refused"))
             draws.append(("ubuntu-24.04", 2, g, "success", groups.get(g, "pass")))
+            draws.append(("ubuntu-22.04", 3, g, "success", "pass"))
         return draws
 
-    def test_every_group_with_an_approved_passing_draw_passes(self):
+    def test_every_group_with_two_approved_passing_draws_passes(self):
         code, out, summary = self.verdict(self.run_of())
         self.assertEqual(code, 0, out)
-        self.assertIn("TRIAL_VERDICT_PASS", out)
-        self.assertIn("**PASS**: 4 approved-CPU draw(s), 4 refused, 8 draw(s) in attempt 1.", summary)
-        self.assertIn("| a | env rs cmp g1 g1m g1g g1i g1r g1f g1d conf | 1 | 1 | yes |", summary)
-        self.assertIn("| d | big2 big3 | 1 | 1 | yes |", summary)
+        self.assertTrue(out.rstrip().endswith("TRIAL_VERDICT_PASS"), out)
+        self.assertIn("**PASS**: 8 approved-CPU draw(s), 4 refused, 12 draw(s) in attempt 1.", summary)
+        self.assertIn("| a | env rs cmp g1 g1m g1g g1i g1r g1f g1d conf | 2 | 2 | yes |", summary)
+        self.assertIn("| d | big2 big3 | 2 | 2 | yes |", summary)
+        self.assertNotIn("COVERAGE", summary)
 
     def test_several_approved_draws_of_a_group_with_the_same_hashes_pass(self):
-        draws = self.run_of() + [("ubuntu-22.04", 3, g, "success", "pass") for g in "abcd"]
+        draws = self.run_of() + [("ubuntu-22.04", 4, g, "success", "pass") for g in "abcd"]
         code, out, summary = self.verdict(draws)
         self.assertEqual(code, 0, out)
-        self.assertIn("| b | g2 np g3 z hz | 2 | 2 | yes |", summary)
+        self.assertIn("| b | g2 np g3 z hz | 3 | 3 | yes |", summary)
 
-    def test_a_group_without_an_approved_draw_fails(self):
-        draws = [d for d in self.run_of() if not (d[2] == "c" and d[4] == "pass")]
+    def test_T5_a_group_with_fewer_than_two_approved_draws_is_coverage_not_a_failure(self):
+        """COVERAGE: reported plainly and apart from real failures, a different last line and exit code, never PASS"""
+        for approved in (0, 1):
+            draws = [d for d in self.run_of() if d[2] != "c" or d[4] == "refused"]
+            draws += [("ubuntu-24.04", n, "c", "success", "pass") for n in range(2, 2 + approved)]
+            code, out, summary = self.verdict(draws)
+            self.assertEqual(code, 3, (approved, out))
+            self.assertTrue(out.rstrip().endswith("TRIAL_VERDICT_COVERAGE"), out)
+            self.assertNotIn("TRIAL_VERDICT_FAIL", out)
+            self.assertNotIn("TRIAL_VERDICT_PASS", out)
+            self.assertIn("**COVERAGE**:", summary)
+            self.assertIn("COVERAGE is not a failure", summary)
+            self.assertIn("### COVERAGE (not a failure)", summary)
+            self.assertIn(f"- COVERAGE: group c: {approved} approved-CPU draw(s), 2 needed", summary)
+            self.assertNotIn("### Why it failed", summary)
+            self.assertIn("::error title=P2-08 trial COVERAGE::group c:", out)
+            self.assertNotIn("title=P2-08 trial verdict", out)
+        code, out, summary = self.verdict([d for d in self.run_of() if d[2] != "a" or d[4] == "refused"])
+        self.assertEqual(code, 3)
+        self.assertIn("no draw landed on an approved CPU, so the group was not checked", summary)
+
+    def test_T5_coverage_and_a_real_failure_are_both_reported_and_the_failure_wins(self):
+        draws = [d for d in self.run_of() if d[2] != "c" or d[4] == "refused"] + [("ubuntu-24.04", 2, "c", "success", "pass")]
+        draws = draws + [("ubuntu-22.04", 4, "a", "success", "checkfail")]
         code, out, summary = self.verdict(draws)
         self.assertEqual(code, 1)
-        self.assertIn("group c: no draw landed on an approved CPU", summary)
-        self.assertIn("TRIAL_VERDICT_FAIL", out)
+        self.assertTrue(out.rstrip().endswith("TRIAL_VERDICT_FAIL"), out)
+        self.assertIn("**FAIL**:", summary)
+        self.assertIn("### Why it failed", summary)
+        self.assertIn("### COVERAGE (not a failure)", summary)
+        self.assertNotIn("COVERAGE is not a failure: no approved draw failed", summary)
+
+    def test_T5_two_approved_draws_with_different_outputs_are_a_failure_not_coverage(self):
+        code, out, summary = self.verdict(self.run_of(), outputs={("ubuntu-22.04", 3, "d"): "7" * 64})
+        self.assertEqual(code, 1)
+        self.assertIn("group d: outputs_sha256.txt of", summary)
+
+    def test_the_seconds_of_every_matlab_step_are_listed_from_the_provider_step_times(self):
+        def step(name, a, b):
+            return {"name": name, "started_at": f"2026-12-21T10:{a}Z", "completed_at": f"2026-12-21T10:{b}Z"}
+        steps = {("ubuntu-24.04", 2, "c"): [step('Trial p208, part np1k (permutation test, 1000 permutations)', "00:00", "02:03"),
+                                           step('Trial p208, part big1 (n = 268, Louvain)', "02:03", "04:03"),
+                                           step("Fetch and verify BCT 2019-03-03 (never committed)", "00:00", "09:00")],
+                 ("ubuntu-22.04", 3, "c"): [step('Trial p208, part np1k (permutation test, 1000 permutations)', "00:00", "03:09"),
+                                           {"name": 'Trial p208, part big1 (n = 268, Louvain)', "started_at": None, "completed_at": None}],
+                 ("ubuntu-22.04", 1, "c"): [step('Trial p208, part np1k (permutation test, 1000 permutations)', "00:00", "59:59")]}   # a refused draw
+        code, out, summary = self.verdict(self.run_of(), steps=steps)
+        self.assertEqual(code, 0, out)
+        self.assertIn("### Seconds per MATLAB step", summary)
+        self.assertIn("| np1k | 2 | 123 | 189 | ubuntu-22.04 draw 3 |", summary)             # 2:03 and 3:09; the refused draw's step is not counted
+        self.assertIn("| big1 | 1 | 120 | 120 | ubuntu-24.04 draw 2 |", summary)             # the step with no times is skipped
+        self.assertNotIn("Fetch and verify", summary)
+        self.assertLess(summary.index("| np1k |"), summary.index("| big1 |"))                  # slowest first
+        code, out, summary = self.verdict(self.run_of())                                       # no step times: no table, no failure
+        self.assertEqual(code, 0)
+        self.assertNotIn("Seconds per MATLAB step", summary)
+
+    def test_a_group_without_an_approved_draw_is_coverage(self):
+        draws = [d for d in self.run_of() if not (d[2] == "c" and d[4] == "pass")]
+        code, out, summary = self.verdict(draws)
+        self.assertEqual(code, 3)
+        self.assertIn("group c: 0 approved-CPU draw(s), 2 needed (no draw landed on an approved CPU, so the group was not checked)", summary)
+        self.assertIn("TRIAL_VERDICT_COVERAGE", out)
 
     def test_an_approved_draw_that_did_not_pass_fails(self):
         for kind, text in (("gatefail", "gate/gate_close.txt is 'GRAPH_GATE_FAIL'"), ("checkfail", "trial_check.txt is 'TRIAL_CHECK_FAIL group=a'"),
@@ -2621,21 +3088,21 @@ class TrialVerdictTest(TrialKitTestBase):
             code, out, summary = self.verdict(self.run_of(a=kind))
             self.assertEqual(code, 1, kind)
             self.assertIn(text, summary, kind)
-        draws = self.run_of() + [("ubuntu-22.04", 3, "a", "failure", "pass")]       # a MATLAB step failed after the gate closed fine
+        draws = self.run_of() + [("ubuntu-22.04", 4, "a", "failure", "pass")]       # a MATLAB step failed after the gate closed fine
         code, out, summary = self.verdict(draws)
         self.assertEqual(code, 1)
         self.assertIn("the job ended 'failure', not success", summary)
 
     def test_a_bad_draw_fails_even_when_the_group_has_a_good_one(self):
-        draws = self.run_of() + [("ubuntu-22.04", 3, "b", "success", "checkfail")]
+        draws = self.run_of() + [("ubuntu-22.04", 4, "b", "success", "checkfail")]
         self.assertEqual(self.verdict(draws)[0], 1)
 
     def test_approved_draws_of_a_group_with_different_outputs_fail(self):
-        draws = self.run_of() + [("ubuntu-22.04", 3, "b", "success", "pass")]
-        code, out, summary = self.verdict(draws, outputs={("ubuntu-22.04", 3, "b"): "8" * 64})
+        draws = self.run_of() + [("ubuntu-22.04", 4, "b", "success", "pass")]
+        code, out, summary = self.verdict(draws, outputs={("ubuntu-22.04", 4, "b"): "8" * 64})
         self.assertEqual(code, 1)
-        self.assertIn("group b: outputs_sha256.txt of ubuntu-24.04 draw 2 group b differs from ubuntu-22.04 draw 3 group b in p208_g1.jsonl", summary)
-        self.assertIn("| b | g2 np g3 z hz | 2 | 2 | NO |", summary)
+        self.assertIn("group b: outputs_sha256.txt of ubuntu-22.04 draw 4 group b differs from ubuntu-22.04 draw 3 group b in p208_g1.jsonl", summary)
+        self.assertIn("| b | g2 np g3 z hz | 3 | 3 | NO |", summary)
 
     def test_different_groups_may_have_different_outputs(self):
         code, out, _ = self.verdict(self.run_of(), outputs={"a": "5" * 64, "b": "6" * 64})
@@ -2647,7 +3114,6 @@ class TrialVerdictTest(TrialKitTestBase):
             "a draw with both": self.run_of() + [("ubuntu-24.04", 3, "a", "success", "both")],
             "a refused draw whose job did not succeed": self.run_of() + [("ubuntu-24.04", 3, "a", "failure", "refused")],
             "no draws at all": [],
-            "only refusals": [d for d in self.run_of() if d[4] == "refused"],
         }
         for why, draws in cases.items():
             code, out, summary = self.verdict(draws)
