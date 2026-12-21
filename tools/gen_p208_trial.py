@@ -4,28 +4,33 @@
 usage: python3 -I tools/gen_p208_trial.py OUT_DIR
 
 Writes OUT_DIR/p208_in.json and OUT_DIR/p208_in.bin (the files drivers/ref_p208.m reads as inDir; same keys, same job fields, same word
-layout as gen_p208.py) and OUT_DIR/TRIAL_EXPECT.json (what tools/trial_check.py holds a trial's records against). Deterministic: the
-files regenerate byte for byte. Synthetic data only; the trial is never scored and never touches a registered prediction.
+layout as gen_p208.py), OUT_DIR/p208_conf_in.json and OUT_DIR/p208_conf_in.bin (the kit of part conf, the file pair the driver reads for that
+part; the format of tools/gen_p208_conf.py) and OUT_DIR/TRIAL_EXPECT.json (what tools/trial_check.py holds a trial's records against).
+Deterministic: the files regenerate byte for byte. Synthetic data only; the trial is never scored and never touches a registered prediction.
 
 Why it exists: a driver is first run in MATLAB on its ONE registered run, and a plain harness bug (a missing path, a crash in a logger, a
 setup step that a job shape needs) costs that run. The trial runs the same driver bytes on this kit first, as often as needed.
 
-What the kit keeps from tools/gen_p208.py: every part (env rs cmp g1 g1m g1g g1i g1r g1f g1d g2 np np1k g3 z hz big1 big4 big2 big3), every job
+What the kit keeps from tools/gen_p208.py: every part (env rs cmp g1 g1m g1g g1i g1r g1f g1d conf g2 np np1k g3 z hz big1 big4 big2 big3), every job
 SHAPE of each part (kinds gc1 gc2 gc3 gc1dyn, arms G and E, both algorithms, thresholds of both types, the mask, the random networks, the sheet
 with its labels and omissions, the permutation test with its boxes, the second (-B) job of a pair, the Plot_HZ probe, the Z/E pairs) and the
 edge cases that broke runs: Newman jobs that yield a singleton community (isolated nodes, a pendant node, two nodes), GC2 jobs with a sheet
 (two groups), the GC3 permutation test, the hz probe.
-What it changes: n at most 24 (the real kit goes to 268), 8 subjects at most per group job, 12 at most per many-subjects job, 20 permutations at
-most, every seed, and every matrix (nothing is copied from the real kit; the test suite checks that no matrix is shared).
+What it changes: n at most 24 (the real kit goes to 268; two jobs at n = 70 reach arrays of more than 4,096 words, so that blob files are
+written), 8 subjects at most per group job, 12 at most per many-subjects job, 20 permutations at most.
+Nothing is shared with the real kits (gen_p208.py, gen_p208_conf.py): not a matrix, a partition or partition pair of `cmp`, an rs (c, seed) or
+a seed, a case id (every id here starts with `tr-`), a set name (`tr_`) or the job seed J. The test suite checks all of it; it is the rule for
+every trial kit (no input of any kind that a registered run also uses).
 
 TRIAL_EXPECT.json
-  groups   the workflow's four groups of parts (a: env rs cmp g1 g1m g1g g1i g1r g1f g1d; b: g2 np g3 z hz; c: np1k big1 big4; d: big2 big3)
+  groups   the workflow's four groups of parts (a: env rs cmp g1 g1m g1g g1i g1r g1f g1d conf; b: g2 np g3 z hz; c: np1k big1 big4; d: big2 big3)
   parts    per part, every record `case` the driver writes for this kit, in the order it writes them:
              kind        the record's `part` field: begin (a "<job>-begin" line), job, np (the permutation test), hz (the Plot_HZ probe),
                          env, rs, cmp
              error_ok    true only for a case that exercises an error path on purpose (a degenerate input GraphVar itself stops on, spec
                          P2-08 section 0.3 and 11.1); every other record must carry no `error` field
              outputs     true: the record must hold a non-empty `outputs` (unless it carries an allowed error)
+             blobs       (only when true) the record must name at least one blob file (an rs case whose permutation has more than 4,096 words)
              optional_if_error_of   (only when set) the record may be absent when that other case carries an error: the permutation test of a
                          second threshold is not run after the first one stopped
 """
@@ -35,13 +40,16 @@ import random
 import struct
 import sys
 
-J = 20261221          # the job seed of the battery (the same as the real kit: the driver seeds from it)
+J = 20267208          # the job seed of the trial (the real kits use 20261221: a trial shares no seed with a registered run)
+ID = 'tr-'            # every case id of the trial starts with this (the real kits' ids never do)
+SET = 'tr_'           # every set name too (a set name is a MATLAB field name of the kit, so no hyphen)
+BIG = 4100            # an rs case with this many words writes a blob file (the driver's limit is 4,096 words)
 
 W = []                # words
 sets = {}
 
 PARTS_BY_GROUP = {
-    'a': ['env', 'rs', 'cmp', 'g1', 'g1m', 'g1g', 'g1i', 'g1r', 'g1f', 'g1d'],
+    'a': ['env', 'rs', 'cmp', 'g1', 'g1m', 'g1g', 'g1i', 'g1r', 'g1f', 'g1d', 'conf'],
     'b': ['g2', 'np', 'g3', 'z', 'hz'],
     'c': ['np1k', 'big1', 'big4'],
     'd': ['big2', 'big3'],
@@ -113,6 +121,7 @@ def negzero(M):
 
 def add_set(name, mats, prefix='s'):
     n = len(mats[0]) if mats else 0
+    name = SET + name
     sets[name] = {'n': n, 'subjects': [{'name': '%s%03d' % (prefix, i + 1), 'off': put(M), 'nwin': 0} for i, M in enumerate(mats)]}
 
 
@@ -123,7 +132,7 @@ def add_dyn_set(name, n, nsub, nwin, rs):
         for _w in range(nwin):
             put(block_graph(rs, n, 3))
         subs.append({'name': 's%03d' % (i + 1), 'off': off, 'nwin': nwin})
-    sets[name] = {'n': n, 'subjects': subs}
+    sets[SET + name] = {'n': n, 'subjects': subs}
 
 
 def rsfor(tag):
@@ -135,10 +144,13 @@ jobs = []
 
 
 def job(jid, part, **kw):
-    d = {'id': jid, 'part': part, 'arm': 'G', 'kind': 'gc1', 'algo': 1, 'gamma': 1, 'thr': [0], 'thrType': 4, 'wAdj': 0, 'mask': [],
+    d = {'id': ID + jid, 'part': part, 'arm': 'G', 'kind': 'gc1', 'algo': 1, 'gamma': 1, 'thr': [0], 'thrType': 4, 'wAdj': 0, 'mask': [],
          'doRandom': 0, 'nRandom': 0, 'randFn': 'null_model_und_sign', 'labels': [], 'omit': [], 'field': 'grp', 'selField': 'grp',
          'np': None, 'signed': 0, 'hz': 0}
     d.update(kw)
+    for key in ('set', 'set2'):
+        if key in d:
+            d[key] = SET + d[key]
     jobs.append(d)
     return d
 
@@ -157,7 +169,14 @@ ERROR_OK = set()
 
 
 def ok(*ids):
-    ERROR_OK.update(ids)
+    for i in ids:
+        ERROR_OK.add('cmp:' + ID + i[4:] if i.startswith('cmp:') else ID + i)
+
+
+def reset():
+    """the words, sets and jobs of the next kit (the returned kit keeps its own objects)"""
+    global W, sets, jobs
+    W, sets, jobs = [], {}, []
 
 
 def build():
@@ -177,6 +196,9 @@ def build():
     rs = rsfor('x9'); add_set('x9', [block_graph(rs, 9, 3) for _ in range(12)])
     rs = rsfor('x14'); add_set('x14', [block_graph(rs, 14, 4) for _ in range(10)])
     rs = rsfor('b20'); add_set('b20', [block_graph(rs, 20, 4, pin=0.6, pout=0.05) for _ in range(4)])
+    # n = 70: a 70 x 70 matrix has 4,900 words, more than the 4,096 the driver keeps inline, so what GraphVar writes for these jobs can reach
+    # the blob files (every blob name must then start with its case id)
+    rs = rsfor('b70'); add_set('b70', [block_graph(rs, 70, 5, pin=0.5, pout=0.04) for _ in range(4)])
     rs = rsfor('sgn9'); add_set('sgn9', [block_graph(rs, 9, 3, signed=True) for _ in range(3)])
     rs = rsfor('dis9'); add_set('dis9', [block_graph(rs, 9, 3, comp=1) for _ in range(3)])
     rs = rsfor('iso9'); add_set('iso9', [block_graph(rs, 9, 3, iso=2) for _ in range(3)])
@@ -215,6 +237,8 @@ def build():
     job('sh-L-n20-s3', 'g1m', set='b20', nsub=3, algo=1)
     job('sh-N-n20-s2', 'g1m', set='b20', nsub=2, algo=0)
     job('g2-n20-L', 'g1m', kind='gc2', set='b20', nsub=4, algo=1, labels=lab(2, 2), np=npd(2))
+    job('sh-L-n70-s2', 'g1m', set='b70', nsub=2, algo=1)
+    job('g2-n70-L', 'g1m', kind='gc2', set='b70', nsub=4, algo=1, labels=lab(2, 2), np=npd(2))
     # ---- g1g: GC4, the resolution (Louvain); the Newman job ignores it
     for g in (0, 0.25, 0.5, 2, 4, 1000, 1e12, 'nan', -1):
         job('gam-L-%s' % str(g).replace('.', 'p'), 'g1g', set='b9', nsub=2, algo=1, gamma=g)
@@ -305,40 +329,58 @@ def build():
     job('big4-L-sgn', 'big4', set='bigs24', nsub=1, algo=1, wAdj=0, signed=1, arm='E')
 
     # ------------------------------------------------------------------ direct calls
+    # Partitions: the same shapes as the real kit's fixed pairs (one node, identical, permuted labels, a size tie, a gap in the labels, a
+    # singleton partition, an empty or a shorter second partition, a zero label), on other lengths and labels, so that no pair and no
+    # partition is one a registered run also uses.
     rsx = rsfor('cmp')
-    cmpc = [('one', [1], [1]), ('one-mod', [1] * 6, [1] * 6), ('ident', [1, 1, 2, 2, 3, 3], [1, 1, 2, 2, 3, 3]),
-            ('perm', [1, 1, 2, 2, 3, 3], [3, 3, 1, 1, 2, 2]), ('sizetie', [1, 1, 2, 2, 3, 3], [1, 2, 1, 2, 1, 2]),
-            ('uneq-m', [1, 1, 1, 2, 2, 3], [1, 2, 2, 2, 2, 2]), ('gap', [1, 1, 3, 3, 3, 1], [1, 2, 2, 1, 2, 1]),
-            ('gap2', [1, 1, 3, 3, 3, 1], [2, 2, 5, 5, 5, 2]), ('single', [1, 2, 3, 4], [1, 1, 2, 2]),
-            ('single2', [1, 2, 3, 4], [4, 3, 2, 1]), ('empty-b', [1, 2], []), ('len-mismatch', [1, 1, 2], [1, 2]),
-            ('zero-label', [0, 1, 1], [1, 1, 2])]
-    for i, (n, ma, mb) in enumerate([(2, 2, 2), (6, 2, 3), (9, 3, 3), (9, 9, 3), (20, 4, 4), (30, 6, 9), (9, 1, 5)]):
+    cmpc = [('one', [2], [3]), ('one-mod', [1] * 7, [1] * 7), ('ident', [1, 1, 2, 2, 3, 3, 4, 4], [1, 1, 2, 2, 3, 3, 4, 4]),
+            ('perm', [1, 1, 2, 2, 3, 3, 4, 4], [3, 3, 4, 4, 1, 1, 2, 2]), ('sizetie', [1, 1, 2, 2, 3, 3, 4, 4], [1, 2, 1, 2, 1, 2, 1, 2]),
+            ('uneq-m', [1, 1, 1, 2, 2, 3, 3], [1, 2, 2, 2, 2, 2, 1]), ('gap', [1, 1, 3, 3, 3, 1, 1], [1, 2, 2, 1, 2, 1, 2]),
+            ('gap2', [1, 1, 3, 3, 3, 1, 1], [2, 2, 5, 5, 5, 2, 2]), ('single', [1, 2, 3, 4, 5], [1, 1, 2, 2, 2]),
+            ('single2', [1, 2, 3, 4, 5], [5, 4, 3, 2, 1]), ('empty-b', [1, 2, 3], []), ('len-mismatch', [1, 1, 2, 2, 2], [1, 2, 2, 2]),
+            ('zero-label', [0, 1, 1, 2], [1, 1, 2, 3])]
+    for i, (n, ma, mb) in enumerate([(3, 2, 2), (7, 2, 3), (9, 3, 3), (9, 9, 3), (20, 4, 4), (31, 6, 9), (9, 1, 5)]):
         a = [1 + rsx.randrange(ma) for _ in range(n)]
         b = [1 + rsx.randrange(mb) for _ in range(n)]
         cmpc.append(('rnd%02d-n%d' % (i, n), a, b))
     ok('cmp:empty-b')
+    # randsample cases: seeds far from the real kits' (they use 1000 s + c, 77 + s and 5000 s + c); the last case has BIG words, so it writes blobs
     rsc = [1, 2, 3, 5, 8, 13, 41, 100]
-    rs_cases = [{'id': 'rs-c%d-s%d' % (c, s), 'c': c, 'seed': 500 * s + c + 7} for c in rsc for s in (1, 2)] + \
-               [{'id': 'rs-c0-s1', 'c': 0, 'seed': 91}]
-    return {'J': J, 'sets': sets, 'jobs': jobs, 'cmp': [{'id': c[0], 'a': c[1], 'b': c[2]} for c in cmpc], 'rs': rs_cases}
+    rs_cases = [{'id': ID + 'rs-c%d-s%d' % (c, s), 'c': c, 'seed': 400000 + 1000 * s + c} for c in rsc for s in (1, 2)] + \
+               [{'id': ID + 'rs-c0-s1', 'c': 0, 'seed': 400991}, {'id': ID + 'rs-c%d-s1' % BIG, 'c': BIG, 'seed': 401000 + BIG}]
+    return {'J': J, 'sets': sets, 'jobs': jobs, 'cmp': [{'id': ID + c[0], 'a': c[1], 'b': c[2]} for c in cmpc], 'rs': rs_cases}
 
 
-def rec(kind, error_ok=False, outputs=False, optional_if_error_of=None):
+def build_conf():
+    """the kit of part conf (the format of tools/gen_p208_conf.py, the part of every job is "conf"): a few randsample cases, and two jobs
+    of GraphVar's own random-network box (arm G), nRandom 4 with Louvain and nRandom 6 with Newman, on small made-up sets"""
+    rs = rsfor('cfa'); add_set('cfa', [block_graph(rs, 10, 3) for _ in range(3)])
+    rs = rsfor('cfb'); add_set('cfb', [block_graph(rs, 12, 3) for _ in range(2)])
+    job('cf-pf4-L', 'conf', set='cfa', nsub=3, algo=1, doRandom=1, nRandom=4, arm='G')
+    job('cf-pf6-N', 'conf', set='cfb', nsub=2, algo=0, doRandom=1, nRandom=6, arm='G')
+    pops = [2, 5, 10, 21, BIG + 1]
+    cases = [{'id': ID + 'cf-rs-c%d-s%d' % (c, s), 'c': c, 'seed': 600000 + 1000 * s + c} for c in pops[:-1] for s in (1, 2)] + \
+            [{'id': ID + 'cf-rs-c%d-s1' % pops[-1], 'c': pops[-1], 'seed': 601000 + pops[-1]}]
+    return {'J': J, 'sets': sets, 'jobs': jobs, 'cmp': [], 'rs': cases}
+
+
+def rec(kind, error_ok=False, outputs=False, optional_if_error_of=None, blobs=False):
     d = {'kind': kind, 'error_ok': bool(error_ok), 'outputs': bool(outputs)}
+    if blobs:
+        d['blobs'] = True
     if optional_if_error_of:
         d['optional_if_error_of'] = optional_if_error_of
     return d
 
 
-def expected(d):
-    """TRIAL_EXPECT.json from the kit: the records drivers/ref_p208.m writes for it, by the driver's own control flow (run_chain, run_np2,
-    run_gc3, hz_call). A record that depends on a job that may stop on purpose is optional when that job carries an error."""
-    parts = {p: {} for g in PARTS_BY_GROUP.values() for p in g}
-    parts['env'] = {'p208-env': rec('env'), 'p208-env-logged': rec('env')}
+def rs_records(parts, d):
     for c in d['rs']:
-        parts['rs'][c['id']] = rec('rs', outputs=True)
-    for c in d['cmp']:
-        parts['cmp'][c['id']] = rec('cmp', error_ok=('cmp:' + c['id']) in ERROR_OK, outputs=True)
+        parts['conf' if c['id'].startswith(ID + 'cf-') else 'rs'][c['id']] = rec('rs', outputs=True, blobs=c['c'] > 4096)
+
+
+def job_records(parts, d):
+    """the records of the jobs of one kit, by the driver's own control flow (run_chain, run_np2, run_gc3, hz_call). A record that depends
+    on a job that may stop on purpose is optional when that job carries an error."""
     for jb in d['jobs']:
         out = parts[jb['part']]
         jid, kind = jb['id'], jb['kind']
@@ -366,22 +408,54 @@ def expected(d):
             else:
                 out[jid + '-np-begin'] = rec('begin', optional_if_error_of=dep)
                 out[jid + '-np'] = rec('np', error_ok=(jid + '-np') in ERROR_OK, outputs=jb['np']['core'] == 'E', optional_if_error_of=dep)
+
+
+def expected(d, conf):
+    """TRIAL_EXPECT.json from the two kits: the records drivers/ref_p208.m writes for them. Part conf writes its rs records first, then its jobs."""
+    parts = {p: {} for g in PARTS_BY_GROUP.values() for p in g}
+    parts['env'] = {'p208-env': rec('env'), 'p208-env-logged': rec('env')}
+    rs_records(parts, d)
+    rs_records(parts, conf)
+    for c in d['cmp']:
+        parts['cmp'][c['id']] = rec('cmp', error_ok=('cmp:' + c['id']) in ERROR_OK, outputs=True)
+    job_records(parts, d)
+    job_records(parts, conf)
     groups = {g: list(ps) for g, ps in PARTS_BY_GROUP.items()}
     return {'kit': 'p208-trial', 'driver': 'drivers/ref_p208.m', 'groups': groups, 'parts': {p: parts[p] for g in groups.values() for p in g}}
 
 
-def main(out):
-    d = build()
-    os.makedirs(out, exist_ok=True)
-    with open(os.path.join(out, 'p208_in.bin'), 'wb') as f:
+def write_kit(out, name, d):
+    with open(os.path.join(out, name + '.bin'), 'wb') as f:
         f.write(b''.join(struct.pack('>d', x) for x in W))
-    with open(os.path.join(out, 'p208_in.json'), 'w') as f:
+    with open(os.path.join(out, name + '.json'), 'w') as f:
         json.dump(d, f, sort_keys=True, separators=(',', ':'))
         f.write('\n')
+
+
+def kits():
+    """(main kit, its words, conf kit, its words); each kit is built from empty state"""
+    reset()
+    d = build()
+    words = W
+    reset()
+    conf = build_conf()
+    return d, words, conf, W
+
+
+def main(out):
+    global W
+    os.makedirs(out, exist_ok=True)
+    d, words, conf, conf_words = kits()
+    W = words
+    write_kit(out, 'p208_in', d)
+    W = conf_words
+    write_kit(out, 'p208_conf_in', conf)
     with open(os.path.join(out, 'TRIAL_EXPECT.json'), 'w') as f:
-        json.dump(expected(d), f, indent=1)
+        json.dump(expected(d, conf), f, indent=1)
         f.write('\n')
-    print('trial kit: jobs %d, sets %d, words %d, cmp %d, rs %d' % (len(jobs), len(sets), len(W), len(d['cmp']), len(d['rs'])))
+    print('trial kit: jobs %d, sets %d, words %d, cmp %d, rs %d; conf: jobs %d, sets %d, words %d, rs %d'
+          % (len(d['jobs']), len(d['sets']), len(words), len(d['cmp']), len(d['rs']), len(conf['jobs']), len(conf['sets']), len(conf_words),
+             len(conf['rs'])))
 
 
 if __name__ == '__main__':

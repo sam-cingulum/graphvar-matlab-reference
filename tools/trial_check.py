@@ -9,8 +9,16 @@ usage:
           error), and no case appears that is not expected in that part,
         - each record's `part` field is the expected kind,
         - no record carries an `error` unless the case allows it (error_ok),
-        - every job record has a non-empty `outputs`, and so has any other record whose case requires it and carries no error.
+        - every job record has a non-empty `outputs`, and so has any other record whose case requires it and carries no error,
+        - every blob file a record names (a `blob` field anywhere in it) starts with that record's case id (the driver's name rule:
+          <case>__...bin, every character outside A-Za-z0-9_- of the case id written as _), is in RESULTS_DIR/blobs, and is named by no other
+          record; every file in RESULTS_DIR/blobs is named by some record; a case marked `blobs` in TRIAL_EXPECT names at least one.
       Prints TRIAL_CHECK_PASS or TRIAL_CHECK_FAIL first, then a per-part table, then every reason. Exit 1 on failure, 2 on bad usage.
+  trial_check.py overlap TRIAL_KIT_DIR REAL_KIT_DIR [REAL_KIT_DIR ...]
+      The rule for every trial kit: no input of any kind is shared with a registered run's kit. Reads every kit file pair (X.json with X.bin
+      beside it, the format of tools/gen_p208.py) in each folder and lists what the trial kit shares with the real ones: matrices, set names,
+      case ids (jobs, cmp, rs), cmp pairs, partitions, rs (c, seed) pairs, seeds and the job seed J. Prints KIT_OVERLAP_NONE or
+      KIT_OVERLAP_FOUND first and a table. Exit 0 only when nothing is shared.
   trial_check.py fetch-list ARTIFACTS.jsonl RUN ATTEMPT
       print "ID NAME" for each trial draw record (trial-draw-<os>-<draw>-<group>-a<attempt>) of this attempt in the provider's artifact
       listing (one JSON object a line, as `gh api .../artifacts --jq '.artifacts[] | tojson'` writes it), for the workflow to fetch by id
@@ -84,9 +92,39 @@ def error_text(r):
     return str(e)[:200]
 
 
+def blob_names(node, found):
+    """every `blob` string anywhere in a record (the driver writes {"size": ..., "blob": "<name>"} for an array of more than 4,096 words)"""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "blob" and isinstance(value, str):
+                found.append(value)
+            else:
+                blob_names(value, found)
+    elif isinstance(node, list):
+        for value in node:
+            blob_names(value, found)
+    return found
+
+
+def blob_prefix(case):
+    """the start of every blob file of a case: the case id with each character outside A-Za-z0-9_- as _, then __ (drivers/ref_p208.m)"""
+    return re.sub(r"[^A-Za-z0-9_-]", "_", case) + "__"
+
+
+def check_blobs(results, named, problems):
+    """named: {blob file: case that names it}; every file in RESULTS/blobs is named, every named file is there"""
+    folder = pathlib.Path(results) / "blobs"
+    have = {p.name for p in folder.iterdir()} if folder.is_dir() else set()
+    for name in sorted(have - set(named)):
+        problems.append(f"blobs/{name}: no record names this blob file")
+    for name in sorted(set(named) - have):
+        problems.append(f"{named[name]}: names blob {name}, which is not in blobs/")
+
+
 def check(results, expect, group=None):
     """(problems, rows): problems is a list of reasons, rows is (part, expected, found, allowed errors, problems) per part"""
     problems, rows = [], []
+    named = {}                                  # blob file -> the case that names it
     parts = expect["groups"][group] if group else list(expect["parts"])
     for part in parts:
         want = expect["parts"][part]
@@ -114,11 +152,22 @@ def check(results, expect, group=None):
                 if spec["kind"] == "job" or (spec["outputs"] and not has_error(r)):
                     if not isinstance(outputs, dict) or not outputs:
                         mine.append(f"{part}: {case}: `outputs` is empty")
-            for case in records:
+            for case, r in records.items():
                 if case not in want:
                     mine.append(f"{part}: {case}: not expected in this part")
+                names = blob_names(r, [])
+                for name in names:
+                    if not name.startswith(blob_prefix(case)):
+                        mine.append(f"{part}: {case}: blob {name} does not start with {blob_prefix(case)}")
+                    if named.get(name, case) != case:
+                        mine.append(f"{part}: {case}: blob {name} is also named by {named[name]}")
+                    named.setdefault(name, case)
+                spec = want.get(case)
+                if spec and spec.get("blobs") and not has_error(r) and not names:
+                    mine.append(f"{part}: {case}: names no blob file, but its arrays have more than 4,096 words")
         rows.append((part, len(want), found, allowed, len(mine)))
         problems += mine
+    check_blobs(results, named, problems)
     return problems, rows
 
 
@@ -133,6 +182,61 @@ def render_check(group, problems, rows):
         if len(problems) > 200:
             out.append(f"- ... {len(problems) - 200} more")
     return "\n".join(out) + "\n"
+
+
+# ------------------------------------------------------------------------------------------------ the kit rule: nothing shared with a real kit
+OVERLAP_KINDS = ("matrices", "set names", "job ids", "cmp ids", "rs ids", "cmp pairs", "partitions", "rs (c, seed)", "seeds", "job seed J")
+
+
+def kit_inputs(folder):
+    """{kind: set} of every input of the kits in a folder (each X.json with an X.bin beside it, as written by tools/gen_p208*.py)"""
+    out = {kind: set() for kind in OVERLAP_KINDS}
+    found = 0
+    for path in sorted(pathlib.Path(folder).glob("*.json")):
+        binary = path.with_suffix(".bin")
+        if not binary.is_file():
+            continue
+        q = json.loads(path.read_text())
+        raw = binary.read_bytes()
+        found += 1
+        out["job seed J"].add(q["J"])
+        for name, s in q["sets"].items():
+            out["set names"].add(name)
+            n = s["n"]
+            for sub in s["subjects"]:
+                for w in range(max(sub["nwin"], 1)):
+                    if n > 0:                                  # the empty matrix is the same everywhere
+                        off = (sub["off"] + w * n * n) * 8
+                        out["matrices"].add((n, raw[off:off + 8 * n * n]))
+        out["job ids"].update(j["id"] for j in q["jobs"])
+        for c in q["cmp"]:
+            out["cmp ids"].add(c["id"])
+            out["cmp pairs"].add((tuple(c["a"]), tuple(c["b"])))
+            out["partitions"].update(tuple(v) for v in (c["a"], c["b"]) if len(v) > 0)
+        for c in q["rs"]:
+            out["rs ids"].add(c["id"])
+            out["rs (c, seed)"].add((c["c"], c["seed"]))
+            out["seeds"].add(c["seed"])
+    if not found:
+        raise ValueError(f"{folder}: no kit file pair (X.json with X.bin) found")
+    return out
+
+
+def overlap(trial_dir, real_dirs):
+    """(shared, table text): shared is {kind: [what both kits have]} for the kinds with something in common"""
+    mine = kit_inputs(trial_dir)
+    real = {kind: set() for kind in OVERLAP_KINDS}
+    for folder in real_dirs:
+        for kind, values in kit_inputs(folder).items():
+            real[kind] |= values
+    shared = {kind: sorted(mine[kind] & real[kind], key=repr) for kind in OVERLAP_KINDS if mine[kind] & real[kind]}
+    lines = [f"{'input':<14} {'trial':>6} {'real':>6} {'shared':>6}"]
+    for kind in OVERLAP_KINDS:
+        lines.append(f"{kind:<14} {len(mine[kind]):>6} {len(real[kind]):>6} {len(mine[kind] & real[kind]):>6}")
+    for kind, values in shared.items():
+        shown = [v if kind != "matrices" else f"n={v[0]}" for v in values[:5]]
+        lines.append(f"shared {kind}: " + ", ".join(map(str, shown)) + (f" ... ({len(values)})" if len(values) > 5 else ""))
+    return shared, "\n".join(lines) + "\n"
 
 
 # ------------------------------------------------------------------------------------------------ the verdict of a run
@@ -311,6 +415,11 @@ def main(argv):
                     and isinstance(artifact.get("workflow_run"), dict) and artifact["workflow_run"].get("id") == int(run):
                 print(artifact["id"], name)
         return 0
+    if argv[:1] == ["overlap"] and len(argv) >= 3:
+        shared, text = overlap(argv[1], argv[2:])
+        print("KIT_OVERLAP_FOUND" if shared else "KIT_OVERLAP_NONE")
+        sys.stdout.write(text)
+        return 1 if shared else 0
     if argv[:1] == ["verdict"] and len(argv) == 9:
         _, jobs_file, artifacts_file, zips, run, attempt, sha, result, expect_file = argv
         if not (re.fullmatch("[1-9][0-9]*", run) and re.fullmatch("[1-9][0-9]*", attempt) and re.fullmatch("[0-9a-f]{40}", sha)):
@@ -332,7 +441,7 @@ def main(argv):
     if len(args) == 4 and args[2] == "--group":
         group = args[3]
         args = args[:2]
-    if len(args) == 2 and args[0] not in ("fetch-list", "verdict"):
+    if len(args) == 2 and args[0] not in ("fetch-list", "verdict", "overlap"):
         results, expect_file = args
         try:
             expect = json.loads(pathlib.Path(expect_file).read_text())
@@ -353,5 +462,6 @@ if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv[1:]))
     except Exception as exc:     # a check or verdict that cannot be formed is a failure, never a pass
-        print(f"TRIAL_{'VERDICT' if sys.argv[1:2] == ['verdict'] else 'CHECK'}_FAIL: {type(exc).__name__}: {exc}")
+        kind = {"verdict": "VERDICT", "overlap": "OVERLAP"}.get(sys.argv[1] if sys.argv[1:] else "", "CHECK")
+        print(f"TRIAL_{kind}_FAIL: {type(exc).__name__}: {exc}")
         sys.exit(1)

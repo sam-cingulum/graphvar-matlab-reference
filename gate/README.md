@@ -177,11 +177,20 @@ real run is dispatched only after the trial passes, on the same driver bytes.**
 What a trial lane is (first instance: `trial-p208.yml`, kit `tools/gen_p208_trial.py`, check `tools/trial_check.py`):
 - `trial-p208.yml` is `ref-p208.yml`'s battery, step for step: the same gate (`cpu_guard`, `gate/open`, `gate/close`), the same MATLAB
   release and products, the same fetched GraphVar and BCT, the same logged copy, the same driver call per part. Only the kit
-  (`cases/p208-trial`), the results folder (`results/p208-trial`), the step timeouts (short) and the draws (3 per OS per group) differ.
+  (`cases/p208-trial`), the results folder (`results/p208-trial`), the step timeouts (short) and the draws (6 per OS per group, as many as the real run, because a group needs one approved CPU) differ.
 - The kit is written in exactly the schema of the battery's own generator, so the driver runs unchanged with `inDir = cases/p208-trial`:
-  every part, every job shape, small n, few subjects, few permutations, other seeds, no matrix of the real kit. It also holds the edge cases
-  that broke real runs. `TRIAL_EXPECT.json` beside it lists, per part, every record `case` the driver writes, and which cases may
-  carry an `error` on purpose (`error_ok`, only degenerate inputs GraphVar itself stops on; spec P2-08 sections 0.3 and 11.1).
+  every part, every job shape, small n, few subjects, few permutations. It also holds the edge cases that broke real runs. A part with a kit
+  of its own (P2-08 `conf`: `p208_conf_in.json/.bin`) gets a trial kit of its own, written by the same generator. `TRIAL_EXPECT.json` beside
+  it lists, per part, every record `case` the driver writes, and which cases may carry an `error` on purpose (`error_ok`, only degenerate
+  inputs GraphVar itself stops on; spec P2-08 sections 0.3 and 11.1), and which cases must write blob files (`blobs`).
+- **No input of any kind is shared with a registered run (Lead, 21 Dec 2026).** Not a matrix, a cmp partition or partition pair, a
+  randsample (c, seed) or any seed, a case id, a set name, nor the job seed J, against every kit of the real run (main and conf). The trial's ids
+  start with `tr-` and its set names with `tr_`. `python3 -I tools/trial_check.py overlap TRIAL_KIT_DIR REAL_KIT_DIR` prints the table and
+  exits 1 on any overlap; `TrialKitTest` runs it on the generated kits and mutates each kind of input to see it fail.
+- A trial kit also makes the driver write blob files (arrays of more than 4,096 words): rs cases with that many words, and two n = 70 jobs.
+  `trial_check` holds each blob to the driver's name rule: a blob named by a record starts with that record's case id and `__` (the case id with
+  each character outside `A-Za-z0-9_-` written as `_`), no two records name one blob file, every file in `blobs/` is named by some record, and every
+  named file is there. A blob name without its case id was the way two cases could share one file (P2-08 bundle 4, defect 6).
 - Per job, `tools/trial_check.py RESULTS TRIAL_EXPECT.json --group G` passes only if every expected record exists, none unexpected,
   no `error` unless allowed, and every job record has non-empty `outputs`. Per run, the `verdict` job (`trial_check.py verdict`, modelled
   on `ref-g1-gated.yml`'s) is the answer, never the colour of single draws. **PASS only if** every group of parts has an approved-CPU draw,
@@ -205,8 +214,8 @@ or, before the dispatch, `git diff --stat <trial commit> <real commit> -- driver
 
 **Adding `trial-<battery>.yml` for the next battery** (copy the P2-08 pattern; touch no `ref-*.yml`, driver or generator of the battery):
 1. `tools/gen_<battery>_trial.py OUT_DIR`: a tiny kit in the schema of `tools/gen_<battery>.py`, plus `TRIAL_EXPECT.json` (`groups`, and per part
-   each record's `kind`, `error_ok`, `outputs`, optional `optional_if_error_of`), derived from the driver's own record-writing flow. Different
-   seeds, no copied matrix. Never edit the battery's own generator.
+   each record's `kind`, `error_ok`, `outputs`, optional `optional_if_error_of`, `blobs`), derived from the driver's own record-writing flow. Nothing
+   shared with the battery's real kits (`trial_check.py overlap`, see above). Never edit the battery's own generator.
 2. `.github/workflows/trial-<battery>.yml`: copy `trial-p208.yml`, take the battery steps from `ref-<battery>.yml` with the trial paths, keep the gate
    exactly, name every artifact `trial-...`, and keep the `trial check` step and the `verdict` job (it reads `TRIAL_EXPECT.json`, so the groups come from the kit).
 3. `gate/tests/test_gate.py`: add the file to `TRIAL` and `("trial-<battery>.yml", "verdict")` to `VERDICT_JOBS`; add the battery's kit and driver-call tests beside
