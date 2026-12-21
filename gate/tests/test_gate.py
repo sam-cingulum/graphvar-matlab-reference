@@ -3171,5 +3171,244 @@ class TrialVerdictTest(TrialKitTestBase):
         self.assertEqual(run_py(TRIAL_CHECK, "fetch-list").returncode, 2)
 
 
+# ------------------------------------------------------------------------------------------------ the P2-08 run-4 lane: trial_check (R27, R38)
+GEN_R4_TRIAL = REPO / "tools" / "gen_p208_r4_trial.py"
+T4 = "tr4-"
+R4_DRAW = "trial-draw-p208-r4-"
+
+
+class TrialKitR4Base(TrialKitTestBase):
+    """The run-4 trial kit (tools/gen_p208_r4_trial.py) generated once into a scratch folder, besides the run-3 trial kit of the base."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.kit4 = pathlib.Path(cls._tmp.name) / "trial4"
+        run = run_py(GEN_R4_TRIAL, cls.kit4)
+        assert run.returncode == 0, run.stderr
+        cls.expect4 = json.loads((cls.kit4 / "TRIAL_EXPECT_R4.json").read_text())
+        cls.q4 = json.loads((cls.kit4 / "p208_r4_in.json").read_text())
+
+
+class TrialCheckR4Test(TrialKitR4Base):
+    """tools/trial_check.py RESULTS TRIAL_EXPECT_R4.json --group G: the run-4 lane's records (env4 AS_READ, raw bytes, the refusal)"""
+
+    def check(self, records, group, expect=None):
+        with scratch_dir() as tmp:
+            tmp = pathlib.Path(tmp)
+            write_records(tmp / "res", records)
+            path = self.kit4 / "TRIAL_EXPECT_R4.json"
+            if expect is not None:
+                path = tmp / "expect.json"
+                path.write_text(json.dumps(expect))
+            run = run_py(TRIAL_CHECK, tmp / "res", path, "--group", group)
+            return run.returncode, run.stdout
+
+    def find(self, rec, case):
+        return [r for lines in rec.values() for r in lines if r["case"] == case][0]
+
+    def test_a_complete_run4_trial_passes_in_both_groups(self):
+        self.assertEqual(self.expect4["battery"], "p208-r4")
+        self.assertEqual(self.expect4["groups"], {"a": ["env4", "np4"], "b": ["npe4", "sel4", "hz4"]})
+        for group in "ab":
+            code, out = self.check(good_records(self.expect4, group), group)
+            self.assertEqual(code, 0, out)
+            self.assertTrue(out.startswith(f"TRIAL_CHECK_PASS group={group}\n"), out)
+            for part in self.expect4["groups"][group]:
+                self.assertRegex(out, rf"(?m)^{part} +\d+ +\d+ +\d+ +0$")
+            self.assertNotIn("AS_READ", out)
+
+    def test_env4_openfig_and_load_errors_are_as_read_listed_not_faults(self):
+        rec = good_records(self.expect4, "a")
+        env = self.find(rec, T4 + "env4-fig")
+        env["notes"]["fig"] = {"openfig_error": {"identifier": "MATLAB:hg:NoDisplay", "message": "no display", "top": "openfig:50"},
+                               "load_error": {"identifier": "MATLAB:load:notBinaryFile", "message": "x", "top": "do_env4:9"},
+                               "openfig_note": "no OpeningFcn run"}
+        code, out = self.check(rec, "a")
+        self.assertEqual(code, 0, out)
+        self.assertIn("AS_READ (2:", out)
+        self.assertIn(f"- env4: {T4}env4-fig: notes.fig.openfig_error: MATLAB:hg:NoDisplay", out)
+        self.assertIn(f"- env4: {T4}env4-fig: notes.fig.load_error: MATLAB:load:notBinaryFile", out)
+        expect = json.loads(json.dumps(self.expect4))
+        del expect["parts"]["env4"][T4 + "env4-fig"]["as_read"]
+        code, out = self.check(rec, "a", expect)
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"env4: {T4}env4-fig: notes.fig.openfig_error: MATLAB:hg:NoDisplay", out)
+
+    def test_an_openfig_error_outside_an_as_read_record_is_a_fault(self):
+        rec = good_records(self.expect4, "a")
+        job = self.find(rec, T4 + "np-L-eq-n3")
+        job["notes"]["fig"] = {"openfig_error": {"identifier": "X:y", "message": "m"}}
+        code, out = self.check(rec, "a")
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"np4: {T4}np-L-eq-n3: notes.fig.openfig_error: X:y", out)
+
+    def test_a_raw_bytes_entry_is_not_a_fault_but_a_raw_error_is(self):
+        rec = good_records(self.expect4, "b")
+        hz = self.find(rec, T4 + "hz-gc2-L-hz")
+        hz["notes"]["files_group"] = [{"name": "A_Modules_GroupCommunity_0.txt", "bytes_nonzero": 1, "raw_n": 3, "raw_hex": "0a0b0c"},
+                                      {"name": "A_modularity_group_Louvain_Q_0_2.mat", "bytes_nonzero": 1, "vars": ["Result"],
+                                       "v_Result": {"class": "double", "size": [1, 1], "words": dict(ONE)}}]
+        code, out = self.check(rec, "b")
+        self.assertEqual(code, 0, out)
+        hz["notes"]["files_group"][0] = {"name": "A_Modules_GroupCommunity_0.txt", "bytes_nonzero": 1, "raw_n": 2000000,
+                                         "raw_error": "too large"}
+        code, out = self.check(rec, "b")
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"hz4: {T4}hz-gc2-L-hz: notes.files_group[0].raw_error: too large", out)
+
+    def test_the_refusal_twins_need_their_exact_error_and_write_no_permutation_record(self):
+        for case in (T4 + "sel-three-L-E", T4 + "sel-three-N-E"):
+            spec = self.expect4["parts"]["sel4"][case]
+            self.assertEqual(spec["error"], {"identifier": "GV:group:moreThanTwoLabels", "top": "p208_select:106"})
+            self.assertNotIn(case + "-np1", self.expect4["parts"]["sel4"])
+            self.assertIn(case.replace("-E", "-G") + "-np1", self.expect4["parts"]["sel4"])
+        rec = good_records(self.expect4, "b")
+        self.find(rec, T4 + "sel-three-L-E")["error"]["top"] = "p208_select:105"
+        code, out = self.check(rec, "b")
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"sel4: {T4}sel-three-L-E: error 'GV:group:moreThanTwoLabels' at p208_select:105, expected", out)
+        rec = good_records(self.expect4, "b")
+        rec["sel4"].append({"case": T4 + "sel-three-N-E-np1", "part": "np", "outputs": {}, "notes": {}})
+        code, out = self.check(rec, "b")
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"sel4: {T4}sel-three-N-E-np1: not expected in this part", out)
+
+    def test_every_other_record_of_the_first_trial_expects_no_error(self):
+        errors = {c for p in self.expect4["parts"].values() for c, s in p.items() if s["error"] is not None}
+        self.assertEqual(errors, {T4 + "sel-three-L-E", T4 + "sel-three-N-E"})
+
+
+class TrialVerdictR4Test(TrialKitR4Base):
+    """tools/trial_check.py verdict and fetch-list on the run-4 lane (battery p208-r4, R38), the R27 timing table, and the run-3 lane's
+    names parsed exactly as before"""
+    RUN, SHA = "4343", "c" * 40
+
+    def verdict(self, draws, expect, prefix=R4_DRAW, steps=None, extra=()):
+        """draws: [(os, draw, group, kind)], kind pass or refused; steps: {(os, draw, group): [provider step dicts]}"""
+        steps = steps or {}
+        with scratch_dir() as tmp:
+            tmp = pathlib.Path(tmp)
+            zips = tmp / "zips"
+            zips.mkdir()
+            jobs, listing = [], []
+            names = [(f"{prefix}{o}-{d}-{g}-a1", (o, d, g, k)) for o, d, g, k in draws] + [(n, None) for n in extra]
+            for number, (name, draw) in enumerate(names, 1):
+                members = {"cpu.txt": "Model name: AMD EPYC 7763 64-Core Processor\n"}
+                if draw is not None:
+                    o, d, g, kind = draw
+                    jobs.append({"name": f"battery ({o}, {d}, {g})", "conclusion": "success", "steps": steps.get((o, d, g), [])})
+                    if kind == "refused":
+                        members = {"cpu.txt": "Model name: Intel(R) Xeon(R) 6975P-C\n", "refused.txt":
+                                   f"REFUSED\t{o} draw {d} group {g}\tCPU rejected: Intel(R) Xeon(R) 6975P-C\trun=7 attempt=1 sha=abc\n"}
+                    else:
+                        members["cpu.txt"] += "CPU approved: AMD EPYC 7763 64-Core Processor\n"
+                        members["gate/gate_open.txt"] = "GRAPH_GATE_OPEN_OK\n"
+                        members["gate/gate_close.txt"] = "GRAPH_GATE_PASS\n"
+                        members["trial_check.txt"] = f"TRIAL_CHECK_PASS group={g}\n"
+                        members["outputs_sha256.txt"] = f"{'9' * 64}  p208_np4.jsonl\n{'2' * 64} blobs (concatenated, sorted by name)\n"
+                buffer = io.BytesIO()
+                with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+                    for member, text in members.items():
+                        archive.writestr(member, text)
+                raw = buffer.getvalue()
+                (zips / f"{name}.zip").write_bytes(raw)
+                listing.append({"id": number, "name": name, "expired": False, "digest": "sha256:" + hashlib.sha256(raw).hexdigest(),
+                                "workflow_run": {"id": int(self.RUN), "head_sha": self.SHA}})
+            (tmp / "jobs.jsonl").write_text("".join(json.dumps(j) + "\n" for j in jobs))
+            (tmp / "artifacts.jsonl").write_text("".join(json.dumps(a) + "\n" for a in listing))
+            exp = tmp / "expect.json"
+            exp.write_text(json.dumps(expect))
+            summary = tmp / "summary.md"
+            run = run_py(TRIAL_CHECK, "verdict", tmp / "jobs.jsonl", tmp / "artifacts.jsonl", zips, self.RUN, "1", self.SHA, "success", exp,
+                         env=dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)))
+            fetch4 = run_py(TRIAL_CHECK, "fetch-list", tmp / "artifacts.jsonl", self.RUN, "1", "p208-r4").stdout
+            fetch3 = run_py(TRIAL_CHECK, "fetch-list", tmp / "artifacts.jsonl", self.RUN, "1").stdout
+            return run.returncode, run.stdout, summary.read_text() if summary.exists() else "", fetch4, fetch3
+
+    def two_each(self, groups="ab"):
+        draws = []
+        for g in groups:
+            draws += [("ubuntu-22.04", 1, g, "refused"), ("ubuntu-24.04", 2, g, "pass"), ("ubuntu-22.04", 3, g, "pass")]
+        return draws
+
+    def test_the_run4_lane_passes_on_its_own_draw_record_names(self):
+        code, out, summary, fetch4, fetch3 = self.verdict(self.two_each(), self.expect4)
+        self.assertEqual(code, 0, out)
+        self.assertTrue(out.rstrip().endswith("TRIAL_VERDICT_PASS"), out)
+        self.assertIn("## P2-08 trial verdict (p208-r4)", summary)
+        self.assertIn("| a | env4 np4 | 2 | 2 | yes |", summary)
+        self.assertIn("| b | npe4 sel4 hz4 | 2 | 2 | yes |", summary)
+        self.assertEqual(len(fetch4.splitlines()), 6)
+        self.assertTrue(all(line.split()[1].startswith(R4_DRAW) for line in fetch4.splitlines()))
+        self.assertEqual(fetch3, "")                                  # the run-3 lane's fetch-list never reads a run-4 name
+
+    def test_a_run3_shaped_name_in_the_run4_lane_is_a_problem(self):
+        code, out, summary, _, _ = self.verdict(self.two_each(), self.expect4, extra=("trial-draw-ubuntu-22.04-9-a-a1",))
+        self.assertEqual(code, 1, out)
+        self.assertIn("unexpected trial draw artifact name 'trial-draw-ubuntu-22.04-9-a-a1'", summary)
+
+    def test_R38_the_run3_lane_parses_exactly_as_before(self):
+        """the p208 lane (TRIAL_EXPECT without a battery field): the same patterns as at 14ae996, a run-4 name is not one of its records,
+        and its fetch-list (three arguments) lists only its own names"""
+        spec = importlib.util.spec_from_file_location("trial_check_for_r38", TRIAL_CHECK)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(module.DRAW_RECORD.pattern, r"trial-draw-(ubuntu-[0-9]{2}\.[0-9]{2})-([1-9][0-9]{0,2})-([a-z])-a([1-9][0-9]*)")
+        self.assertEqual(module.STEP.pattern, r"Trial p208, part (\w+) ")
+        self.assertIs(module.draw_record_re(module.battery_of({})), module.DRAW_RECORD)
+        self.assertIs(module.step_re(module.battery_of(self.expect)), module.STEP)
+        self.assertNotIn("battery", self.expect)
+        self.assertEqual(module.draw_prefix("p208"), "trial-draw-")
+        self.assertEqual(module.draw_prefix("p208-r4"), R4_DRAW)
+        draws = self.two_each("abcd")
+        code, out, summary, fetch4, fetch3 = self.verdict(draws, self.expect, prefix="trial-draw-",
+                                                          extra=(R4_DRAW + "ubuntu-22.04-9-a-a1",))
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"unexpected trial draw artifact name '{R4_DRAW}ubuntu-22.04-9-a-a1'", summary)
+        self.assertEqual(len(fetch3.splitlines()), 12)
+        self.assertNotIn(R4_DRAW, fetch3)
+        self.assertNotIn("(p208-r4)", summary)
+        code, out, summary, _, _ = self.verdict(draws, self.expect, prefix="trial-draw-")
+        self.assertEqual(code, 0, out)
+        self.assertIn("## P2-08 trial verdict\n", summary)
+
+    def test_R27_a_part_is_timed_only_from_its_own_groups_approved_draws(self):
+        def step(name, a, b):
+            return {"name": name, "started_at": f"2026-12-21T10:{a}Z", "completed_at": f"2026-12-21T10:{b}Z"}
+        steps = {}
+        for o, d in (("ubuntu-24.04", 2), ("ubuntu-22.04", 3)):
+            steps[(o, d, "a")] = [step("Trial p208-r4, part np4 (rule 1 in the permutation stage)", "00:00", "01:40"),
+                                  step("Trial p208-r4, part sel4 (the arm-E selection and its twins)", "01:40", "01:41")]   # skipped here
+            steps[(o, d, "b")] = [step("Trial p208-r4, part sel4 (the arm-E selection and its twins)", "00:00", "00:30"),
+                                  step("Trial p208-r4, part np4 (rule 1 in the permutation stage)", "00:30", "00:31")]      # skipped here
+        steps[("ubuntu-22.04", 1, "b")] = [step("Trial p208-r4, part hz4 (Modules bytes, B9)", "00:00", "50:00")]           # refused draw
+        code, out, summary, _, _ = self.verdict(self.two_each(), self.expect4, steps=steps)
+        self.assertEqual(code, 0, out)
+        self.assertIn("| np4 | 2 | 100 | 100 |", summary)
+        self.assertIn("| sel4 | 2 | 30 | 30 |", summary)
+        for part in ("env4", "npe4", "hz4"):
+            self.assertIn(f"| {part} | 0 | - | - | - |", summary)
+        self.assertNotIn("| np4 | 4 |", summary)
+
+    def test_R27_a_group_with_zero_approved_draws_lists_its_parts_with_no_min_or_max(self):
+        def step(name, a, b):
+            return {"name": name, "started_at": f"2026-12-21T10:{a}Z", "completed_at": f"2026-12-21T10:{b}Z"}
+        draws = self.two_each("a") + [("ubuntu-22.04", 1, "b", "refused"), ("ubuntu-24.04", 2, "b", "refused")]
+        steps = {("ubuntu-24.04", 2, "a"): [step("Trial p208-r4, part np4 (x)", "00:00", "00:07")]}
+        code, out, summary, _, _ = self.verdict(draws, self.expect4, steps=steps)
+        self.assertEqual(code, 3, out)
+        self.assertIn("- COVERAGE: group b: 0 approved-CPU draw(s), 2 needed", summary)
+        self.assertIn("| np4 | 1 | 7 | 7 | ubuntu-24.04 draw 2 |", summary)
+        for part in ("env4", "npe4", "sel4", "hz4"):
+            self.assertIn(f"| {part} | 0 | - | - | - |", summary)
+
+    def test_a_battery_name_that_is_not_a_plain_name_fails(self):
+        expect = dict(self.expect4, battery="p208 r4")
+        code, out, _, _, _ = self.verdict(self.two_each(), expect)
+        self.assertEqual(code, 1, out)
+        self.assertIn("TRIAL_VERDICT_FAIL", out)
+
+
 if __name__ == "__main__":
     unittest.main()
