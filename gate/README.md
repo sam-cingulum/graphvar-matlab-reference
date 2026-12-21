@@ -200,7 +200,10 @@ What a trial lane is (first instance: `trial-p208.yml`, kit `tools/gen_p208_tria
     (no error, or another one, fails; the message is not compared);
   - (T3) no fault below the top level of any record: `notes.files_*[].error` (a saved file that failed to load), `notes.rp_error`,
     `notes.rs_scalar_error`, the env record's `load_error` and `openfig_error`, a non-empty `which_get.shadowed`, `eig.conflicts` > 0. Nothing
-    allows these;
+    allows these, with one exception (the lead's ruling 7, a known recording gap: `collect_dir` reads GraphVar's Modules text export with `load`,
+    which cannot parse it): 5 saved-file errors `MATLAB:load:numColumnsNotSame` in `notes.files_group` of the 3 hz records `tr-hz-gc1-L-hz`
+    (`All_subjects_Modules_GroupCommunity_0.txt`), `tr-hz-gc2-L-hz` and `tr-hz-gc2-N-hz` (`A_` and `B_Modules_GroupCommunity_0.txt`) are
+    REQUIRED (the record's `nested` list in `TRIAL_EXPECT.json`: field, file name, identifier); no other file may error, in these records or any other;
   - (T4) every job record whose `outputs.res` is 1 on a set of 2 or more nodes shows `notes.counts(2) > 0` (the wrappers were engaged);
   - every job record has non-empty `outputs`.
   Its output ends with the seconds of each part (`timing_<part>.jsonl`, the driver's clock around each job's group call) and, for the scale jobs,

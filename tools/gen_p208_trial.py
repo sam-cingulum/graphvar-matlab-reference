@@ -40,6 +40,9 @@ TRIAL_EXPECT.json
              blobs       (only when true) the record must name at least one blob file: an rs case whose permutation has more than 4,096
                          words, and a job or np record of a set with n > 64 (an array of more than 4,096 words); every blob file is checked
                          to have 8 bytes x prod(size) (the driver writes binary64)
+             nested      (only when set) the saved-file errors this record must carry below its top level (T3): a list of
+                         {field, name, identifier} (notes.<field> is the list of saved files, `name` the file, `identifier` its load error); every
+                         entry must appear, no other nested fault is allowed. Only the 4 hz records of GraphVar's Modules text export (ruling 7)
              optional_if_error_of   (only when set) the record may be absent when that other case carries an error: the permutation test of a
                          second threshold is not run after the first one stopped
 """
@@ -181,6 +184,18 @@ def lab(a, b, x='A', y='B'):
 NSD, NOT_SCALAR = 'MATLAB:getReshapeDims:notSameNumel', 'MATLAB:NonScalarInput'
 NO_OUTPUT = 'MATLAB:unassignedOutputs'
 EXPECT_ERROR = {}
+
+
+# T3 allows exactly these saved-file errors below the top level of a record (ruling 7 of the lead, 21 Dec 2026): collect_dir reads GraphVar's
+# Modules text export (*_Modules_GroupCommunity_0.txt, ragged rows) with MATLAB's load, which cannot parse it. A known recording gap; the real
+# run stays on the frozen driver bytes and its raw-byte capture is queued for the next battery. Keys: the hz record's case id without `tr-`.
+# Each entry must appear in that record, with this field, file name and identifier; any other nested fault fails the trial.
+LOAD_RAGGED = 'MATLAB:load:numColumnsNotSame'
+EXPECT_NESTED = {
+    'hz-gc1-L-hz': [('files_group', 'All_subjects_Modules_GroupCommunity_0.txt')],
+    'hz-gc2-L-hz': [('files_group', 'A_Modules_GroupCommunity_0.txt'), ('files_group', 'B_Modules_GroupCommunity_0.txt')],
+    'hz-gc2-N-hz': [('files_group', 'A_Modules_GroupCommunity_0.txt'), ('files_group', 'B_Modules_GroupCommunity_0.txt')],
+}
 
 
 def expect_error(ids, identifier, top):
@@ -399,6 +414,8 @@ def rec(kind, case=None, outputs=False, optional_if_error_of=None, blobs=False, 
         d['blobs'] = True
     if optional_if_error_of:
         d['optional_if_error_of'] = optional_if_error_of
+    if case and case.startswith(ID) and case[len(ID):] in EXPECT_NESTED:
+        d['nested'] = [{'field': f, 'name': n, 'identifier': LOAD_RAGGED} for f, n in EXPECT_NESTED[case[len(ID):]]]
     return d
 
 
@@ -425,7 +442,7 @@ def job_records(parts, d):
         dep = jid if job_err else None           # a record that follows a job that stops is optional when it stops
         if jb['hz'] == 1 and kind != 'gc3':
             out[jid + '-hz-begin'] = rec('begin', optional_if_error_of=dep)
-            out[jid + '-hz'] = rec('hz', optional_if_error_of=dep)
+            out[jid + '-hz'] = rec('hz', jid + '-hz', optional_if_error_of=dep)
         elif kind == 'gc2' and jb['np']:
             thr = jb['thr']
             nthr = 1 if sum(thr) == 0 else len(thr)
@@ -440,7 +457,7 @@ def job_records(parts, d):
             out[jid + '-B'] = rec('job', jid + '-B', outputs=True, optional_if_error_of=dep, n=n2, blobs=big(n2))
             if jb['hz'] == 1:
                 out[jid + '-hz-begin'] = rec('begin', optional_if_error_of=dep)
-                out[jid + '-hz'] = rec('hz', optional_if_error_of=dep)
+                out[jid + '-hz'] = rec('hz', jid + '-hz', optional_if_error_of=dep)
             else:
                 out[jid + '-np-begin'] = rec('begin', optional_if_error_of=dep)
                 out[jid + '-np'] = rec('np', jid + '-np', outputs=jb['np']['core'] == 'E', optional_if_error_of=dep)
@@ -459,6 +476,8 @@ def expected(d, conf):
     cases = {c for part in parts.values() for c in part}
     stray = sorted(set(EXPECT_ERROR) - cases)
     assert not stray, 'EXPECT_ERROR names a case no record has: %s' % stray
+    nested = {c for part in parts.values() for c, r in part.items() if r.get('nested')}
+    assert nested == {ID + k for k in EXPECT_NESTED}, 'EXPECT_NESTED names a case no record has: %s' % sorted(set(EXPECT_NESTED))
     groups = {g: list(ps) for g, ps in PARTS_BY_GROUP.items()}
     scale = [jb['id'] for jb in d['jobs'] if jb['np'] and jb['np']['nperm'] >= 100]       # the real run's nperm 100 and 1000 (gap A)
     return {'kit': 'p208-trial', 'driver': 'drivers/ref_p208.m', 'groups': groups, 'scale': scale,

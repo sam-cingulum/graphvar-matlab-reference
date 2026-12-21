@@ -2238,7 +2238,7 @@ class TrialKitTest(TrialKitTestBase):
         for part, want in self.expect["parts"].items():
             for case, spec in want.items():
                 self.assertIn(spec["kind"], ("begin", "job", "np", "hz", "env", "rs", "cmp"), case)
-                self.assertEqual(sorted(spec), sorted({"kind", "error", "outputs"} | ({"optional_if_error_of", "blobs", "n"} & set(spec))), case)
+                self.assertEqual(sorted(spec), sorted({"kind", "error", "outputs"} | ({"optional_if_error_of", "blobs", "n", "nested"} & set(spec))), case)
                 self.assertEqual("n" in spec, spec["kind"] == "job", case)                   # T4: every job record says how many nodes
                 if spec["error"] is not None:                                   # T1: the exact outcome, never a bare permission
                     self.assertEqual(sorted(spec["error"]), ["identifier", "top"], case)
@@ -2322,6 +2322,9 @@ def good_records(expect, group):
             elif spec.get("blobs"):
                 r["notes"]["files_graphvars"] = [{"name": "Network.mat", "v_Mat": {"class": "double", "size": [70, 70], "words": {
                     "size": [70, 70], "blob": blob_name(case + "__gv", "Network.mat__Mat")}}}]
+            for a in spec.get("nested", []):                          # the known saved-file errors (ruling 7), each in its own list
+                r["notes"].setdefault(a["field"], []).append({"name": a["name"], "bytes_nonzero": 1, "error": {
+                    "identifier": a["identifier"], "message": "Unable to read file", "top": "collect_dir:217"}})
             if spec["error"] is not None:
                 r["error"] = dict(spec["error"], message="what MATLAB said")
             lines.append(r)
@@ -2737,6 +2740,82 @@ class TrialCheckTest(TrialKitTestBase):
         code, out, _ = self.check(rec)
         self.assertEqual(code, 1)
         self.assertIn(f"g2: {T}g2-num-L-np1: notes.files_graphvars_A[0] (z.mat): error x: y", out)
+
+    # ---- T3, the known recording gap (ruling 7): exactly 5 saved-file errors in the 3 hz records are required, nothing else is allowed
+    KNOWN = {T + "hz-gc1-L-hz": ["All_subjects_Modules_GroupCommunity_0.txt"],
+             T + "hz-gc2-L-hz": ["A_Modules_GroupCommunity_0.txt", "B_Modules_GroupCommunity_0.txt"],
+             T + "hz-gc2-N-hz": ["A_Modules_GroupCommunity_0.txt", "B_Modules_GroupCommunity_0.txt"]}
+
+    def test_T3_known_gap_is_exactly_the_five_ruled_entries(self):
+        got = {c: [a["name"] for a in s["nested"]] for c, s in self.expect["parts"]["hz"].items() if s.get("nested")}
+        self.assertEqual(got, self.KNOWN)
+        for c, s in self.expect["parts"]["hz"].items():
+            for a in s.get("nested", []):
+                self.assertEqual((a["field"], a["identifier"]), ("files_group", "MATLAB:load:numColumnsNotSame"), c)
+        self.assertEqual(sum(len(v) for v in self.KNOWN.values()), 5)
+        for part, cases in self.expect["parts"].items():                           # no record of another part or case names one
+            for c, s in cases.items():
+                self.assertEqual("nested" in s, part == "hz" and c in self.KNOWN, (part, c))
+
+    def test_T3_the_five_known_entries_present_pass(self):
+        rec = good_records(self.expect, "b")
+        self.assertEqual(self.find(rec, T + "hz-gc2-L-hz")["notes"]["files_group"][1]["name"], "B_Modules_GroupCommunity_0.txt")
+        self.assertEqual(self.check(rec)[0], 0)
+
+    def test_T3_a_known_entry_missing_fails(self):
+        for case, names in self.KNOWN.items():
+            for name in names:
+                rec = good_records(self.expect, "b")
+                r = self.find(rec, case)
+                r["notes"]["files_group"] = [a for a in r["notes"]["files_group"] if a["name"] != name]
+                code, out, _ = self.check(rec)
+                self.assertEqual(code, 1, (case, name))
+                self.assertIn(f"hz: {case}: notes.files_group lacks the known error MATLAB:load:numColumnsNotSame in {name}", out)
+        rec = good_records(self.expect, "b")                                         # the file is there, but loaded without an error
+        del self.find(rec, T + "hz-gc1-L-hz")["notes"]["files_group"][0]["error"]
+        code, out, _ = self.check(rec)
+        self.assertEqual(code, 1)
+        self.assertIn("lacks the known error", out)
+
+    def test_T3_another_file_erroring_in_a_known_record_fails(self):
+        for case in self.KNOWN:
+            for field in ("files_group", "files_graphvars"):
+                rec = good_records(self.expect, "b")
+                r = self.find(rec, case)
+                err = {"identifier": "MATLAB:load:numColumnsNotSame", "message": "Unable to read file", "top": "collect_dir:217"}
+                r["notes"].setdefault(field, []).append({"name": "Other_Modules_GroupCommunity_0.txt", "error": err})
+                code, out, _ = self.check(rec)
+                self.assertEqual(code, 1, (case, field))
+                self.assertIn(f"hz: {case}: notes.{field}[", out)
+                self.assertIn("(Other_Modules_GroupCommunity_0.txt): error MATLAB:load:numColumnsNotSame", out)
+
+    def test_T3_a_known_file_with_another_identifier_or_field_fails(self):
+        for case, names in self.KNOWN.items():
+            rec = good_records(self.expect, "b")
+            self.find(rec, case)["notes"]["files_group"][0]["error"]["identifier"] = "MATLAB:load:cannotOpenFile"
+            code, out, _ = self.check(rec)
+            self.assertEqual(code, 1, case)
+            self.assertIn(f"hz: {case}: notes.files_group[0] ({names[0]}): error MATLAB:load:cannotOpenFile", out)
+            self.assertIn(f"hz: {case}: notes.files_group lacks the known error MATLAB:load:numColumnsNotSame in {names[0]}", out)
+            rec = good_records(self.expect, "b")                                     # the same error in another list of notes
+            r = self.find(rec, case)
+            r["notes"]["files_graphvars"] = r["notes"].pop("files_group")
+            code, out, _ = self.check(rec)
+            self.assertEqual(code, 1, case)
+            self.assertIn(f"hz: {case}: notes.files_graphvars[0]", out)
+            self.assertIn(f"hz: {case}: notes.files_group lacks the known error", out)
+
+    def test_T3_the_same_error_in_a_record_without_the_entry_fails(self):
+        rec = good_records(self.expect, "b")
+        r = self.find(rec, T + "hz-gc3-L-hz")                                         # a gc3 job's hz record has no allowance
+        r["notes"]["files_group"] = [{"name": "A_Modules_GroupCommunity_0.txt", "error": {"identifier": "MATLAB:load:numColumnsNotSame"}}]
+        code, out, _ = self.check(rec)
+        self.assertEqual(code, 1)
+        self.assertIn(f"hz: {T}hz-gc3-L-hz: notes.files_group[0] (A_Modules_GroupCommunity_0.txt): error", out)
+        rec = good_records(self.expect, "b")                                          # a known file twice: the second one is a fault
+        r = self.find(rec, T + "hz-gc1-L-hz")
+        r["notes"]["files_group"].append(dict(r["notes"]["files_group"][0]))
+        self.assertEqual(self.check(rec)[0], 1)
 
     # ---- T4: the wrappers were engaged
     def test_T4_a_job_with_res_1_and_2_or_more_nodes_needs_counts_2_above_zero(self):

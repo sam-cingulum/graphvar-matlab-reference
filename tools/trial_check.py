@@ -17,6 +17,8 @@ usage:
           in TRIAL_EXPECT names at least one,
         - T3, no fault recorded below the top level of any record: notes.files_*[].error, notes.rp_error, notes.rs_scalar_error, load_error,
           openfig_error, a non-empty which_get.shadowed, eig.conflicts > 0,
+          except the saved-file errors a record's `nested` list in TRIAL_EXPECT names (field, file name, identifier): each must appear in that
+          record, and no other file may error,
         - T4, a job record marked with n >= 2 whose outputs.res is 1 shows notes.counts(2) > 0 (the wrappers were engaged).
       Prints TRIAL_CHECK_PASS or TRIAL_CHECK_FAIL first, then a per-part table, then every reason, then the seconds of each part and the
       seconds and record bytes of the scale jobs (nperm 100 and 1000). Exit 1 on failure, 2 on bad usage.
@@ -164,16 +166,32 @@ def blob_size_problems(results, node, holder):
 FAULT_KEYS = ("rp_error", "rs_scalar_error", "load_error", "openfig_error")
 
 
-def nested_faults(node, path, found):
+def known_nested(allowed, path, key, item):
+    """the index of the entry of `allowed` (the record's `nested` list in TRIAL_EXPECT) that this saved-file error is: the list notes.<field>
+    with exactly that field name, that file name and that error identifier, or None"""
+    if path != "notes" or not isinstance(item.get("error"), dict):
+        return None
+    for k, a in enumerate(allowed or []):
+        if (a["field"], a["name"], a["identifier"]) == (key, item.get("name"), str(item["error"].get("identifier", ""))):
+            return k
+    return None
+
+
+def nested_faults(node, path, found, allowed=None, matched=None):
     """T3: faults recorded BELOW the top level of a record, none of which the trial may allow: a saved file that failed to load
     (notes.files_*[].error), notes.rp_error, notes.rs_scalar_error, the env record's load_error and openfig_error, a non-empty
-    which_get.shadowed list, eig.conflicts > 0"""
+    which_get.shadowed list, eig.conflicts > 0. The one exception: a saved-file error that is exactly an entry of `allowed` (the
+    record's `nested` list, a known recording gap, see ruling 7) is not listed; its index goes into the set `matched`"""
     if isinstance(node, dict):
         for key, value in node.items():
             here = f"{path}.{key}" if path else key
             if key.startswith("files_") and isinstance(value, list):
                 for i, item in enumerate(value):
                     if isinstance(item, dict) and item.get("error") not in (None, {}, []):
+                        k = known_nested(allowed, path, key, item)
+                        if k is not None and matched is not None and k not in matched:
+                            matched.add(k)
+                            continue
                         found.append(f"{here}[{i}] ({item.get('name')}): error {error_object_text(item['error'])}")
             elif key in FAULT_KEYS and value not in (None, {}, [], ""):
                 found.append(f"{here}: {error_object_text(value)}")
@@ -181,10 +199,10 @@ def nested_faults(node, path, found):
                 found.append(f"{here}: shadowed {value}")
             elif key == "conflicts" and path.rsplit(".", 1)[-1] == "eig" and isinstance(value, (int, float)) and value > 0:
                 found.append(f"{here}: {value} conflicts")
-            nested_faults(value, here, found)
+            nested_faults(value, here, found, allowed, matched)
     elif isinstance(node, list):
         for i, value in enumerate(node):
-            nested_faults(value, f"{path}[{i}]", found)
+            nested_faults(value, f"{path}[{i}]", found, allowed, matched)
     return found
 
 
@@ -277,7 +295,11 @@ def check(results, expect, group=None):
                 spec = want.get(case)
                 if spec and spec.get("blobs") and not has_error(r) and not nodes:
                     mine.append(f"{part}: {case}: names no blob file, but its arrays have more than 4,096 words")
-                mine += [f"{part}: {case}: {w}" for w in nested_faults(r, "", [])]
+                matched = set()
+                mine += [f"{part}: {case}: {w}" for w in nested_faults(r, "", [], (spec or {}).get("nested"), matched)]
+                for k, a in enumerate((spec or {}).get("nested") or []):
+                    if k not in matched:
+                        mine.append(f"{part}: {case}: notes.{a['field']} lacks the known error {a['identifier']} in {a['name']}")
         rows.append((part, len(want), found, allowed, len(mine)))
         problems += mine
     check_blobs(results, named, problems)
