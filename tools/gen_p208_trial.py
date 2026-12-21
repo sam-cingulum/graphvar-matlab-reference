@@ -42,7 +42,7 @@ TRIAL_EXPECT.json
                          to have 8 bytes x prod(size) (the driver writes binary64)
              nested      (only when set) the saved-file errors this record must carry below its top level (T3): a list of
                          {field, name, identifier} (notes.<field> is the list of saved files, `name` the file, `identifier` its load error); every
-                         entry must appear, no other nested fault is allowed. Only the 4 hz records of GraphVar's Modules text export (ruling 7)
+                         entry must appear, no other nested fault is allowed. Only 3 of the 4 hz records (hz-gc1-L, hz-gc2-L, hz-gc2-N) carry entries, from GraphVar's Modules text export (ruling 7)
              optional_if_error_of   (only when set) the record may be absent when that other case carries an error: the permutation test of a
                          second threshold is not run after the first one stopped
 """
