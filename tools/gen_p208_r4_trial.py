@@ -24,8 +24,9 @@ TRIAL_EXPECT_R4.json
            must carry), outputs, n (job records), blobs (only when true), as_read (only when true: an AS_READ record; for env4 its load_error
            and openfig_error are allowed), optional_if_error_of (only when set)
   EXPECT_ERROR_R4 is the expected-error table. R32: between the first trial and the real run only this table (and so TRIAL_EXPECT_R4.json)
-  may change. The refusal twins' top frame p208_select:106 is a FIRST GUESS (the line where the error( statement starts in p208_select.m
-  e9ace068), to be replaced by the first trial's value. The B9 and hz probe outcomes are unknown before the first trial: null here.
+  may change. Trial 1 (run 50755350772) set it: the refusal twins' top frame p208_select:106 (the line where the error( statement starts
+  in p208_select.m e9ace068) held as first guessed, and the four B9 -hz records end in GraphVar's Plot_HZ step not finding a group file
+  it named. Trial 2 (run 50756443346) passed on this table, and the real run 4 (run 50757196360) was dispatched on the same commit.
 """
 import json
 import os
