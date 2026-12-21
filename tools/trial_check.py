@@ -5,15 +5,21 @@ usage:
   trial_check.py RESULTS_DIR TRIAL_EXPECT.json [--group G]
       Hold one trial job's records against the kit's TRIAL_EXPECT.json (written by tools/gen_<battery>_trial.py). Exit 0 only if
         - every part of the group (all parts without --group) has its p208_<part>.jsonl, every line a JSON record with a string `case`,
-        - every expected case has exactly one record (a case marked optional_if_error_of may be absent when that other case carries an
-          error), and no case appears that is not expected in that part,
+        - every expected case has exactly one record (a case marked optional_if_error_of may be absent when that other case carries an error),
+          and no case appears that is not expected in that part,
         - each record's `part` field is the expected kind,
-        - no record carries an `error` unless the case allows it (error_ok),
+        - T1, the EXACT outcome of every record: a case whose `error` in TRIAL_EXPECT is null carries no error; a case with an expected error
+          carries exactly that error (the same identifier and the same top stack frame; the message is not compared),
         - every job record has a non-empty `outputs`, and so has any other record whose case requires it and carries no error,
-        - every blob file a record names (a `blob` field anywhere in it) starts with that record's case id (the driver's name rule:
-          <case>__...bin, every character outside A-Za-z0-9_- of the case id written as _), is in RESULTS_DIR/blobs, and is named by no other
-          record; every file in RESULTS_DIR/blobs is named by some record; a case marked `blobs` in TRIAL_EXPECT names at least one.
-      Prints TRIAL_CHECK_PASS or TRIAL_CHECK_FAIL first, then a per-part table, then every reason. Exit 1 on failure, 2 on bad usage.
+        - T2, every blob file a record names (a `blob` field anywhere in it) starts with that record's case id (the driver's name rule:
+          <case>__...bin, every character outside A-Za-z0-9_- of the case id written as _), is in RESULTS_DIR/blobs, is named by no other
+          record, and holds 8 bytes x prod(size) (binary64); every file in RESULTS_DIR/blobs is named by some record; a case marked `blobs`
+          in TRIAL_EXPECT names at least one,
+        - T3, no fault recorded below the top level of any record: notes.files_*[].error, notes.rp_error, notes.rs_scalar_error, load_error,
+          openfig_error, a non-empty which_get.shadowed, eig.conflicts > 0,
+        - T4, a job record marked with n >= 2 whose outputs.res is 1 shows notes.counts(2) > 0 (the wrappers were engaged).
+      Prints TRIAL_CHECK_PASS or TRIAL_CHECK_FAIL first, then a per-part table, then every reason, then the seconds of each part and the
+      seconds and record bytes of the scale jobs (nperm 100 and 1000). Exit 1 on failure, 2 on bad usage.
   trial_check.py overlap TRIAL_KIT_DIR REAL_KIT_DIR [REAL_KIT_DIR ...]
       The rule for every trial kit: no input of any kind is shared with a registered run's kit. Reads every kit file pair (X.json with X.bin
       beside it, the format of tools/gen_p208.py) in each folder and lists what the trial kit shares with the real ones: matrices, set names,
@@ -23,21 +29,30 @@ usage:
       print "ID NAME" for each trial draw record (trial-draw-<os>-<draw>-<group>-a<attempt>) of this attempt in the provider's artifact
       listing (one JSON object a line, as `gh api .../artifacts --jq '.artifacts[] | tojson'` writes it), for the workflow to fetch by id
   trial_check.py verdict JOBS.jsonl ARTIFACTS.jsonl ZIPS RUN ATTEMPT SHA BATTERY_RESULT TRIAL_EXPECT.json
-      The trial's verdict from this attempt's jobs and draw records. Exit 0 only on TRIAL_VERDICT_PASS. Writes the summary to
-      $GITHUB_STEP_SUMMARY. Each battery draw (job `battery (<os>, <draw>, <group>)`) uploads a record `trial-draw-<os>-<draw>-<group>-a<attempt>`
-      holding cpu.txt, refused.txt (a refused CPU), gate/gate_open.txt, gate/gate_close.txt, trial_check.txt and outputs_sha256.txt. Nothing in
-      an archive is trusted until its bytes have the SHA-256 digest the provider lists for it and it belongs to this run and commit
-      (gate/run_verdict.py read_archive, the same reader the G1 verdict uses). PASS only if
-        - every group in TRIAL_EXPECT has at least one approved-CPU draw,
+      The trial's verdict from this attempt's jobs and draw records. Writes the summary to $GITHUB_STEP_SUMMARY. Each battery draw (job
+      `battery (<os>, <draw>, <group>)`) uploads a record `trial-draw-<os>-<draw>-<group>-a<attempt>` holding cpu.txt, refused.txt (a
+      refused CPU), gate/gate_open.txt, gate/gate_close.txt, trial_check.txt and outputs_sha256.txt. Nothing in an archive is trusted until
+      its bytes have the SHA-256 digest the provider lists for it and it belongs to this run and commit (gate/run_verdict.py read_archive,
+      the same reader the G1 verdict uses). The last line is one of
+        TRIAL_VERDICT_PASS      exit 0: no problem, and every group has at least 2 approved-CPU draws
+        TRIAL_VERDICT_FAIL      exit 1: a real failure (listed under "Why it failed")
+        TRIAL_VERDICT_COVERAGE  exit 3: no failure, but a group has fewer than 2 approved-CPU draws (T5): a shortfall of the run, not of the
+                                harness; the groups are listed under "COVERAGE (not a failure)" and the trial is dispatched again
+      PASS needs
+        - at least 2 approved-CPU draws in every group in TRIAL_EXPECT (else COVERAGE),
         - every approved draw's job ended success (so every MATLAB step passed), its gate closed with GRAPH_GATE_PASS and its
           trial_check.txt starts with TRIAL_CHECK_PASS,
         - the approved draws of one group have identical outputs_sha256.txt (a run-dependent field, such as a clock reading, in a record
           shows here),
         - a refused draw ended success, no draw has both a refusal and an approval, every draw has a record, the matrix ended success.
+      The summary also lists the wall seconds of each MATLAB step (the provider's step times, `steps` of JOBS.jsonl) over the approved
+      draws that passed, so that the run time of the real run can be estimated.
 """
 import collections
+import datetime
 import importlib.util
 import json
+import math
 import os
 import pathlib
 import re
@@ -84,31 +99,124 @@ def has_error(r):
     return e is not None and e != {} and e != []
 
 
-def error_text(r):
-    e = r.get("error")
+def error_object_text(e):
     if isinstance(e, dict):
         ident, msg = str(e.get("identifier", "")), str(e.get("message", ""))
         return (ident + ": " + msg)[:200]
     return str(e)[:200]
 
 
-def blob_names(node, found):
-    """every `blob` string anywhere in a record (the driver writes {"size": ..., "blob": "<name>"} for an array of more than 4,096 words)"""
+def error_text(r):
+    return error_object_text(r.get("error"))
+
+
+def blob_nodes(node, holder, found):
+    """(blob node, the dict that holds it) for every {"size": ..., "blob": "<name>"} anywhere in a record (the driver writes that for an array
+    of more than 4,096 words)"""
     if isinstance(node, dict):
         for key, value in node.items():
-            if key == "blob" and isinstance(value, str):
-                found.append(value)
+            if isinstance(value, dict) and isinstance(value.get("blob"), str):
+                found.append((value, node))
             else:
-                blob_names(value, found)
+                blob_nodes(value, node, found)
     elif isinstance(node, list):
         for value in node:
-            blob_names(value, found)
+            blob_nodes(value, holder, found)
+    return found
+
+
+def blob_names(node, found):
+    """every `blob` string anywhere in a record"""
+    found.extend(n["blob"] for n, _ in blob_nodes(node, None, []))
     return found
 
 
 def blob_prefix(case):
     """the start of every blob file of a case: the case id with each character outside A-Za-z0-9_- as _, then __ (drivers/ref_p208.m)"""
     return re.sub(r"[^A-Za-z0-9_-]", "_", case) + "__"
+
+
+BLOB_CLASSES = ("double", "single", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "logical")
+
+
+def blob_size_problems(results, node, holder):
+    """T2: a blob file holds binary64 (the driver's enc_plain applies double() and fwrite(..., 'double')), so its length is 8 bytes x
+    prod(size) whatever the class of the stored variable; where the holder gives a class and a size, the class must be a numeric or logical
+    class and the size the blob's own"""
+    name, size = node["blob"], node.get("size")
+    if not (isinstance(size, list) and size and all(type(v) is int and v >= 0 for v in size)):
+        return [f"blob {name}: `size` is {size!r}, not a list of non-negative integers"]
+    out = []
+    if "class" in holder and "size" in holder:
+        if holder["class"] not in BLOB_CLASSES:
+            out.append(f"blob {name}: the variable's class is {holder['class']!r}, which has no words")
+        if holder["size"] != size:
+            out.append(f"blob {name}: size {size} differs from the variable's size {holder['size']}")
+    path = pathlib.Path(results) / "blobs" / name
+    if path.is_file():
+        want = 8 * math.prod(size)
+        have = path.stat().st_size
+        if have != want:
+            out.append(f"blob {name}: {have} bytes, but 8 x prod({size}) = {want}")
+    return out
+
+
+FAULT_KEYS = ("rp_error", "rs_scalar_error", "load_error", "openfig_error")
+
+
+def nested_faults(node, path, found):
+    """T3: faults recorded BELOW the top level of a record, none of which the trial may allow: a saved file that failed to load
+    (notes.files_*[].error), notes.rp_error, notes.rs_scalar_error, the env record's load_error and openfig_error, a non-empty
+    which_get.shadowed list, eig.conflicts > 0"""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            here = f"{path}.{key}" if path else key
+            if key.startswith("files_") and isinstance(value, list):
+                for i, item in enumerate(value):
+                    if isinstance(item, dict) and item.get("error") not in (None, {}, []):
+                        found.append(f"{here}[{i}] ({item.get('name')}): error {error_object_text(item['error'])}")
+            elif key in FAULT_KEYS and value not in (None, {}, [], ""):
+                found.append(f"{here}: {error_object_text(value)}")
+            elif key == "shadowed" and isinstance(value, list) and value:
+                found.append(f"{here}: shadowed {value}")
+            elif key == "conflicts" and path.rsplit(".", 1)[-1] == "eig" and isinstance(value, (int, float)) and value > 0:
+                found.append(f"{here}: {value} conflicts")
+            nested_faults(value, here, found)
+    elif isinstance(node, list):
+        for i, value in enumerate(node):
+            nested_faults(value, f"{path}[{i}]", found)
+    return found
+
+
+ONE_HEX = "3ff0000000000000"
+
+
+def wrapper_problem(r, spec):
+    """T4: a job record whose group call returned res == 1 on a set of 2 or more nodes must show that the wrappers were engaged:
+    notes.counts = [nets, meas] with counts(2) > 0 (MATLAB's 1-based second element)"""
+    n = spec.get("n")
+    res = (r.get("outputs") or {}).get("res") if isinstance(r.get("outputs"), dict) else None
+    if spec["kind"] != "job" or not isinstance(n, int) or n < 2 or not isinstance(res, dict) or res.get("hex") != [ONE_HEX]:
+        return None
+    counts = (r.get("notes") or {}).get("counts") if isinstance(r.get("notes"), dict) else None
+    if isinstance(counts, list) and len(counts) == 2 and all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in counts) \
+            and counts[1] > 0:
+        return None
+    return f"res is 1 on {n} nodes, but notes.counts is {counts!r}: counts(2) must be above 0 (the wrappers were not engaged)"
+
+
+def error_problem(r, spec):
+    """T1: the record's error against its exact expected outcome (None: no error allowed). Returns (problem or None, matched an error)"""
+    want = spec["error"]
+    if want is None:
+        return (f"error {error_text(r)}" if has_error(r) else None), False
+    if not has_error(r):
+        return f"expected error {want['identifier']!r} at {want['top']}, none recorded", False
+    e = r["error"]
+    got = (str(e.get("identifier", "")), str(e.get("top", ""))) if isinstance(e, dict) else (str(e), "")
+    if got != (want["identifier"], want["top"]):
+        return f"error {got[0]!r} at {got[1] or '?'}, expected {want['identifier']!r} at {want['top']}", False
+    return None, True
 
 
 def check_blobs(results, named, problems):
@@ -122,7 +230,7 @@ def check_blobs(results, named, problems):
 
 
 def check(results, expect, group=None):
-    """(problems, rows): problems is a list of reasons, rows is (part, expected, found, allowed errors, problems) per part"""
+    """(problems, rows): problems is a list of reasons, rows is (part, expected, found, errors as expected, problems) per part"""
     problems, rows = [], []
     named = {}                                  # blob file -> the case that names it
     parts = expect["groups"][group] if group else list(expect["parts"])
@@ -144,34 +252,78 @@ def check(results, expect, group=None):
                 if r.get("part") != spec["kind"]:
                     mine.append(f"{part}: {case}: record part is {r.get('part')!r}, expected {spec['kind']!r}")
                 outputs = r.get("outputs")
-                if has_error(r):
-                    if spec["error_ok"]:
-                        allowed += 1
-                    else:
-                        mine.append(f"{part}: {case}: error {error_text(r)}")
+                why, matched = error_problem(r, spec)
+                allowed += matched
+                if why:
+                    mine.append(f"{part}: {case}: {why}")
                 if spec["kind"] == "job" or (spec["outputs"] and not has_error(r)):
                     if not isinstance(outputs, dict) or not outputs:
                         mine.append(f"{part}: {case}: `outputs` is empty")
+                why = wrapper_problem(r, spec)
+                if why:
+                    mine.append(f"{part}: {case}: {why}")
             for case, r in records.items():
                 if case not in want:
                     mine.append(f"{part}: {case}: not expected in this part")
-                names = blob_names(r, [])
-                for name in names:
+                nodes = blob_nodes(r, None, [])
+                for node, holder in nodes:
+                    name = node["blob"]
                     if not name.startswith(blob_prefix(case)):
                         mine.append(f"{part}: {case}: blob {name} does not start with {blob_prefix(case)}")
                     if named.get(name, case) != case:
                         mine.append(f"{part}: {case}: blob {name} is also named by {named[name]}")
                     named.setdefault(name, case)
+                    mine += [f"{part}: {case}: {w}" for w in blob_size_problems(results, node, holder)]
                 spec = want.get(case)
-                if spec and spec.get("blobs") and not has_error(r) and not names:
+                if spec and spec.get("blobs") and not has_error(r) and not nodes:
                     mine.append(f"{part}: {case}: names no blob file, but its arrays have more than 4,096 words")
+                mine += [f"{part}: {case}: {w}" for w in nested_faults(r, "", [])]
         rows.append((part, len(want), found, allowed, len(mine)))
         problems += mine
     check_blobs(results, named, problems)
     return problems, rows
 
 
-def render_check(group, problems, rows):
+def seconds_lines(results, expect, group):
+    """the run time and the record size of what the check read (timing_<part>.jsonl, the driver's clock around each job's group call): per
+    part, and for each scale job (nperm 100 and 1000) the job's seconds and the bytes of its own record and of its permutation-test record"""
+    parts = expect["groups"][group] if group else list(expect["parts"])
+    per_part, seconds, sizes = [], {}, {}
+    for part in parts:
+        total, count = 0.0, 0
+        timing = pathlib.Path(results) / f"timing_{part}.jsonl"
+        if timing.is_file():
+            for line in timing.read_text(encoding="utf-8", errors="replace").splitlines():
+                try:
+                    t = json.loads(line)
+                    seconds[t["case"]] = t["seconds_x1000"] / 1000
+                except (ValueError, KeyError, TypeError):
+                    continue
+                total += seconds[t["case"]]
+                count += 1
+            per_part.append((part, count, total))
+        records = pathlib.Path(results) / f"p208_{part}.jsonl"
+        if records.is_file():
+            for line in records.read_text(encoding="utf-8", errors="replace").splitlines():
+                try:
+                    sizes[json.loads(line)["case"]] = len(line.encode("utf-8")) + 1
+                except (ValueError, KeyError, TypeError):
+                    continue
+    if not per_part:
+        return []
+    out = ["", "seconds (timing_<part>.jsonl: the driver's clock around each job's group call; the permutation-test stage is not in it)",
+           f"{'part':<6} {'jobs':>5} {'seconds':>9}"] + [f"{p:<6} {c:>5} {t:>9.3f}" for p, c, t in per_part]
+    scale = [c for c in expect.get("scale", []) if any(c in expect["parts"][p] for p in parts)]
+    if scale:
+        out += ["", "scale jobs (the real run's nperm 100 and 1000): seconds of the job, bytes of its record and of its permutation-test record",
+                f"{'case':<20} {'seconds':>9} {'job bytes':>10} {'np bytes':>10}"]
+        for c in scale:
+            sec = f"{seconds[c]:.3f}" if c in seconds else "-"
+            out.append(f"{c:<20} {sec:>9} {sizes.get(c, '-'):>10} {sizes.get(c + '-np1', '-'):>10}")
+    return out
+
+
+def render_check(group, problems, rows, extra=()):
     head = "TRIAL_CHECK_PASS" if not problems else "TRIAL_CHECK_FAIL"
     out = [f"{head} group={group or 'all'}", "",
            f"{'part':<6} {'expected':>8} {'found':>6} {'errors ok':>9} {'problems':>8}"]
@@ -181,6 +333,7 @@ def render_check(group, problems, rows):
         out += ["", f"{len(problems)} problem(s):"] + [f"- {p}" for p in problems[:200]]
         if len(problems) > 200:
             out.append(f"- ... {len(problems) - 200} more")
+    out += list(extra)
     return "\n".join(out) + "\n"
 
 
@@ -287,9 +440,32 @@ def differing_files(a, b):
     return sorted(k for k in set(ta) | set(tb) if ta.get(k) != tb.get(k))
 
 
+MIN_APPROVED = 2                                                   # T5: approved-CPU draws a group needs for the identical-outputs check
+STEP = re.compile(r"Trial p208, part (\w+) ")
+
+
+def step_seconds(steps):
+    """{part: seconds} of the MATLAB steps of one job from the provider's step start and end times (the driver clocks only the group call of
+    each job; the wall time of a part, the permutation-test stage included, is the step's)"""
+    out = {}
+    for step in steps if isinstance(steps, list) else []:
+        match = STEP.match(step.get("name") or "") if isinstance(step, dict) else None
+        if not match:
+            continue
+        try:
+            t0, t1 = (datetime.datetime.strptime(step[k], "%Y-%m-%dT%H:%M:%SZ") for k in ("started_at", "completed_at"))
+        except (KeyError, TypeError, ValueError):
+            continue
+        out[match[1]] = int((t1 - t0).total_seconds())
+    return out
+
+
 def judge(jobs_file, artifacts_file, zips, run, attempt, sha, battery_result, expect):
+    """(problems, coverage, summary text): problems are real failures; coverage lists the groups with fewer than MIN_APPROVED approved-CPU
+    draws, which is a shortfall of the run (draw again), not a failure of the harness"""
     rv = run_verdict_module()
-    problems = []
+    problems, coverage = [], []
+    steps_of = {}                                                  # (os, draw, group) -> {part: seconds}
     groups = sorted(expect["groups"])
     draws = {}
     for job in jsonl(jobs_file):
@@ -300,6 +476,7 @@ def judge(jobs_file, artifacts_file, zips, run, attempt, sha, battery_result, ex
         if key in draws:
             problems.append(f"two jobs for {key}")
         draws[key] = job.get("conclusion")
+        steps_of[key] = step_seconds(job.get("steps"))
     if not draws:
         problems.append("no battery draws in this attempt")
     for key in sorted(draws):
@@ -381,8 +558,10 @@ def judge(jobs_file, artifacts_file, zips, run, attempt, sha, battery_result, ex
 
     same = {}
     for g in groups:
-        if approved_n[g] == 0:
-            problems.append(f"group {g}: no draw landed on an approved CPU, so the group was not checked")
+        if approved_n[g] < MIN_APPROVED:
+            coverage.append(f"group {g}: {approved_n[g]} approved-CPU draw(s), {MIN_APPROVED} needed ("
+                            + ("no draw landed on an approved CPU, so the group was not checked" if approved_n[g] == 0
+                               else "with one draw, 'identical outputs across draws' compares nothing") + ")")
         mine = approved_by_group[g]
         same[g] = "-" if not mine else "yes"
         for label, outputs in mine[1:]:
@@ -391,18 +570,36 @@ def judge(jobs_file, artifacts_file, zips, run, attempt, sha, battery_result, ex
                 problems.append(f"group {g}: outputs_sha256.txt of {label} differs from {mine[0][0]} in "
                                 + ", ".join(differing_files(mine[0][1], outputs)[:8]))
                 break
+    word = "FAIL" if problems else "COVERAGE" if coverage else "PASS"
     out = [f"## P2-08 trial verdict", "",
-           f"**{'PASS' if not problems else 'FAIL'}**: {sum(approved_n.values())} approved-CPU draw(s), "
-           f"{sum(r[4] == 'refused' for r in rows)} refused, {len(rows)} draw(s) in attempt {attempt}.", "",
+           f"**{word}**: {sum(approved_n.values())} approved-CPU draw(s), "
+           f"{sum(r[4] == 'refused' for r in rows)} refused, {len(rows)} draw(s) in attempt {attempt}.", ""]
+    if word == "COVERAGE":
+        out += ["COVERAGE is not a failure: no approved draw failed, but a group has fewer than "
+                f"{MIN_APPROVED} approved-CPU draws. Dispatch the trial again.", ""]
+    out += [
            "### Groups", "", "| Group | Parts | Approved | Passed | Identical outputs |", "|---|---|---|---|---|"]
     for g in groups:
         passed = len(approved_by_group[g])
         out.append(f"| {g} | {' '.join(expect['groups'][g])} | {approved_n[g]} | {passed} | {same[g]} |")
     out += ["", "### Draws", "", "| Group | OS | Draw | CPU | Result | Job |", "|---|---|---|---|---|---|"]
     out += [f"| {g} | {o} | {d} | {cpu} | {state} | {conclusion} |" for g, o, d, cpu, state, conclusion in rows]
+    seconds = collections.defaultdict(list)                        # part -> [(seconds, label)] over the approved draws that passed
+    for g in groups:
+        for (o, d, gg), parts in sorted(steps_of.items()):
+            if gg == g and any(label == f"{o} draw {d} group {g}" for label, _ in approved_by_group[g]):
+                for part, sec in parts.items():
+                    seconds[part].append((sec, f"{o} draw {d}"))
+    if seconds:
+        out += ["", "### Seconds per MATLAB step (wall time of the whole part, from the provider's step times; approved draws that passed)", "",
+                "| Part | Draws | Min s | Max s | Slowest draw |", "|---|---|---|---|---|"]
+        for part, vals in sorted(seconds.items(), key=lambda kv: -max(v[0] for v in kv[1])):
+            out.append(f"| {part} | {len(vals)} | {min(v[0] for v in vals)} | {max(v[0] for v in vals)} | {max(vals)[1]} |")
+    if coverage:
+        out += ["", "### COVERAGE (not a failure)", ""] + [f"- COVERAGE: {c}" for c in coverage]
     if problems:
         out += ["", "### Why it failed", ""] + [f"- {p}" for p in problems]
-    return problems, "\n".join(out) + "\n"
+    return problems, coverage, "\n".join(out) + "\n"
 
 
 def main(argv):
@@ -426,7 +623,7 @@ def main(argv):
             print("TRIAL_VERDICT_FAIL: run, attempt or sha malformed")
             return 1
         expect = json.loads(pathlib.Path(expect_file).read_text())
-        problems, text = judge(jobs_file, artifacts_file, zips, run, attempt, sha, result, expect)
+        problems, coverage, text = judge(jobs_file, artifacts_file, zips, run, attempt, sha, result, expect)
         print(text)
         summary = os.environ.get("GITHUB_STEP_SUMMARY")
         if summary:
@@ -434,8 +631,10 @@ def main(argv):
                 fh.write(text)
         for p in problems:
             print(f"::error title=P2-08 trial verdict::{p}")
-        print("TRIAL_VERDICT_PASS" if not problems else "TRIAL_VERDICT_FAIL")
-        return 1 if problems else 0
+        for c in coverage:
+            print(f"::error title=P2-08 trial COVERAGE::{c}")
+        print("TRIAL_VERDICT_FAIL" if problems else "TRIAL_VERDICT_COVERAGE" if coverage else "TRIAL_VERDICT_PASS")
+        return 1 if problems else 3 if coverage else 0
     args = argv[:]
     group = None
     if len(args) == 4 and args[2] == "--group":
@@ -451,7 +650,7 @@ def main(argv):
             print(f"TRIAL_CHECK_FAIL: {type(exc).__name__}: {exc}")
             return 1
         problems, rows = check(results, expect, group)
-        text = render_check(group, problems, rows)
+        text = render_check(group, problems, rows, seconds_lines(results, expect, group))
         sys.stdout.write(text)
         return 1 if problems else 0
     print(__doc__, file=sys.stderr)

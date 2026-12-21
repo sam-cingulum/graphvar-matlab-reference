@@ -9,8 +9,11 @@ name: "P2-08 TRIAL (tiny made-up kit) on genuine MATLAB, gated: run this before 
 # results/p208-trial), short step timeouts, six draws per OS (as many as the registered run: the gate refuses unapproved CPUs, and a group needs one approved draw), and a check per job
 # (tools/trial_check.py) in place of scoring. A draw whose CPU is refused ends as success with a refusal record and is not counted.
 # The trial passes or fails in the `verdict` job (tools/trial_check.py verdict), never by the colour of single draws: PASS only if every group of
-# parts has an approved draw, every approved draw's MATLAB steps and trial_check passed, and the approved draws of one group wrote identical
-# outputs_sha256.txt (a run-dependent field in a record shows as a difference).
+# parts has at least 2 approved draws, every approved draw's MATLAB steps and trial_check passed, and the approved draws of one group wrote
+# identical outputs_sha256.txt (a run-dependent field in a record shows as a difference). A group with fewer than 2 approved draws is a
+# COVERAGE shortfall (TRIAL_VERDICT_COVERAGE), reported apart from real failures: dispatch the trial again. Each draw's trial_check.txt and
+# the verdict summary list the seconds of every part (and the seconds and record sizes of the scale jobs, nperm 100 and 1000) so that the
+# run time of the registered run can be estimated.
 on: workflow_dispatch
 permissions:
   contents: read
@@ -29,7 +32,7 @@ jobs:
         draw: [1, 2, 3, 4, 5, 6]
         group: [a, b, c, d]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -186,9 +189,11 @@ jobs:
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-trial', 'results/p208-trial', 'hz', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      # np1k holds the two scale jobs (np-L-n1000, np-N-n1000), the registered run's own shape: this step's wall time is the estimate of the
+      # registered np1k step (its cap is 120 minutes); 60 minutes here, the job's 120 holds this step and the two big parts after it
       - name: "Trial p208, part np1k (permutation test, 1000 permutations)"
         if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'c' }}
-        timeout-minutes: 15
+        timeout-minutes: 60
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-trial', 'results/p208-trial', 'np1k', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
@@ -232,6 +237,16 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I tools/trial_check.py results/p208-trial cases/p208-trial/TRIAL_EXPECT.json --group "${{ matrix.group }}" | tee results/p208-trial/trial_check.txt
+      - name: Seconds and record sizes (the job summary; the same lines end trial_check.txt)
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### seconds, ${{ matrix.os }} draw ${{ matrix.draw }} group ${{ matrix.group }}"
+            echo '```'
+            sed -n '/^seconds (/,$p' results/p208-trial/trial_check.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload
         if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -253,8 +268,9 @@ jobs:
           if-no-files-found: error
   # The trial's verdict (tools/trial_check.py verdict, modelled on ref-g1-gated.yml's). It reads only draw-record archives fetched through this
   # repository's own run API, each checked against the provider's SHA-256 digest before any record is read. PASS only if every group of parts has
-  # an approved-CPU draw, every approved draw's job ended success with GRAPH_GATE_PASS and TRIAL_CHECK_PASS, and the approved draws of one group
-  # wrote identical outputs_sha256.txt. It runs even if draws failed, and it needs every draw.
+  # at least 2 approved-CPU draws, every approved draw's job ended success with GRAPH_GATE_PASS and TRIAL_CHECK_PASS, and the approved draws of
+  # one group wrote identical outputs_sha256.txt; fewer than 2 approved draws in a group is COVERAGE (exit 3), not a failure. It runs even if
+  # draws failed, and it needs every draw.
   verdict:
     needs: battery
     if: ${{ always() }}
@@ -278,7 +294,7 @@ jobs:
           v="$RUNNER_TEMP/verdict"
           mkdir -p "$v/zips"
           gh api --paginate "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
-            --jq '.jobs[] | {name, conclusion} | tojson' > "$v/jobs.jsonl"
+            --jq '.jobs[] | {name, conclusion, steps: [.steps[] | {name, started_at, completed_at}]} | tojson' > "$v/jobs.jsonl"
           gh api --paginate "repos/$REPO/actions/runs/$RUN/artifacts?per_page=100" --jq '.artifacts[] | tojson' > "$v/artifacts.jsonl"
           python3 -I tools/trial_check.py fetch-list "$v/artifacts.jsonl" "$RUN" "$ATTEMPT" > "$v/fetch.txt"
           while read -r id name; do
