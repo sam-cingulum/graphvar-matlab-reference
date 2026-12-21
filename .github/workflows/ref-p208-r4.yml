@@ -1,0 +1,108 @@
+name: "P2-08 RUN 4 battery (np4 npe4 sel4 hz4 env4: rule 1 fresh, the engine core, the arm-E selection, Modules bytes, B9), gated"
+# Question: design lead-inbox/P208-RUN4-DESIGN-2026-12-21.md (rulings R22 to R42): rule 1 inside the permutation stage on fresh inputs, the
+# engine permutation core's R11 content and doMInVIn 0, the arm-E group selection of spec P2-08 v0.4.3 section 9.1 (B4, B7, the refusal; the
+# clean-room drivers/p208r4/common/p208_select.m) with arm-G twins, the raw bytes of GraphVar's Modules text export, the B9 file names of
+# numeric labels, and the window file's controls. Kit: tools/gen_p208_r4.py. Driver: drivers/ref_p208_r4.m (helpers in drivers/p208 and
+# drivers/p208r4). Run 3's ref-p208.yml and drivers/ref_p208.m are not changed.
+# Dispatch ONCE (attempt 1), only after trial-p208-r4.yml has passed on byte-identical driver files; a defect gets a new run, never a re-run.
+# A draw whose CPU is refused by the gate stops with exit 86 and is not scored.
+on: workflow_dispatch
+permissions:
+  contents: read
+env:
+  MKL_CBWR: COMPATIBLE
+  MKL_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+jobs:
+  battery:
+    name: battery (${{ matrix.os }}, ${{ matrix.draw }}, ${{ matrix.group }})
+    # Each draw runs as two jobs, one per group of parts (R25: 2 groups x 2 OS x 10 draws = 40 jobs). Group a: env4 np4; b: npe4 sel4 hz4.
+    # The artifact is p208-r4-<os>-<draw>-<group> (the frozen scorer's p208-* glob, the group as the last field).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+        draw: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        group: [a, b]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Approved CPU only
+        run: mkdir -p results/p208-r4 && gate/cpu_guard.sh results/p208-r4/cpu.txt
+      - name: Generate synthetic inputs (the kit)
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          python3 -I tools/gen_p208_r4.py cases/p208-r4
+      - name: Record input hashes
+        run: |
+          set -euo pipefail
+          (cd cases/p208-r4 && find . -type f | LC_ALL=C sort | xargs sha256sum) | tee results/p208-r4/inputs_sha256.txt
+          sha256sum tools/gen_p208_r4.py tools/gen_p208.py tools/p208_make_logged.py drivers/ref_p208_r4.m | tee -a results/p208-r4/inputs_sha256.txt
+          find drivers/p208 drivers/p208r4 -type f | LC_ALL=C sort | xargs sha256sum | tee -a results/p208-r4/inputs_sha256.txt
+      - name: Fetch and verify GraphVar 2.03a from NITRC (never committed)
+        run: tools/fetch_graphvar.sh "$RUNNER_TEMP/gv"
+      - name: Fetch and verify BCT 2019-03-03 (never committed)
+        run: tools/fetch_bct.sh "$RUNNER_TEMP/bct"
+      - name: Generate the logged copy of modularity_und (run time only, never uploaded; its sha256 is recorded)
+        run: |
+          set -euo pipefail
+          python3 -I tools/p208_make_logged.py "$RUNNER_TEMP/bct/2019_03_03_BCT" "$RUNNER_TEMP/p208logged" results/p208-r4/logged_sha256.txt
+      # No MEX file is built or used: every part is plain MATLAB (as in ref-p208.yml).
+      - id: setup
+        name: Genuine MATLAB R2026b, gated (exact CPU, pinned binaries, ABI preflight, effective-MKL probe)
+        uses: ./gate/open
+        with:
+          products: Statistics_and_Machine_Learning_Toolbox
+          record: results/p208-r4/cpu.txt
+          out: results/p208-r4/gate
+      - name: "Battery p208-r4, part env4 (the window file's controls, load -mat and openfig routes (AS_READ))"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208_r4(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-r4', 'results/p208-r4', 'env4', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Battery p208-r4, part np4 (rule 1 in the permutation stage, fresh inputs, GC2 and GC3)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 90
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208_r4(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-r4', 'results/p208-r4', 'np4', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Battery p208-r4, part npe4 (the engine core: the R11 content, doZh 0, doMInVIn 0)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'b' }}
+        timeout-minutes: 45
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208_r4(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-r4', 'results/p208-r4', 'npe4', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Battery p208-r4, part sel4 (the arm-E selection (B4, B7, the refusal) and its arm-G twins)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'b' }}
+        timeout-minutes: 45
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208_r4(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-r4', 'results/p208-r4', 'sel4', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Battery p208-r4, part hz4 (Plot_HZ probe: the Modules export bytes and the B9 names)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'b' }}
+        timeout-minutes: 45
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208_r4(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-r4', 'results/p208-r4', 'hz4', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: Genuine MATLAB R2026b, gated (closing effective-MKL probe)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        uses: ./gate/close
+        with:
+          out: results/p208-r4/gate
+      - name: Hash outputs
+        if: ${{ always() && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          mkdir -p results/p208-r4/blobs
+          (cd results/p208-r4 && sha256sum p208_*.jsonl && find blobs -type f | LC_ALL=C sort | xargs -r cat | sha256sum | sed 's/-$/ blobs (concatenated, sorted by name)/') | tee results/p208-r4/outputs_sha256.txt
+      - name: Upload
+        if: ${{ always() && steps.setup.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: p208-r4-${{ matrix.os }}-${{ matrix.draw }}-${{ matrix.group }}
+          path: results/p208-r4

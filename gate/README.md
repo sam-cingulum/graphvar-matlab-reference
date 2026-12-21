@@ -243,6 +243,25 @@ or, before the dispatch, `git diff --stat <trial commit> <real commit> -- driver
    `TrialKitTest` and `TrialWorkflowShapeTest` (they pin the p208 files today).
 4. Dispatch the trial (it may be repeated), read the verdict, then run the lead's check above, then dispatch the real run.
 
+**The second lane: P2-08 run 4 (`trial-p208-r4.yml` before `ref-p208-r4.yml`).** Design `P208-RUN4-DESIGN-2026-12-21` with the lead's rulings
+R22 to R42. Driver `drivers/ref_p208_r4.m` (a copy of `ref_p208.m`, which stays byte-identical, with the run-4 changes), helpers in
+`drivers/p208` (shared, unchanged) and `drivers/p208r4` (`common/p208_select.m`, the clean-room arm-E selection; `wrapE`; `wrapsel`).
+Real kit `tools/gen_p208_r4.py` (`cases/p208-r4`, artifacts `p208-r4-<os>-<draw>-<group>`, 2 groups x 2 OS x 10 draws); trial kit
+`tools/gen_p208_r4_trial.py` (`cases/p208-r4-trial`, 2 x 2 x 6) with `TRIAL_EXPECT_R4.json`. What differs from the P2-08 lane above:
+- `TRIAL_EXPECT_R4.json` has `battery: p208-r4`. `trial_check.py` takes the battery from it: the step names are `Trial p208-r4, part ...`
+  and the draw records `trial-draw-p208-r4-<os>-<draw>-<group>-a<attempt>`; the verdict job calls `fetch-list ... p208-r4` (R38). A
+  `TRIAL_EXPECT.json` without `battery` (the P2-08 lane) is read exactly as before.
+- A record marked `as_read` (the `env4` window dump) may carry `load_error` and `openfig_error`: they are listed under `AS_READ` in
+  `trial_check.txt`, not counted as faults. The driver records a saved file whose name does not end in `.mat` as its raw bytes (`raw_n`,
+  `raw_hex`), so the ruling-7 `nested` entries are gone; a `raw_error` is a fault.
+- The verdict's seconds table times each part only from its own group's approved draws that passed, and lists every part, with `0` draws
+  and no min or max when it has none (R27).
+- R32: between the first trial and the real run only `TRIAL_EXPECT_R4.json` and the trial generator's `EXPECT_ERROR_R4` table that writes it
+  may change. The driver check above applies with `drivers/ref_p208_r4.m drivers/p208 drivers/p208r4 tools/p208_make_logged.py`.
+- `gate/tests/test_gate.py`: `P208R4FrozenAndDriverTest` (run 3's 39 files byte-identical to 14ae996, `p208_select.m` sha256 e9ace068...,
+  every unchanged driver function byte-identical, the arm-E hook's order, labels and catch), `P208R4KitTest`, `P208R4WorkflowShapeTest`,
+  `TrialCheckR4Test`, `TrialVerdictR4Test`. A trial generator's name may hold `_` (`gen_p208_r4_trial`).
+
 ## Self-test
 
 `.github/workflows/gate-selftest.yml` runs `python3 -I gate/tests/test_gate.py` on every pull request, with no MATLAB.
