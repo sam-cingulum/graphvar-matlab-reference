@@ -64,7 +64,46 @@ used = {}                          # set name -> the letter its stream took
 # ------------------------------------------------------------------------------------------------ the outcome table (the only part that may change)
 # case -> {'identifier': ..., 'top': ...}: the record carries exactly this error; case -> None: the record carries no error (known, exact).
 # A case that is not here has no error, except the any_error cases (see any_error_cases), whose outcome trial 1 will show.
-EXPECT_ERROR_RUN6 = {}
+# Trial 1 (run 51000666066, on 6483fffe): the same outcome in every approved draw (7 of group a, 5 of group b).
+RB_X = {'identifier': 'MATLAB:randperm:inputKTooLarge', 'top': 'randmio_und_signed:54'}
+EXPECT_ERROR_RUN6 = {
+    ID + 'rb-x2-E': RB_X,
+    ID + 'rb-x2-G': RB_X,
+    ID + 'rb-x3-E': RB_X,
+    ID + 'rb-x3-G': RB_X,
+    ID + 'th-empty-G': {'identifier': 'MATLAB:UndefinedFunction', 'top': 'GroupCommunity:370'},
+    ID + 'rc-gc1-L-G': {'identifier': 'stats:dummyvar:InputSizeMismatch', 'top': 'dummyvar:41'},
+    ID + 'rc-gc2-L-G': None,
+    ID + 'rc-gc2-L-G-hz': {'identifier': 'MATLAB:subsassigndimmismatch', 'top': 'GraphVar_GroupCommunity_Plot_HZ:63'},
+    ID + 'rc-gc3-cnt-L-G-hz': {'identifier': 'MATLAB:badsubscript', 'top': 'GraphVar_GroupCommunity_Plot_HZ:230'},
+    ID + 'rc-gc3-mask-hz-L-G-hz': None,
+    # GraphVar returns before it assigns its outputs; MATLAB reports that at the caller's line (as run 5's rz-b1 records at p208_call)
+    ID + 'pv-miss-L-G': {'identifier': 'MATLAB:unassignedOutputs', 'top': 'call_group:469'},
+    ID + 'pv-size-L-G': None,
+    ID + 'sh-emptytxt-L-G': None,
+    ID + 'sh-emptynum-L-G': None,
+    ID + 'sh-longid-L-G': None,
+    ID + 'sh-tworows-L-G': None,
+    ID + 'sh-numid-L-G': None,
+    ID + 'sh-mixid-L-G': {'identifier': 'MATLAB:badsubscript', 'top': 'GroupCommunity:337'},
+    ID + 'sh-field-L-G': None,
+    ID + 'md-n10a-L-hz': None,
+    ID + 'md-n10b-L-hz': None,
+    ID + 'md-many-L-hz': None,
+    ID + 'md-one-L-hz': None,
+    ID + 'md-one-N-hz': None,
+    ID + 'md-thr-p-L-hz': None,
+    ID + 'md-thr-p2-L-hz': None,
+    ID + 'md-thr-a-N-hz': None,
+    ID + 'md-gc2-thr-L-hz': None,
+    ID + 'md-gc2-thr2-L-hz': {'identifier': 'MATLAB:load:couldNotReadFile', 'top': 'GroupCommunity_nonpar_Q:7'},
+    ID + 'md-x-gc1-L-hz': None,
+    ID + 'md-x-gc1-N-hz': None,
+    ID + 'md-x-pairs-L-hz': None,
+    ID + 'md-x-few-L-hz': None,
+    ID + 'md-x-few-N-hz': None,
+    ID + 'md-gc3-few-L-hz': None,
+}
 # jobs that end without an error and without success (res 0), so that the driver writes no record after the job's own
 EXPECT_STOP_RUN6 = set()
 # case -> [{'field': 'files_group', 'name': ..., 'identifier': ...}]: saved files of the record that MATLAB cannot load back (trial_check `nested`)
