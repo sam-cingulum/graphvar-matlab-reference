@@ -1,0 +1,84 @@
+name: "P2-08 RUN 7 battery (md6: the display step's Modules text and affiliation file, on new inputs), gated"
+# Question: the design of run 7 with rulings 131 and later: the display step after a group job, on block graphs of other shapes
+# and sizes than run 6's, with thresholds, two groups and region names.
+# Kit: tools/gen_p208_run7.py. Driver: drivers/ref_p208_run6.m, run 6's, unchanged, with its helpers (drivers/p208, drivers/p208r4,
+# drivers/p208run5 and drivers/p208run6). So the kit files (p208_run6_in.json, p208_run6_in.bin), the part (md6) and the record file
+# (p208_md6.jsonl) keep run 6's names; the folders and the artifacts are run 7's. The files of runs 3 to 6 are not changed.
+# Dispatch ONCE (attempt 1), only after trial-p208-run7.yml has passed on byte-identical driver files; a defect gets a new run, never a re-run.
+# A draw whose CPU is refused by the gate stops with exit 86 and is not scored.
+on: workflow_dispatch
+permissions:
+  contents: read
+env:
+  MKL_CBWR: COMPATIBLE
+  MKL_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+jobs:
+  battery:
+    name: battery (${{ matrix.os }}, ${{ matrix.draw }}, ${{ matrix.group }})
+    # One group of parts, a, with the one part md6: 2 OS x 15 draws = 30 jobs.
+    # The artifact is p208-run7-<os>-<draw>-<group> (the group is the last field).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+        draw: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        group: [a]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Approved CPU only
+        run: mkdir -p results/p208-run7 && gate/cpu_guard.sh results/p208-run7/cpu.txt
+      - name: Generate synthetic inputs (the kit)
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          python3 -I tools/gen_p208_run7.py cases/p208-run7
+      - name: Record input hashes
+        run: |
+          set -euo pipefail
+          (cd cases/p208-run7 && find . -type f | LC_ALL=C sort | xargs sha256sum) | tee results/p208-run7/inputs_sha256.txt
+          sha256sum tools/gen_p208_run7.py tools/gen_p208_run6.py tools/gen_p208.py tools/p208_make_logged.py drivers/ref_p208_run6.m | tee -a results/p208-run7/inputs_sha256.txt
+          find drivers/p208 drivers/p208r4 drivers/p208run5 drivers/p208run6 -type f | LC_ALL=C sort | xargs sha256sum | tee -a results/p208-run7/inputs_sha256.txt
+      - name: Fetch and verify GraphVar 2.03a from NITRC (never committed)
+        run: tools/fetch_graphvar.sh "$RUNNER_TEMP/gv"
+      - name: Fetch and verify BCT 2019-03-03 (never committed)
+        run: tools/fetch_bct.sh "$RUNNER_TEMP/bct"
+      - name: Generate the logged copy of modularity_und (run time only, never uploaded; its sha256 is recorded)
+        run: |
+          set -euo pipefail
+          python3 -I tools/p208_make_logged.py "$RUNNER_TEMP/bct/2019_03_03_BCT" "$RUNNER_TEMP/p208logged" results/p208-run7/logged_sha256.txt
+      # No MEX file is built or used: every part is plain MATLAB (as in ref-p208-r4.yml).
+      - id: setup
+        name: Genuine MATLAB R2026b, gated (exact CPU, pinned binaries, ABI preflight, effective-MKL probe)
+        uses: ./gate/open
+        with:
+          products: Statistics_and_Machine_Learning_Toolbox
+          record: results/p208-run7/cpu.txt
+          out: results/p208-run7/gate
+      - name: "Battery p208-run7, part md6 (the display step: the Modules text and the affiliation file)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208_run6(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-run7', 'results/p208-run7', 'md6', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: Genuine MATLAB R2026b, gated (closing effective-MKL probe)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        uses: ./gate/close
+        with:
+          out: results/p208-run7/gate
+      - name: Hash outputs
+        if: ${{ always() && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          mkdir -p results/p208-run7/blobs
+          (cd results/p208-run7 && sha256sum p208_*.jsonl && find blobs -type f | LC_ALL=C sort | xargs -r cat | sha256sum | sed 's/-$/ blobs (concatenated, sorted by name)/') | tee results/p208-run7/outputs_sha256.txt
+      - name: Upload
+        if: ${{ always() && steps.setup.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: p208-run7-${{ matrix.os }}-${{ matrix.draw }}-${{ matrix.group }}
+          path: results/p208-run7

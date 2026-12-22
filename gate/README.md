@@ -316,6 +316,26 @@ run-5 lane:
   `P208Run6KitTest` (the pinned real kit, the pinned first expectation, a trial twin for every real job, no shared input), `TrialCheckRun6Test`,
   `TrialVerdictRun6Test`, `P208Run6WorkflowShapeTest`.
 
+**The fifth lane: P2-08 run 7 (`trial-p208-run7.yml` before `ref-p208-run7.yml`).** The run-7 design with the lead's rulings 131 to 138. **Run 7
+has no driver of its own: it runs `drivers/ref_p208_run6.m` and its helpers unchanged**, on a new kit and only on part `md6` (the display step). So
+the kit files (`p208_run6_in.json`, `p208_run6_in.bin`) and the record file (`p208_md6.jsonl`) keep run 6's names; the folders, the artifacts and
+the battery are run 7's. Real kit `tools/gen_p208_run7.py` (`cases/p208-run7`, artifacts `p208-run7-<os>-<draw>-a`, 2 OS x 15 draws, one group of
+parts, a: `md6`); trial kit `tools/gen_p208_run7_trial.py` (`cases/p208-run7-trial`, 2 x 6) with `TRIAL_EXPECT_RUN7.json` (battery `p208-run7`).
+What differs from the run-6 lane:
+- **One part, one group, one MATLAB step** (20 minutes at most; the real job is limited to 60 minutes). There are no direct calls.
+- **Every job of the real kit has one trial job with the same fields**, in the same order. The generator of the trial kit imports
+  `tools/gen_p208_run7.py`, which checks `tools/gen_p208_run6.py` and, through it, `tools/gen_p208.py` by sha256 before it uses them.
+- **`any_error`** is on every display step (`-hz` record) of the first table, and on nothing else: an error in a job's own record fails the trial.
+  `harness_code` is run 6's.
+- **After trial 1 the outcome table takes the exact outcomes** (`EXPECT_ERROR_RUN7`, `EXPECT_STOP_RUN7`, `EXPECT_NESTED_RUN7`, as run 6's three). **The
+  trial that clears the real run has no `any_error` left**: its verdict summary must read `ANY_ERROR_SPECS 0`.
+- Between the first trial and the real run only the outcome table (and so `TRIAL_EXPECT_RUN7.json`) may change, on the branch `p208-run7-trial`, never
+  on main. The driver check above applies with run 6's list of files. Compare `tools/gen_p208_run7.py`, `tools/gen_p208_run6.py`,
+  `tools/gen_p208.py` and `ref-p208-run7.yml` with `git diff` between the two commits.
+- `gate/tests/test_gate.py`: `P208Run7FrozenTest` (run 6's lane by sha256, the pinned generator), `P208Run7KitTest` (the pinned real kit, the pinned
+  first expectation, a trial twin for every real job, no shared input), `TrialCheckRun7Test`, `TrialVerdictRun7Test`, `P208Run7WorkflowShapeTest`
+  (the one driver call is run 6's on run 7's folders).
+
 ## Self-test
 
 `.github/workflows/gate-selftest.yml` runs `python3 -I gate/tests/test_gate.py` on every pull request, with no MATLAB.
