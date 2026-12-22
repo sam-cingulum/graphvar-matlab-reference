@@ -12,8 +12,8 @@ sys.path.insert(0, str(HERE))
 import check_g4_firstblind as C  # noqa: E402
 
 ROOT = HERE.parent
-FLOW, LIMITS = f".github/workflows/{C.NAME}", "firstblind/g4/LIMITS.tsv"
-FILES = {n: (ROOT / n).read_text(encoding="utf-8") for n in (FLOW, f".github/workflows/{C.MODEL}", LIMITS, "firstblind/g4/words.py")}
+FLOW, LIMITS, TIMES = f".github/workflows/{C.NAME}", "firstblind/g4/LIMITS.tsv", "firstblind/g4/SMOKE_TIMES.tsv"
+FILES = {n: (ROOT / n).read_text(encoding="utf-8") for n in (FLOW, f".github/workflows/{C.MODEL}", LIMITS, TIMES, "firstblind/g4/words.py")}
 LOG = C.LOG
 
 # (rule, a text of the workflow, the text in its place, how often the text stands there)
@@ -75,7 +75,10 @@ TABLE = [
     ("limits", "1M\tbare\t5\t", "1M\tbare\t15\t", 1),                          # both runs come to 355 minutes
     ("limits", "1M\ttext\t5\t", "1M\ttext\tPENDING\t", 1),
     ("limits", "1R\tfew\t5\t", "1R\tfew2\t5\t", 1),
-    ("limits", "1R\tfew\t5\tPENDING\t", "1R\tfew\t5\t10\t", 1),                # some holdout limits, but not all
+    ("limits", "1M\ttext\t5\t3\t", "1M\ttext\t5\tPENDING\t", 1),              # some holdout limits, but not all
+    ("limits", "1M\ttext\t5\t3\t", "1M\ttext\t5\t2\t", 1),                    # below the least limit
+    ("limits", "1M\tn379-ma\t20\t21\t", "1M\tn379-ma\t20\t20\t", 1),          # below twice the slowest smoke time
+    ("limits", "1R\tn379-nd\t50\t45\t", "1R\tn379-nd\t50\t44\t", 1),
 ]
 
 

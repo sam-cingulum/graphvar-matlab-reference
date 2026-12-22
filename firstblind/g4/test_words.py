@@ -4,6 +4,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import math
 import os
 import pathlib
 import subprocess
@@ -126,7 +127,23 @@ class Limits(Base):
         self.refused("n379-nr: 5 minutes are less than twice 150.1 s", words.checked_limits, "holdout", "1R", table)
         self.file("SMOKE_TIMES.tsv", times("20").replace("1R\tfew\t20\n", ""))
         self.refused("few has no smoke time", words.checked_limits, "holdout", "1R", table)
-        self.assertEqual(len(words.holdout_problems({"few": 4}, "1R", {("1R", "few"): 1.0})), 1)
+        self.assertEqual(words.holdout_problems({"few": 3}, "1R", {("1R", "few"): 1.0}), [])
+        self.assertEqual(words.holdout_problems({"few": 2}, "1R", {("1R", "few"): 1.0}),
+                         ["few: 2 minutes are less than twice 1.0 s, or less than 3 minutes"])
+
+    def test_the_committed_holdout_limits_are_the_rule(self):
+        """Twice the slowest smoke time in whole minutes, at least 5; at least 3 only in a lane that doesn't fit with 5. A lane is filled in
+        whole, with its times, or it is PENDING and has none."""
+        table = words.read_limits(HERE / "LIMITS.tsv")
+        filled = [lane for lane in words.LANES if any(v["holdout"] is not None for v in table[lane].values())]
+        file = HERE / "SMOKE_TIMES.tsv"
+        times = words.read_times(file) if file.is_file() else {}
+        self.assertEqual(list(times), [(lane, s) for lane, s in STEPS if lane in filled])
+        for lane in filled:
+            with self.subTest(lane):
+                rule = lambda least: {s: max(least, math.ceil(2 * times[lane, s] / 60)) for s in table[lane]}
+                want = rule(5) if words.total(rule(5)) < words.JOB_MINUTES else rule(3)
+                self.assertEqual(words.checked_limits("holdout", lane, HERE / "LIMITS.tsv"), want)
 
     def test_the_plan(self):
         got = dict(x.split("=", 1) for x in words.plan("smoke", "1R", self.file("SMOKE", kit_text()), self.file("L", limits_text())))
