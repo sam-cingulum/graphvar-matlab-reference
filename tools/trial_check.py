@@ -40,6 +40,18 @@ usage:
       and there only if it is not the harness's own. No value is looked at. The verdict asks for the files in TRIAL_EXPECT's `record_files`
       in outputs_sha256.txt, and for the late groups' record files in outputs_sha256_p213-b-trial.txt: the second folder's outputs_sha256.txt with
       the folder's name in every line. Both are compared between the draws; a draw without the second one fails.
+  trial_check.py RESULTS_DIR TRIAL_EXPECT_P207D.json --group a
+      The P2-07d trial (battery p207d): RESULTS_DIR holds outputs/ and provenance/ of drivers/ref_p207d.m. Exit 0 only if
+        - every case of the trial kit has exactly one record, in its part's p207d_<part>.jsonl, without the field failed, and there is no other,
+        - its outputs and texts have the names in TRIAL_EXPECT, and V_re with V_im in the place of V; any other name is refused, also
+          R_re, WR_re or Z_re. tools/test_trial_p207d.py holds those names to STAGES, DIAGNOSIS and TEXTS of tools/check_p207d_static.py,
+        - an output or a text is there exactly when the record's own texts, or a routine's info, say that the driver came to it. TRIAL_EXPECT names
+          that condition; what is not there because of it is printed under MAY_BE_MISSING and is no fault,
+        - every array has the size that its case needs, as hex words up to 4,096 words and as a whole blob file above,
+        - the probe's MEX was there: every record whose matrix is finite holds the probe's stages. A draw without the MEX fails,
+        - outputs/ holds the seven record files and the blobs that the records name, nothing else, and provenance/outputs_sha256.txt lists each once
+          with its digest; provenance/started.tsv and timing.tsv name every case once, in the kit's order.
+      Values are read for two things only: whether an info is 0, and whether P and M are finite.
   trial_check.py overlap TRIAL_KIT_DIR REAL_KIT_DIR [REAL_KIT_DIR ...]
       The rule for every trial kit: no input of any kind is shared with a registered run's kit. Reads every kit file pair (X.json with X.bin
       beside it, the format of tools/gen_p208.py) in each folder and lists what the trial kit shares with the real ones: matrices, set names,
@@ -77,6 +89,7 @@ usage:
 """
 import collections
 import datetime
+import hashlib
 import importlib.util
 import json
 import math
@@ -637,6 +650,187 @@ def check_p213(first, late, expect):
     return problems, rows
 
 
+# ------------------------------------------------------------------------------------------------ the P2-07d trial (battery p207d)
+P207D_NOT_FINITE = "not called: fewer than two rows, or an entry that is not finite"                                  # the driver's own texts
+P207D_NO_MEX = "not called: the MEX is not there"
+P207D_PROBED = {"graphs": {"probe_eig": "P", "probe_inv": "M"}, "mats": {}}      # the output whose words the probe got (transposed for P)
+
+
+def p207d_ok(text):
+    return isinstance(text, dict) and text.get("err", "") is None
+
+
+def p207d_due(need, outputs, texts):
+    """does the record itself say that the driver came to this output or text"""
+    word, _, name = need.partition(":")
+    if word == "always":
+        return True
+    if word == "text":
+        return p207d_ok(texts.get(name))
+    if word == "probe":
+        return texts.get(name) == ""
+    if word == "zero":
+        return isinstance(outputs.get(name), dict) and outputs[name].get("hex") == ["0" * 16]
+    if word == "chosen":                                             # one eigenvalue nearest to 1, within the limit: then v is there
+        return p207d_ok(texts.get("step_eig")) and "v" in outputs
+    raise ValueError(f"TRIAL_EXPECT: unknown condition {need!r}")
+
+
+def p207d_array(folder, case, name, v, size, named):
+    """what is wrong with one array, or None"""
+    if not isinstance(v, dict) or set(v) not in ({"size", "hex"}, {"size", "blob"}):
+        return f"{name}: not a size with hex words or a blob"
+    if "blob" in v:
+        named.append(v["blob"])
+    if v["size"] != size:
+        return f"{name}: size {v['size']}, not {size}"
+    count, want = math.prod(size), f"{case}__{name}.bin"
+    if ("blob" in v) != (count > 4096):
+        return f"{name}: {count} words kept in the wrong form"
+    if "hex" in v:
+        good = isinstance(v["hex"], list) and len(v["hex"]) == count and all(isinstance(h, str) and re.fullmatch("[0-9a-f]{16}", h) for h in v["hex"])
+        return None if good else f"{name}: its hex words do not fit size {size}"
+    if v["blob"] != want:
+        return f"{name}: blob {v['blob']!r}, not {want}"
+    path = folder / "blobs" / want
+    if not path.is_file():
+        return f"{name}: blobs/{want} is missing"
+    return None if path.stat().st_size == 8 * count else f"{name}: blobs/{want} holds {path.stat().st_size} bytes, not {8 * count}"
+
+
+def p207d_finite(folder, v):
+    """no word of a checked array has all bits of the exponent set"""
+    data = (folder / "blobs" / v["blob"]).read_bytes() if "blob" in v else bytes.fromhex("".join(v["hex"]))
+    return not any(a & 0x7f == 0x7f and b >= 0xf0 for a, b in zip(data[0::8], data[1::8]))
+
+
+def p207d_record(folder, part, case, spec, r, expect, named):
+    """(problems, what may be missing and is, errors, 1 if the MEX was not there) of one record"""
+    if "failed" in r:
+        return [f"filed as failed: {str(r['failed'])[:200]}"], [], 0, 0
+    if set(r) != {"case", "part", "n", "outputs", "texts"} or not isinstance(r["outputs"], dict) or not isinstance(r["texts"], dict):
+        return [f"not the fields of a record: {sorted(r)}"], [], 0, 0
+    kind, n, outputs, texts, out, gone = spec["kind"], spec["n"], r["outputs"], r["texts"], [], []
+    if r["part"] != part or r["n"] != n:
+        out.append(f"part {r['part']!r} and n {r['n']!r}, not {part!r} and {n}")
+    table = dict(expect["outputs"][kind])
+    if "V" in table and "V" not in outputs and {"V_re", "V_im"} & set(outputs):
+        v = table.pop("V")                                           # the one output that MATLAB may return as complex
+        table.update(V_re=v, V_im=v)
+    split = set()
+    for name in sorted(set(outputs) - set(table)):
+        base = name[:-3] if name.endswith(("_re", "_im")) else None
+        if base in table:
+            split.add(base)
+        out.append(f"output {name}: " + ("filed as complex, and only V may be" if base in table else "not a name of this battery"))
+        if isinstance(outputs[name], dict) and "blob" in outputs[name]:
+            named.append(outputs[name]["blob"])
+    good = set()
+    for name, (rows, columns, need) in table.items():
+        due = p207d_due(need, outputs, texts)
+        if name not in outputs:
+            if due and name not in split:
+                out.append(f"output {name} is missing")
+            elif not due:
+                gone.append(name)
+            continue
+        bad = p207d_array(folder, case, name, outputs[name], [{"n": n, "n-1": n - 1}.get(x, x) for x in (rows, columns)], named)
+        if bad:
+            out.append(bad)
+        elif not due:
+            out.append(f"output {name} is there, but the record says that the driver did not come to it ({need})")
+        else:
+            good.add(name)
+    errors = 0
+    for name in sorted(set(texts) - set(expect["texts"][kind])):
+        out.append(f"text {name}: not a name of this battery")
+    probes = []
+    for name, need in expect["texts"][kind].items():
+        due = p207d_due(need, outputs, texts)
+        if name not in texts:
+            if due:
+                out.append(f"text {name} is missing")
+            else:
+                gone.append(f"text {name}")
+            continue
+        t = texts[name]
+        if not due:
+            out.append(f"text {name} is there, but the record says that the driver did not come to it ({need})")
+        elif name.startswith("probe_"):
+            probes.append(name)
+        elif not isinstance(t, dict) or set(t) != {"out", "warn_id", "err"} or not (
+                t["err"] is None or isinstance(t["err"], dict) and set(t["err"]) == {"id", "msg"}):
+            out.append(f"text {name}: not out, warn_id and err")
+        elif t["err"] is not None:
+            errors += 1
+            gone.append(f"error in {name}: {t['err']['id']}")
+            if str(t["err"]["id"]).startswith(("ref_p207d:", "MATLAB:UndefinedFunction")):
+                out.append(f"text {name}: an error of the harness, not a result: {t['err']['id']}")
+    no_mex = 0
+    for name in probes:
+        if texts[name] == P207D_NO_MEX:
+            no_mex = 1
+        elif texts[name] == P207D_NOT_FINITE:
+            source = P207D_PROBED[kind].get(name)
+            if spec["finite"] if source is None else source in good and n >= 2 and p207d_finite(folder, outputs[source]):
+                out.append(f"text {name}: the probe was not called, but its matrix is finite")
+        elif texts[name] != "":
+            out.append(f"text {name}: the probe ended with {str(texts[name])[:200]!r}")
+    return out, gone, errors, no_mex
+
+
+def check_p207d(results, expect, group=None):
+    """(problems, rows, lines to print) of one P2-07d trial job"""
+    outputs, prov = pathlib.Path(results) / "outputs", pathlib.Path(results) / "provenance"
+    problems, rows, missing, named, no_mex = [], [], [], [], []
+    parts = expect["groups"][group] if group else list(expect["parts"])
+    for part in parts:
+        specs = expect["parts"][part]
+        records, bad = read_part(outputs / f"p207d_{part}.jsonl")
+        records, mine, errors = records or {}, list(bad), 0
+        for case in records:
+            if case not in specs:
+                mine.append(f"{case}: a record that is not expected in this part")
+        for case, spec in specs.items():
+            if case not in records:
+                mine.append(f"{case}: no record")
+                continue
+            out, gone, wrong, absent = p207d_record(outputs, part, case, spec, records[case], expect, named)
+            mine += [f"{case}: {w}" for w in out]
+            errors += wrong
+            missing += [f"- {part}: {case}: " + ", ".join(gone)] if gone else []
+            no_mex += [case] if absent else []
+        rows.append((part, len(specs), len(set(records) & set(specs)), errors, len(mine)))
+        problems += [f"{part}: {w}" for w in mine]
+    if no_mex:
+        problems.append(f"the probe's MEX was not there in {len(no_mex)} record(s): this draw has no diagnosis, and the real run needs it")
+    files = {p.relative_to(outputs).as_posix(): p for p in outputs.rglob("*") if not p.is_dir()} if outputs.is_dir() else {}
+    for name in sorted(set(files) - {f"p207d_{p}.jsonl" for p in parts} - {f"blobs/{b}" for b in named}):
+        problems.append(f"outputs/{name}: no record names this file")
+    try:
+        lines = (prov / "outputs_sha256.txt").read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        lines = []
+    listed = [(line[66:], line[:64]) for line in lines]
+    if sorted(name for name, _ in listed) != sorted(files):
+        problems.append("outputs_sha256.txt does not list every file of outputs/ once: "
+                        + ", ".join(sorted({name for name, _ in listed} ^ set(files))[:8]))
+    for name, digest in listed:
+        if name in files and hashlib.sha256(files[name].read_bytes()).hexdigest() != digest:
+            problems.append(f"outputs/{name}: not the bytes that outputs_sha256.txt lists")
+    want = [[part, case, str(spec["n"])] for part in parts for case, spec in expect["parts"][part].items()]
+    for name, columns in (("started.tsv", 3), ("timing.tsv", 4)):
+        try:
+            have = [line.split("\t") for line in (prov / name).read_text(encoding="utf-8").splitlines()]
+        except (OSError, UnicodeDecodeError):
+            have = []
+        if [line[:3] for line in have] != want or any(len(line) != columns for line in have):
+            problems.append(f"{name} does not name every case once, in the kit's order")
+        elif columns == 4 and not all(re.fullmatch(r"[0-9]+\.[0-9]{3}", line[3]) for line in have):
+            problems.append(f"{name} has a time that is not a number of seconds")
+    return problems, rows, ["", f"MAY_BE_MISSING ({len(missing)} record(s) in which MATLAB's result decided what is there; no fault)"] + missing
+
+
 # ------------------------------------------------------------------------------------------------ the kit rule: nothing shared with a real kit
 OVERLAP_KINDS = ("matrices", "set names", "job ids", "cmp ids", "rs ids", "cmp pairs", "partitions", "rs (c, seed)", "seeds", "job seed J")
 
@@ -1013,6 +1207,10 @@ def main(argv):
         except (OSError, ValueError, KeyError) as exc:
             print(f"TRIAL_CHECK_FAIL: {type(exc).__name__}: {exc}")
             return 1
+        if battery_of(expect) == "p207d":
+            problems, rows, lines = check_p207d(results, expect, group)
+            sys.stdout.write(render_check(group, problems, rows, lines))
+            return 1 if problems else 0
         noted, lines = [], []
         problems, rows = check(results, expect, group, noted, lines)
         as_read = ["", f"AS_READ ({len(noted)}: recorded as MATLAB wrote it, allowed in a record TRIAL_EXPECT marks as_read, not a fault)"] \

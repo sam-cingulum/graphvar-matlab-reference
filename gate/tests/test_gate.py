@@ -53,7 +53,7 @@ WRAPPERS = {"libmwblas.so": ["dgemm_", "ddot_"], "libmwlapack.so": ["dgeqrf_", "
 # Workflows that future runs use: they must call gate/open and gate/close.
 GATED = {"ref-g1-gated.yml", "probe-p213-n4.yml", "ref-g1-paired.yml", "ref-phase1-gated.yml", "ref-p103-gated.yml", "ref-nm.yml", "ref-nm2.yml", "ref-nm3.yml", "ref-nm4.yml", "ref-nm5.yml", "ref-nm6.yml", "ref-nm6b.yml", "ref-nm6c.yml",
          "ref-nm-rank.yml", "ref-p2.yml", "ref-p2b.yml", "ref-p2c.yml", "ref-p2d.yml", "ref-g2-timing.yml",
-         "ref-g2-firstblind.yml", "ref-g3-timing.yml", "ref-g3-firstblind.yml", "ref-p207a.yml", "ref-p207b.yml", "ref-p207c.yml", "ref-p207e.yml", "ref-p209.yml", "ref-p210.yml", "ref-p210b.yml", "ref-negzero.yml", "ref-negzero2.yml", "ref-negzero3.yml", "ref-p208.yml", "ref-p208-r4.yml", "ref-p208-run5.yml", "ref-p208-run6.yml", "ref-p208-run7.yml", "ref-g4body.yml", "ref-p213.yml"}
+         "ref-g2-firstblind.yml", "ref-g3-timing.yml", "ref-g3-firstblind.yml", "ref-p207a.yml", "ref-p207b.yml", "ref-p207c.yml", "ref-p207e.yml", "ref-p209.yml", "ref-p210.yml", "ref-p210b.yml", "ref-negzero.yml", "ref-negzero2.yml", "ref-negzero3.yml", "ref-p208.yml", "ref-p208-r4.yml", "ref-p208-run5.yml", "ref-p208-run6.yml", "ref-p208-run7.yml", "ref-g4body.yml", "ref-p213.yml", "ref-p207d.yml"}
 # Jobs inside gated workflows that are deliberately not on R2026b (evidence on old releases, no CPU gate).
 UNGATED_JOBS = {("ref-nm2.yml", "old")}
 # Jobs that never run MATLAB (no gate of their own): verdict jobs judge the run from the gated draws' records, and
@@ -62,6 +62,7 @@ VERDICT_JOBS = {("ref-g1-gated.yml", "verdict"), ("ref-g1-paired.yml", "verdict"
                 ("trial-p208.yml", "verdict"), ("trial-p208-r4.yml", "verdict"), ("trial-p208-run5.yml", "verdict"),
                 ("trial-p208-run6.yml", "verdict"), ("trial-p208-run7.yml", "verdict"),
                 ("trial-g4body.yml", "verdict"), ("trial-p213.yml", "verdict"),
+                ("trial-p207d.yml", "verdict"),
                 ("ref-g2-firstblind.yml", "verdict"), ("ref-g2-firstblind.yml", "plan"),
                 ("ref-g3-timing.yml", "verdict"), ("ref-g3-firstblind.yml", "verdict"), ("ref-g3-firstblind.yml", "plan")}
 # Byte-identical to harness main fa2b8471 (28 Nov 2026): these back recorded runs (G1 is scored) and stay as
@@ -84,11 +85,13 @@ HISTORICAL_TOOLS = {"tools/cpu_gate.sh": "53b27ad940328c832350d8192fce3afe33e366
 SELFTEST = {"gate-selftest.yml"}
 # Trial lanes (gate/README.md, "Trial runs"): a copy of a battery's workflow on a tiny made-up kit, run before the battery's one registered run.
 # They get every gated-file check GATED gets, and they never touch a registered kit or result (WorkflowTest.test_trial_workflows_...).
-TRIAL = {"trial-p208.yml", "trial-p208-r4.yml", "trial-p208-run5.yml", "trial-p208-run6.yml", "trial-p208-run7.yml", "trial-g4body.yml", "trial-p213.yml"}
+TRIAL = {"trial-p208.yml", "trial-p208-r4.yml", "trial-p208-run5.yml", "trial-p208-run6.yml", "trial-p208-run7.yml", "trial-g4body.yml", "trial-p213.yml", "trial-p207d.yml"}
 # The only MATLAB steps that may stand after gate/close, by workflow and exact step name (P2-13 battery): recorded, never scored, and uploaded
 # apart from the results that the gate covers. late_step_problems() says what they must be; every other workflow has none.
 LATE_STEPS = {name: tuple(f"{word} p213, part {part} (recorded after the gate, may fail)" for part in ("overflow", "unread", "side"))
               for name, word in (("ref-p213.yml", "Battery"), ("trial-p213.yml", "Trial"))}
+# The P2-07d workflows keep the CPU record and the gate's folder in provenance/ below the results folder, beside outputs/, and upload the whole folder.
+PROVENANCE = {"ref-p207d.yml", "trial-p207d.yml"}
 LATE_KEEPS_OUT_OF = "results/p213-a"                             # the folder of the first upload, in the trial with -trial behind it
 RELEASE_CHECK = "addpath('gate'); graph_release_check(); rmpath('gate'); "
 
@@ -601,13 +604,15 @@ class AbiPreflightTest(ProbeTestBase):
 
 # A registered kit's generator that a trial workflow may name in one place only: as an argument of the sha256sum line that records the scripts in use
 # (the trial's own generator imports it). It is hashed there, never run.
-HASHED_ONLY = {"trial-p213.yml": "tools/gen_p213.py"}
+HASHED_ONLY = {"trial-p213.yml": "tools/gen_p213.py", "trial-p207d.yml": "tools/gen_p207d.py"}
+HASHED_INTO = {"trial-p213.yml": r"tee -a results/[a-z0-9-]+-trial/inputs_sha256\.txt",       # the end of that line
+               "trial-p207d.yml": r"tee results/p207d-trial/provenance/generators_sha256\.txt"}
 
 
 def without_hashed_only(name, text):
-    """the workflow's text without that one argument, if it stands in exactly one line that does nothing but hash scripts into inputs_sha256.txt"""
+    """the workflow's text without that one argument, if it stands in exactly one line that does nothing but hash scripts into its list"""
     script = HASHED_ONLY.get(name)
-    lines = re.findall(r"(?m)^          sha256sum(?: [A-Za-z0-9_./]+)+ \| tee -a results/[a-z0-9-]+-trial/inputs_sha256\.txt$", text)
+    lines = re.findall(r"(?m)^          sha256sum(?: [A-Za-z0-9_.][A-Za-z0-9_./-]*)+ \| " + HASHED_INTO.get(name, "none") + "$", text)
     lines = [x for x in lines if script and x.count(f" {script} ") == 1]
     return text.replace(lines[0], lines[0].replace(f" {script} ", " ")) if len(lines) == 1 else text
 
@@ -787,11 +792,12 @@ class WorkflowTest(unittest.TestCase):
                 self.assertIn("      - id: setup\n", body[:opening])
                 self.assertEqual(body.count("./gate/open"), 1)
                 self.assertEqual(body.count("./gate/close"), 1)
-                res = re.search(r"\n          out: (results/[a-z0-9_-]+)/gate\n", body[opening:]).group(1)
-                self.assertIn(f"gate/cpu_guard.sh {res}/cpu.txt", body)
-                self.assertIn(f"record: {res}/cpu.txt", body)
+                inside = "/provenance" if name in PROVENANCE else ""
+                res = re.search(rf"\n          out: (results/[a-z0-9_-]+){inside}/gate\n", body[opening:]).group(1)
+                self.assertIn(f"gate/cpu_guard.sh {res}{inside}/cpu.txt", body)
+                self.assertIn(f"record: {res}{inside}/cpu.txt", body)
                 upload = body[body.find("actions/upload-artifact@"):]
-                self.assertTrue(re.search(rf"\n          path: {res}\n", upload) or f"{res}/gate/" in upload,
+                self.assertTrue(re.search(rf"\n          path: {res}\n", upload) or f"{res}{inside}/gate/" in upload,
                                 f"{name}/{job}: the upload drops the gate records")
                 # Every battery session checks the release in process before it computes anything.
                 commands = re.findall(r"\n          command: ([^\n]+)", body)
@@ -839,11 +845,13 @@ class WorkflowTest(unittest.TestCase):
 
 
 class HashedOnlyTest(unittest.TestCase):
-    """The exception for the generator that trial-p213.yml hashes: named anywhere else, or run, it stays forbidden."""
+    """The exception for the generator that trial-p213.yml and trial-p207d.yml hash: named anywhere else, or run, it stays forbidden."""
     FORBIDDEN = r"tools/gen_p213\.py"
+    FORBIDDEN_P207D = r"tools/gen_p207d\.py"
 
     def test_only_the_hash_line_of_this_trial(self):
-        self.assertEqual(HASHED_ONLY, {"trial-p213.yml": "tools/gen_p213.py"})
+        self.assertEqual(HASHED_ONLY, {"trial-p213.yml": "tools/gen_p213.py", "trial-p207d.yml": "tools/gen_p207d.py"})
+        self.assertEqual(set(HASHED_INTO), set(HASHED_ONLY))
         text = (WORKFLOWS / "trial-p213.yml").read_text()
         self.assertEqual(text.count("tools/gen_p213.py"), 1)
         self.assertNotRegex(without_hashed_only("trial-p213.yml", text), self.FORBIDDEN)
@@ -859,6 +867,27 @@ class HashedOnlyTest(unittest.TestCase):
                          (line, line.replace(" | tee -a", " && python3 tools/gen_p213.py | tee -a")), (line, line + "\n" + line)):
             with self.subTest(new[-60:]):
                 self.assertRegex(without_hashed_only("trial-p213.yml", text.replace(old, new)), self.FORBIDDEN)
+
+    def test_only_the_hash_line_of_the_p207d_trial(self):
+        text = (WORKFLOWS / "trial-p207d.yml").read_text()
+        self.assertEqual(text.count("tools/gen_p207d.py"), 1)
+        self.assertNotRegex(without_hashed_only("trial-p207d.yml", text), self.FORBIDDEN_P207D)
+        for other in ("trial-p213.yml", "trial-g4body.yml"):
+            self.assertRegex(without_hashed_only(other, text), self.FORBIDDEN_P207D)
+
+    def test_every_other_use_in_the_p207d_trial_stays_forbidden(self):
+        text = (WORKFLOWS / "trial-p207d.yml").read_text()
+        run = "python3 -I -B tools/gen_p207d_trial.py cases/p207d-trial"
+        self.assertEqual(text.count(run), 1)
+        line = next(x for x in text.split("\n") if " tools/gen_p207d.py " in x)
+        for old, new in ((run, "python3 -I -B tools/gen_p207d.py cases/p207d-trial"), (run, run + "\n          python3 -I -B tools/gen_p207d.py x"),
+                         (line, line + "; python3 -I -B tools/gen_p207d.py x"), (line, line.replace("sha256sum ", "python3 ")),
+                         (line, line.replace(" | tee ", " && python3 tools/gen_p207d.py | tee ")), (line, line + "\n" + line),
+                         (line, line.replace("generators_sha256", "inputs_sha256")), (line, line.replace("sha256sum ", "sha256sum -c "))):
+            with self.subTest(new[-60:]):
+                changed = text.replace(old, new)
+                self.assertNotEqual(changed, text)
+                self.assertRegex(without_hashed_only("trial-p207d.yml", changed), self.FORBIDDEN_P207D)
 
 
 def run_block(text, marker):

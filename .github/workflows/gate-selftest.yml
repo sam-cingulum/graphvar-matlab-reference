@@ -2,7 +2,7 @@ name: Gate self-test (no MATLAB)
 # Checks the gate itself on every pull request and push to main: the pins file, the vendored CPM gate files,
 # the CPU guard, the binary-pin enforcement, the MATLAB reaper (gate/matlab_reaper.py), the probe and wrapper-target verdicts on fake libraries, the CPM
 # wrapper-target suite, the shape of every workflow, the G2 input generator and the G2 firstblind tools
-# (firstblind/g2), the G3 firstblind and timing-smoke tools (firstblind/g3, firstblind/g3-timing), the G3 record rule E2 (tools/check_g3_static.py with its mutation tests), the G4 bodies' static check (tools/check_g4_static.py with its mutation tests), the P2-13 battery's static, workflow and kit checks (tools/check_p213_static.py, tools/check_p213.py and their tests), the fetch scripts' retry, and the MEX symbol check that battery B runs before any part (tools/mex_symcheck.py). It never installs or runs MATLAB.
+# (firstblind/g2), the G3 firstblind and timing-smoke tools (firstblind/g3, firstblind/g3-timing), the G3 record rule E2 (tools/check_g3_static.py with its mutation tests), the G4 bodies' static check (tools/check_g4_static.py with its mutation tests), the P2-13 battery's static, workflow and kit checks (tools/check_p213_static.py, tools/check_p213.py and their tests), the P2-07d battery's static, workflow, kit and trial checks (tools/check_p207d_static.py, tools/check_p207d.py and their tests, tools/test_gen_p207d.py, tools/test_trial_p207d.py), the fetch scripts' retry, and the MEX symbol check that battery B runs before any part (tools/mex_symcheck.py). It never installs or runs MATLAB.
 on:
   pull_request:
   push:
@@ -68,6 +68,18 @@ jobs:
         run: python3 -I -B tools/test_gen_p213_trial.py -v
       - name: P2-13 kits self-test (the real and the trial kit have the form that the driver reads)
         run: python3 -I -B tools/test_p213_kits.py -v
+      - name: P2-07d driver static check (drivers/ref_p207d.m, no MATLAB, nothing executed)
+        run: python3 -I -B tools/check_p207d_static.py
+      - name: P2-07d static check self-test (every broken copy fails with the message that names its fault)
+        run: python3 -I -B tools/test_p207d_static.py -v
+      - name: P2-07d workflows check (ref-p207d.yml and trial-p207d.yml have the same steps, order and limits, nothing executed)
+        run: python3 -I -B tools/check_p207d.py
+      - name: P2-07d workflows check self-test (every broken copy fails with the message that names its fault)
+        run: python3 -I -B tools/test_check_p207d.py -v
+      - name: P2-07d input generators self-test (the real and the trial kit)
+        run: python3 -I -B tools/test_gen_p207d.py -v
+      - name: P2-07d trial check self-test (made-up results folders, every changed copy is refused for its own reason)
+        run: python3 -I -B tools/test_trial_p207d.py -v
       - name: Fetch scripts (a failed transfer is tried 3 times, 5 s and 20 s apart, a wrong hash never, stub curl and no network)
         run: python3 -I -B tools/test_fetch_scripts.py -v
       - name: G3 firstblind and timing smoke (words, outcomes, workflow shape; the committed timing manifest is what its seed generates)
