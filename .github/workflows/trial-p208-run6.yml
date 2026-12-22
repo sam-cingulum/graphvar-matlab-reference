@@ -66,7 +66,7 @@ jobs:
         run: |
           set -euo pipefail
           (cd cases/p208-run6-trial && find . -type f | LC_ALL=C sort | xargs sha256sum) | tee results/p208-run6-trial/inputs_sha256.txt
-          sha256sum tools/gen_p208_run6_trial.py tools/gen_p208_run6.py tools/gen_p208.py tools/p208_make_logged.py drivers/ref_p208_run6.m | tee -a results/p208-run6-trial/inputs_sha256.txt
+          sha256sum tools/gen_p208_run6_trial.py tools/p208_make_logged.py drivers/ref_p208_run6.m | tee -a results/p208-run6-trial/inputs_sha256.txt
           find drivers/p208 drivers/p208r4 drivers/p208run5 drivers/p208run6 -type f | LC_ALL=C sort | xargs sha256sum | tee -a results/p208-run6-trial/inputs_sha256.txt
       - name: Fetch and verify GraphVar 2.03a from NITRC (never committed)
         if: ${{ steps.cpu.outputs.approved == 'true' }}
