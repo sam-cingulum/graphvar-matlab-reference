@@ -1,7 +1,7 @@
 function g4_refuse(check, c)
 % G4 battery (P2-12 section 5): the refusals. Raises the ruled id and text when the input c breaks the rule, and returns without a word when
 % it does not. The caller then runs the item itself: that is the neighbour, which must be accepted.
-% Written only from P2-12 sections 5 and 6 (rulings 130, 132 and 134) and the sections named at each rule, not from any toolbox file.
+% Written only from P2-12 sections 5 and 6 (rulings 130, 132, 134, 149 and 157) and the sections named at each rule, not from any toolbox file.
 % Entries are 1-based. The first offending one in column-major order is named. The rules of one check run in the order written here.
 %   check                fields of c
 %   construct            R, id, type; P ([] when it is missing); keep (one flag per region)          R1 R2 R3 R5 R4
@@ -15,6 +15,10 @@ function g4_refuse(check, c)
 %   partition_distance   cx, cy                                                                      R19e
 %   noswap               W, directed, iter, network, fn                                              R20
 %   zeromean             M, label, network                                                           R22
+%   swp                  W, label, network, weighted                                                 R23, then R21 when weighted
+%   newman               W, label, fn, directed                                                      R17 unless directed, then R24
+%   sums                 W, label                                                                    R25
+%   binary               W, label                                                                    R26 R27
 switch check
     case 'construct'
         construct(c);
@@ -56,6 +60,40 @@ switch check
             [i, j] = ind2sub(size(c.M), k);
             stop('GV:random:zeroMean', ['%s of %s: the mean over the random networks is 0 at entry (%d,%d), ' ...
                 'so the result cannot be normalised'], c.label, c.network, i, j);
+        end
+    case 'swp'
+        if ~(sum(sum(c.W)) > 0)
+            stop('GV:measure:swpNoWeight', ['%s of %s: the sum of all entries is not above 0, ' ...
+                'so small-world propensity cannot be computed'], c.label, c.network);
+        end
+        if c.weighted
+            nonneg(c.W, c.label);
+        end
+    case 'newman'
+        if ~c.directed
+            mirror(c.W, c.fn, '');
+        end
+        if size(c.W, 1) > 1000 && any(c.W(:) ~= 0)      % without an edge any size is accepted
+            stop('GV:measure:tooLarge', ['%s is not available for more than 1000 regions ' ...
+                '(the exact eigendecomposition is specified up to n = 1000)'], c.label);
+        end
+    case 'sums'
+        n = size(c.W, 1);
+        if (n > 1200 && n < 2048) || n > 4096
+            stop('CPM:engine:uncoveredReduction', ['%s is not available for 1201 to 2047 regions or for more than 4096 regions ' ...
+                '(this network has %d): the order in which MATLAB adds the numbers is not measured at these sizes, ' ...
+                'so the last digits could differ'], c.label, n);
+        end
+    case 'binary'
+        k = find(c.W ~= 0 & c.W ~= 1, 1);               % a NaN is found too; a -0 is not
+        if ~isempty(k)
+            [i, j] = ind2sub(size(c.W), k);
+            stop('GV:measure:notBinary', '%s needs a binary matrix: every entry must be 0 or 1 (entry (%d,%d) is %s)', ...
+                c.label, i, j, plain(c.W(k)));
+        end
+        k = find(diag(c.W) == 1, 1);
+        if ~isempty(k)
+            stop('GV:measure:selfLoop', '%s needs a matrix without self-connections (entry (%d,%d) is 1)', c.label, k, k);
         end
     otherwise
         error('g4:refuse:check', 'g4_refuse: no rule named %s', check);

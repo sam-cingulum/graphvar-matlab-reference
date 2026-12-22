@@ -239,6 +239,60 @@ jobs:
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/recbig', 'results/g4body', 'recbig', 'g4body')
+      - name: "Battery g4body, part few (errors of MATLAB itself and their neighbours, 1 to 4 regions)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 60
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/few', 'results/g4body', 'few', 'g4body')
+      - name: "Battery g4body, part err1 (errors of MATLAB itself and their neighbours, 268 nodes)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 60
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/err1', 'results/g4body', 'err1', 'g4body')
+      - name: "Battery g4body, part rfn1 (refusals R23, R26 and R27, 268 nodes)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 60
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/rfn1', 'results/g4body', 'rfn1', 'g4body')
+      - name: "Battery g4body, part nnw1 (accepted neighbours of R23, R26 and R27, 268 nodes)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 60
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/nnw1', 'results/g4body', 'nnw1', 'g4body')
+      - name: "Battery g4body, part err2 (errors of MATLAB itself and their neighbours, 379 nodes)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 60
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/err2', 'results/g4body', 'err2', 'g4body')
+      - name: "Battery g4body, part rfn2 (refusals R23, R26 and R27, 379 nodes)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 60
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/rfn2', 'results/g4body', 'rfn2', 'g4body')
+      - name: "Battery g4body, part nnw2 (accepted neighbours of R23, R26 and R27, 379 nodes)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 60
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/nnw2', 'results/g4body', 'nnw2', 'g4body')
+      - name: "Battery g4body, part bg2 (R24 and R25, 1,000 to 1,201 nodes)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 60
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/bg2', 'results/g4body', 'bg2', 'g4body')
+      - name: "Battery g4body, part gram (recorded, products of matrices with 10 rows)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 60
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/gram', 'results/g4body', 'gram', 'g4body')
       - name: "Battery g4body, part phase1m (the older bodies of ref_phase1)"
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'a' }}
         timeout-minutes: 60
@@ -707,6 +761,125 @@ jobs:
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
         with:
           command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/own_eig', 'results/g4body', 'own_eig', 'g4body')
+      - name: "Battery g4body, part own_r23_swp_b (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'c' }}
+        continue-on-error: true
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/own_r23_swp_b', 'results/g4body', 'own_r23_swp_b', 'g4body')
+      - name: "Battery g4body, part own_r23_swp_w (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'c' }}
+        continue-on-error: true
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/own_r23_swp_w', 'results/g4body', 'own_r23_swp_w', 'g4body')
+      - name: "Battery g4body, part own_r26_m81 (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'c' }}
+        continue-on-error: true
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/own_r26_m81', 'results/g4body', 'own_r26_m81', 'g4body')
+      - name: "Battery g4body, part own_r26_m82 (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'c' }}
+        continue-on-error: true
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/own_r26_m82', 'results/g4body', 'own_r26_m82', 'g4body')
+      - name: "Battery g4body, part own_r26_m83 (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'c' }}
+        continue-on-error: true
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/own_r26_m83', 'results/g4body', 'own_r26_m83', 'g4body')
+      - name: "Battery g4body, part own_r26_m84 (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'c' }}
+        continue-on-error: true
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/own_r26_m84', 'results/g4body', 'own_r26_m84', 'g4body')
+      - name: "Battery g4body, part own_r26_m120 (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'c' }}
+        continue-on-error: true
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/own_r26_m120', 'results/g4body', 'own_r26_m120', 'g4body')
+      - name: "Battery g4body, part own_r27_m81 (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'c' }}
+        continue-on-error: true
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/own_r27_m81', 'results/g4body', 'own_r27_m81', 'g4body')
+      - name: "Battery g4body, part own_r27_m82 (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'c' }}
+        continue-on-error: true
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/own_r27_m82', 'results/g4body', 'own_r27_m82', 'g4body')
+      - name: "Battery g4body, part own_r27_m83 (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'c' }}
+        continue-on-error: true
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/own_r27_m83', 'results/g4body', 'own_r27_m83', 'g4body')
+      - name: "Battery g4body, part own_r27_m84 (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'c' }}
+        continue-on-error: true
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/own_r27_m84', 'results/g4body', 'own_r27_m84', 'g4body')
+      - name: "Battery g4body, part own_r27_m120 (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'c' }}
+        continue-on-error: true
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/own_r27_m120', 'results/g4body', 'own_r27_m120', 'g4body')
+      - name: "Battery g4body, part own_r24_c1 (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'c' }}
+        continue-on-error: true
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/own_r24_c1', 'results/g4body', 'own_r24_c1', 'g4body')
+      - name: "Battery g4body, part own_r24_c17 (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'c' }}
+        continue-on-error: true
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/own_r24_c17', 'results/g4body', 'own_r24_c17', 'g4body')
+      - name: "Battery g4body, part own_r24_none (1,001 nodes or more without an edge)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'c' }}
+        continue-on-error: true
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/own_r24_none', 'results/g4body', 'own_r24_none', 'g4body')
+      - name: "Battery g4body, part own_r25_m38 (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'c' }}
+        continue-on-error: true
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/own_r25_m38', 'results/g4body', 'own_r25_m38', 'g4body')
+      - name: "Battery g4body, part own_r25_m54 (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.group == 'c' }}
+        continue-on-error: true
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body/own_r25_m54', 'results/g4body', 'own_r25_m54', 'g4body')
       - name: Genuine MATLAB R2026b, gated (closing effective-MKL probe)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         uses: ./gate/close

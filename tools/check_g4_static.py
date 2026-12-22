@@ -26,7 +26,8 @@ MATLAB = {'abs', 'all', 'any', 'char', 'diag', 'double', 'eig', 'error', 'eye', 
 IDS = {
     'g4_refuse': {'GV:construct:notSquare', 'GV:construct:nonFinite', 'GV:construct:pvalues', 'GV:construct:regions', 'GV:measure:negativeWeights',
                   'GV:measure:lengthOverflow', 'GV:measure:asymmetric', 'GV:measure:tooLarge', 'GV:measure:badPartition', 'GV:random:noSwap',
-                  'GV:random:zeroMean'},
+                  'GV:random:zeroMean', 'GV:measure:swpNoWeight', 'GV:measure:notBinary', 'GV:measure:selfLoop',
+                  'CPM:engine:uncoveredReduction'},
     'g4_threshold': {'GV:construct:threshold'},
     'g4e_walk': {'GV:measure:pathWalk'},
 }
@@ -217,7 +218,7 @@ def check_file(path, known):
         errs.append('sum in a file whose additions must be written out')
     for extra in TOOLBOX.get(name, set()) - used_all:
         errs.append(f'{extra} is not called')
-    ids = {t[1] for t in toks if t[0] == 'str' and t[1].startswith('GV:')}
+    ids = {t[1] for t in toks if t[0] == 'str' and t[1].startswith(('GV:', 'CPM:'))}
     if ids != IDS.get(name, set()):
         errs.append(f'the error ids differ from the ruled ones: {sorted(ids ^ IDS.get(name, set()))}')
     return errs

@@ -252,7 +252,7 @@ def examine(results, kit, group, reached_dir, expect):
                 unnamed[path].append(part)
     (results / 'reached.txt').write_text(''.join(p + '\n' for p in sorted(files)), encoding='utf-8')
     lines += ['', f'REACHED {len(files)} files of BCT, GraphVar and drivers; {len(unnamed)} of BCT and GraphVar that no line of the table names:']
-    lines += [f'- {p} ({len(v)} part(s), first {v[0]})' for p, v in sorted(unnamed.items())]
+    lines += [f'- {p} ({len(v)} part(s): {", ".join(v)})' for p, v in sorted(unnamed.items())]
     pairs(json.loads((kit / 'pairs.json').read_text()), expect, parts, words, faults, notes, lines)
     return faults, differ, notes, lines
 
