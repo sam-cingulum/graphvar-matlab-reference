@@ -1,0 +1,213 @@
+name: "P2-08 RUN 5 TRIAL (tiny made-up kit) on genuine MATLAB, gated: run this before the registered ref-p208-run5.yml run"
+# What this is: ref-p208-run5.yml's battery, step for step, on a tiny made-up kit (tools/gen_p208_run5_trial.py, TRIAL_EXPECT_RUN5.json
+# beside it), so that a plain harness bug is found here and not in the ONE registered run of drivers/ref_p208_run5.m (gate/README.md,
+# "Trial runs"). The trial is never scored and may be dispatched again until it passes; it never reads or writes the registered kit or its
+# results. Between the first trial and the registered run only TRIAL_EXPECT_RUN5.json (and the trial generator's outcome table that writes
+# it) may change; the driver, the helpers, the real-kit generator, these steps and tools/trial_check.py stay byte-identical.
+# Same environment as the registered run: the same gate, release, products, fetched GraphVar and BCT, logged copy and driver call per part.
+# Changed: the kit, the paths (cases/p208-run5-trial, results/p208-run5-trial), short step timeouts, six draws per OS per group, and a check
+# per job (tools/trial_check.py) in place of scoring. The verdict job (tools/trial_check.py verdict, battery p208-run5 from
+# TRIAL_EXPECT_RUN5.json): PASS only if both groups have at least 2 approved draws, every approved draw passed, and one group's approved
+# draws wrote identical outputs_sha256.txt (env5's file apart); fewer than 2 approved draws in a group is COVERAGE. env5 never decides the
+# verdict: its ENV5_OK, ENV5_ERROR_RECORDED or ENV5_NO_RECORD line, with the step's outcome and seconds, is in the check and the summary.
+on: workflow_dispatch
+permissions:
+  contents: read
+env:
+  MKL_CBWR: COMPATIBLE
+  MKL_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+jobs:
+  battery:
+    name: battery (${{ matrix.os }}, ${{ matrix.draw }}, ${{ matrix.group }})
+    # Groups of parts as in ref-p208-run5.yml. a: rz5 env5; b: lab5 md5.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+        draw: [1, 2, 3, 4, 5, 6]
+        group: [a, b]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      # A refused CPU (cpu_guard.sh exit 86) ends the draw early: the refusal is recorded (cpu.txt + refused.txt, uploaded as the draw
+      # record), every later step is skipped, and the job ends success. Any other guard failure fails the job.
+      - id: cpu
+        name: Approved CPU only
+        env:
+          DRAW: ${{ matrix.os }} draw ${{ matrix.draw }} group ${{ matrix.group }}
+        run: |
+          set -uo pipefail
+          mkdir -p results/p208-run5-trial
+          rc=0
+          gate/cpu_guard.sh results/p208-run5-trial/cpu.txt 2> "$RUNNER_TEMP/cpu_guard_stderr.txt" || rc=$?
+          cat "$RUNNER_TEMP/cpu_guard_stderr.txt" >&2
+          if [ "$rc" = 0 ]; then
+            echo "approved=true" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" = 86 ]; then
+            printf 'REFUSED\t%s\t%s\trun=%s attempt=%s sha=%s\n' "$DRAW" "$(head -n 1 "$RUNNER_TEMP/cpu_guard_stderr.txt")" \
+              "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" | tee results/p208-run5-trial/refused.txt
+            echo "approved=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=CPU refused::$DRAW: $(head -n 1 "$RUNNER_TEMP/cpu_guard_stderr.txt"); draw recorded and skipped"
+          else
+            echo "cpu_guard.sh failed with exit $rc, which is not a refusal" >&2
+            exit "$rc"
+          fi
+      - name: Generate the trial kit (made-up inputs, and TRIAL_EXPECT_RUN5.json)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          python3 -I tools/gen_p208_run5_trial.py cases/p208-run5-trial
+      - name: Record input hashes
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: |
+          set -euo pipefail
+          (cd cases/p208-run5-trial && find . -type f | LC_ALL=C sort | xargs sha256sum) | tee results/p208-run5-trial/inputs_sha256.txt
+          sha256sum tools/gen_p208_run5_trial.py tools/p208_make_logged.py drivers/ref_p208_run5.m | tee -a results/p208-run5-trial/inputs_sha256.txt
+          find drivers/p208 drivers/p208r4 drivers/p208run5 -type f | LC_ALL=C sort | xargs sha256sum | tee -a results/p208-run5-trial/inputs_sha256.txt
+      - name: Fetch and verify GraphVar 2.03a from NITRC (never committed)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: tools/fetch_graphvar.sh "$RUNNER_TEMP/gv"
+      - name: Fetch and verify BCT 2019-03-03 (never committed)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: tools/fetch_bct.sh "$RUNNER_TEMP/bct"
+      - name: Generate the logged copy of modularity_und (run time only, never uploaded; its sha256 is recorded)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: |
+          set -euo pipefail
+          python3 -I tools/p208_make_logged.py "$RUNNER_TEMP/bct/2019_03_03_BCT" "$RUNNER_TEMP/p208logged" results/p208-run5-trial/logged_sha256.txt
+      # No MEX file is built or used: every part is plain MATLAB (as in ref-p208-run5.yml).
+      - id: setup
+        name: Genuine MATLAB R2026b, gated (exact CPU, pinned binaries, ABI preflight, effective-MKL probe)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        uses: ./gate/open
+        with:
+          products: Statistics_and_Machine_Learning_Toolbox
+          record: results/p208-run5-trial/cpu.txt
+          out: results/p208-run5-trial/gate
+      - name: "Trial p208-run5, part rz5 (the permutation test at doZh 0: the engine core and its arm-G twins, GC2 and GC3)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208_run5(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-run5-trial', 'results/p208-run5-trial', 'rz5', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      # env5 has its own step and MATLAB process: a hang, a crash or a failure ends neither the job nor another record. The two
+      # small steps around it write its outcome and wall seconds to env5_step.txt.
+      - name: Start time of the env5 step
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        run: date +%s > "$RUNNER_TEMP/env5_start.txt"
+      - id: env5
+        name: "Trial p208-run5, part env5 (the window after its startup, in a MATLAB process of its own (AS_READ))"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208_run5(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-run5-trial', 'results/p208-run5-trial', 'env5', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: Outcome and seconds of the env5 step
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        run: |
+          set -euo pipefail
+          echo "outcome=${{ steps.env5.outcome }} seconds=$(( $(date +%s) - $(cat "$RUNNER_TEMP/env5_start.txt") ))" | tee results/p208-run5-trial/env5_step.txt
+      - name: "Trial p208-run5, part lab5 (numeric group labels: the arm-E selection and file names, and GraphVar in arm G)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'b' }}
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208_run5(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-run5-trial', 'results/p208-run5-trial', 'lab5', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: "Trial p208-run5, part md5 (Plot_HZ probe: the Modules export bytes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'b' }}
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p208_run5(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/p208-run5-trial', 'results/p208-run5-trial', 'md5', fullfile(getenv('RUNNER_TEMP'),'p208logged'))
+      - name: Genuine MATLAB R2026b, gated (closing effective-MKL probe)
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        uses: ./gate/close
+        with:
+          out: results/p208-run5-trial/gate
+      - name: Hash outputs
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          mkdir -p results/p208-run5-trial/blobs
+          (cd results/p208-run5-trial && sha256sum p208_*.jsonl && find blobs -type f | LC_ALL=C sort | xargs -r cat | sha256sum | sed 's/-$/ blobs (concatenated, sorted by name)/') | tee results/p208-run5-trial/outputs_sha256.txt
+      - name: Trial check (every expected record, no unexpected one, no error unless expected, outputs not empty, AS_READ listed)
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          python3 -I tools/trial_check.py results/p208-run5-trial cases/p208-run5-trial/TRIAL_EXPECT_RUN5.json --group "${{ matrix.group }}" | tee results/p208-run5-trial/trial_check.txt
+      - name: Seconds and record sizes (the job summary; the same lines end trial_check.txt)
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### seconds, ${{ matrix.os }} draw ${{ matrix.draw }} group ${{ matrix.group }}"
+            echo '```'
+            sed -n '/^seconds (/,$p' results/p208-run5-trial/trial_check.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: trial-p208-run5-${{ matrix.os }}-${{ matrix.draw }}-${{ matrix.group }}
+          path: results/p208-run5-trial
+      - name: Draw record (the CPU refusal, or the gate's verdicts, the check and the output hashes)
+        if: ${{ always() && steps.cpu.outputs.approved != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: trial-draw-p208-run5-${{ matrix.os }}-${{ matrix.draw }}-${{ matrix.group }}-a${{ github.run_attempt }}
+          path: |
+            results/p208-run5-trial/cpu.txt
+            results/p208-run5-trial/refused.txt
+            results/p208-run5-trial/gate/gate_open.txt
+            results/p208-run5-trial/gate/gate_close.txt
+            results/p208-run5-trial/trial_check.txt
+            results/p208-run5-trial/outputs_sha256.txt
+          if-no-files-found: error
+  # The trial's verdict (tools/trial_check.py verdict, as trial-p208.yml's; battery p208-run5 from TRIAL_EXPECT_RUN5.json, ruling R38). It reads only
+  # draw-record archives fetched through this repository's own run API, each checked against the provider's SHA-256 digest before any record
+  # is read. It runs even if draws failed, and it needs every draw.
+  verdict:
+    needs: battery
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch this attempt's jobs, artifact listing and trial draw records (this repository's own run API)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          v="$RUNNER_TEMP/verdict"
+          mkdir -p "$v/zips"
+          gh api --paginate "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | {name, conclusion, steps: [.steps[] | {name, started_at, completed_at}]} | tojson' > "$v/jobs.jsonl"
+          gh api --paginate "repos/$REPO/actions/runs/$RUN/artifacts?per_page=100" --jq '.artifacts[] | tojson' > "$v/artifacts.jsonl"
+          python3 -I tools/trial_check.py fetch-list "$v/artifacts.jsonl" "$RUN" "$ATTEMPT" p208-run5 > "$v/fetch.txt"
+          while read -r id name; do
+            gh api "repos/$REPO/actions/artifacts/$id/zip" > "$v/zips/$name.zip"
+          done < "$v/fetch.txt"
+          python3 -I tools/gen_p208_run5_trial.py "$v/kit"
+          cat "$v/jobs.jsonl" "$v/fetch.txt"
+      - name: Verdict (each archive's bytes checked against the provider's digest before its record is read)
+        env:
+          BATTERY_RESULT: ${{ needs.battery.result }}
+        run: >-
+          python3 -I tools/trial_check.py verdict "$RUNNER_TEMP/verdict/jobs.jsonl" "$RUNNER_TEMP/verdict/artifacts.jsonl"
+          "$RUNNER_TEMP/verdict/zips" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$BATTERY_RESULT"
+          "$RUNNER_TEMP/verdict/kit/TRIAL_EXPECT_RUN5.json"

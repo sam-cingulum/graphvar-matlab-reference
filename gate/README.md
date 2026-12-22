@@ -262,6 +262,31 @@ Real kit `tools/gen_p208_r4.py` (`cases/p208-r4`, artifacts `p208-r4-<os>-<draw>
   every unchanged driver function byte-identical, the arm-E hook's order, labels and catch), `P208R4KitTest`, `P208R4WorkflowShapeTest`,
   `TrialCheckR4Test`, `TrialVerdictR4Test`. A trial generator's name may hold `_` (`gen_p208_r4_trial`).
 
+**The third lane: P2-08 run 5 (`trial-p208-run5.yml` before `ref-p208-run5.yml`).** Design `P208-RUN5-DESIGN-2026-12-22` with the lead's
+rulings R58 to R80. Driver `drivers/ref_p208_run5.m` (a copy of `ref_p208_r4.m`, which stays byte-identical, with the run-5 changes), helpers
+in `drivers/p208` and `drivers/p208r4` (shared, unchanged) and `drivers/p208run5` (`common`: the clean-room `p208_label_name.m` and
+`p208_select_num.m`, and the label formatter `p208_num_text.m`; `wrapE`: the arm-E group step with the naming hook). Real kit
+`tools/gen_p208_run5.py` (`cases/p208-run5`, artifacts `p208-run5-<os>-<draw>-<group>`, 2 groups x 2 OS x 10 draws; group a: `rz5 env5`, group b:
+`lab5 md5`); trial kit `tools/gen_p208_run5_trial.py` (`cases/p208-run5-trial`, 2 x 2 x 6) with `TRIAL_EXPECT_RUN5.json` (battery `p208-run5`).
+What differs from the run-4 lane:
+- **`any_error` (R80 (2)).** Before trial 1 nobody knows how GraphVar ends on the numeric labels in arm G (`lab5`), on the arm-G twins of the
+  edge-less-group jobs (`rz5` `b1`) and in `env5`. Those records, all `as_read`, are marked `any_error`: a GraphVar error is allowed and listed.
+  A harness error never is: an identifier starting with `P208:`, or a top frame in a function of `drivers/ref_p208_run5.m` or
+  `drivers/p208run5/common` (`harness_code` in `TRIAL_EXPECT_RUN5.json`), is a problem. `trial_check.txt` prints `ANY_ERROR_SPECS <n>` and, per
+  such record, the identifier and top frame, or `none`. A record that is missing because its job stopped has `optional_if_error_of`.
+- **After trial 1 the outcome table takes the exact outcomes** (`EXPECT_ERROR_RUN5`, an exact error or `None`; `EXPECT_STOP_RUN5`, a job that ends
+  without an error and without success; `EXPECT_NESTED_RUN5`, a saved file that cannot be loaded back). **The trial that clears the real run may have
+  `any_error` on `env5` only**: its verdict summary must read `ANY_ERROR_SPECS 1`. A trial that passes with a larger number clears nothing.
+- **`env5` never decides the verdict** (`may_fail`). It runs last in group a, in a step and MATLAB process of its own with `continue-on-error`. The
+  check prints `ENV5_OK`, `ENV5_ERROR_RECORDED` or `ENV5_NO_RECORD` with the step's outcome and seconds (`env5_step.txt`), the verdict lists the
+  line per draw, and `p208_env5.jsonl` is left out of the identical-outputs comparison. Only a harness error in its record is a problem. The lead decides
+  from that line whether the real run keeps the step.
+- Between the first trial and the real run only the outcome table (and so `TRIAL_EXPECT_RUN5.json`) may change, on the branch `p208-run5-trial`, never
+  on main. The driver check above applies with `drivers/ref_p208_run5.m drivers/p208 drivers/p208r4 drivers/p208run5 tools/p208_make_logged.py`.
+- `gate/tests/test_gate.py`: `P208Run5FrozenAndDriverTest` (run 4's lane and the pinned files by sha256, every unchanged driver function
+  byte-identical), `P208Run5KitTest` (the pinned real kit, a trial twin for every real job shape, no shared input), `P208Run5WorkflowShapeTest`,
+  `TrialCheckRun5Test`, `TrialVerdictRun5Test`.
+
 ## Self-test
 
 `.github/workflows/gate-selftest.yml` runs `python3 -I gate/tests/test_gate.py` on every pull request, with no MATLAB.

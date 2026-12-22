@@ -23,6 +23,13 @@ usage:
       Run 4 (TRIAL_EXPECT_R4.json, battery p208-r4): a record marked `as_read` may carry a load_error or openfig_error (the env4 record's
       two routes); each is listed under "AS_READ" and is not a fault. A saved-file entry with raw_hex (a file that is not a MAT file,
       recorded as its raw bytes) and no error is not a fault; a raw_error (too large, cannot open) is one.
+      Run 5 (TRIAL_EXPECT_RUN5.json, battery p208-run5), three marks no older TRIAL_EXPECT has:
+        - `any_error` on a record also marked as_read (R80 (2)): its outcome is not known before the first trial, so an error GraphVar raises
+          is allowed. An error of the harness stays a problem: an identifier starting with P208:, or a top stack frame in a function of
+          TRIAL_EXPECT's `harness_code` files. Printed as ANY_ERROR_SPECS <n>, then per such record the identifier and top frame, or none.
+        - `may_fail`, also on an as_read record (env5): a missing, unreadable or failed record does not decide the check; only a harness
+          error does. Printed as <PART>_OK, <PART>_ERROR_RECORDED or <PART>_NO_RECORD, with the step's outcome and seconds from
+          RESULTS_DIR/<part>_step.txt (one line, written by the workflow).
       Prints TRIAL_CHECK_PASS or TRIAL_CHECK_FAIL first, then a per-part table, then every reason, then the seconds of each part and the
       seconds and record bytes of the scale jobs (nperm 100 and 1000). Exit 1 on failure, 2 on bad usage.
   trial_check.py overlap TRIAL_KIT_DIR REAL_KIT_DIR [REAL_KIT_DIR ...]
@@ -51,8 +58,10 @@ usage:
         - every approved draw's job ended success (so every MATLAB step passed), its gate closed with GRAPH_GATE_PASS and its
           trial_check.txt starts with TRIAL_CHECK_PASS,
         - the approved draws of one group have identical outputs_sha256.txt (a run-dependent field, such as a clock reading, in a record
-          shows here),
+          shows here); the record file of a part whose records are all `may_fail` (run 5's env5) is not compared,
         - a refused draw ended success, no draw has both a refusal and an approval, every draw has a record, the matrix ended success.
+      For a kit with `harness_code` the summary also lists the number of any_error records in TRIAL_EXPECT and, per approved draw, the
+      <PART>_OK, _ERROR_RECORDED or _NO_RECORD line of its may_fail part.
       The summary also lists the wall seconds of each MATLAB step (the provider's step times, `steps` of JOBS.jsonl) over the approved
       draws that passed, so that the run time of the real run can be estimated. Each part is timed only from the jobs of its own group
       (TRIAL_EXPECT `groups`; a step of another group's part, skipped in this job, is ignored), and every part is listed: a part with no
@@ -270,6 +279,70 @@ def error_problem(r, spec):
     return None, True
 
 
+def harness_functions(expect):
+    """the names of every function defined in TRIAL_EXPECT's `harness_code` (files, or folders of .m files), read from this checkout"""
+    names = set()
+    for item in expect.get("harness_code") or []:
+        path = HERE.parent / item
+        files = sorted(path.glob("*.m")) if path.is_dir() else [path]
+        found = set()
+        for f in files:
+            found |= set(re.findall(r"(?m)^\s*function\s+(?:\[[^\]]*\]\s*=\s*|\w+\s*=\s*)?(\w+)", f.read_text(encoding="utf-8")))
+        if not found:
+            raise ValueError(f"harness_code {item}: no MATLAB function found")
+        names |= found
+    return names
+
+
+def harness_fault(e, names):
+    """why an error object cannot be taken as GraphVar's own (R80 (2)), or None"""
+    if not isinstance(e, dict) or not isinstance(e.get("top"), str) or not e["top"]:
+        return "it has no top stack frame, so a harness error cannot be excluded"
+    if str(e.get("identifier", "")).startswith("P208:"):
+        return "its identifier is the harness's own"
+    frame = e["top"].rsplit(":", 1)[0]                      # a local or anonymous function's frame can name its parent too
+    mine = sorted(set(re.findall(r"[A-Za-z]\w*", frame)) & names)
+    return f"it was raised in the harness function {mine[0]}" if mine else None
+
+
+def recorded_errors(r):
+    """the record's own error, and the start error the env5 record keeps in notes.fig (design section 5)"""
+    out = [r["error"]] if has_error(r) else []
+    notes = r.get("notes")
+    fig = notes.get("fig") if isinstance(notes, dict) else None
+    if isinstance(fig, dict) and fig.get("start_error") not in (None, {}, []):
+        out.append(fig["start_error"])
+    return out
+
+
+def open_outcome(r, spec, names):
+    """(problems, text) of a record marked any_error: text is `identifier at top` per error, or none"""
+    if not spec.get("as_read") or spec["error"] is not None:
+        return ["any_error is only for a record marked as_read without an exact expected error"], "not allowed here"
+    problems, texts = [], []
+    for e in recorded_errors(r):
+        why = harness_fault(e, names)
+        if why:
+            problems.append(f"harness error {error_object_text(e)!r} at {e.get('top') if isinstance(e, dict) else '?'}: {why}")
+        ident, top = (str(e.get("identifier", "")), str(e.get("top", ""))) if isinstance(e, dict) else (str(e), "")
+        texts.append(f"{ident or '(no identifier)'} at {top or '?'}")
+    return problems, "; ".join(texts) or "none"
+
+
+def may_fail_part(specs):
+    """a part whose records are all marked may_fail and as_read (run 5's env5)"""
+    return bool(specs) and all(s.get("may_fail") and s.get("as_read") for s in specs.values())
+
+
+def step_text(results, part):
+    """the line the workflow wrote about the part's own step: its outcome and seconds"""
+    try:
+        text = (pathlib.Path(results) / f"{part}_step.txt").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        text = ""
+    return text.splitlines()[0][:200] if text else "step outcome not recorded"
+
+
 def check_blobs(results, named, problems):
     """named: {blob file: case that names it}; every file in RESULTS/blobs is named, every named file is there"""
     folder = pathlib.Path(results) / "blobs"
@@ -280,10 +353,13 @@ def check_blobs(results, named, problems):
         problems.append(f"{named[name]}: names blob {name}, which is not in blobs/")
 
 
-def check(results, expect, group=None, noted=None):
+def check(results, expect, group=None, noted=None, lines=None):
     """(problems, rows): problems is a list of reasons, rows is (part, expected, found, errors as expected, problems) per part; the
-    AS_READ entries of records marked as_read go into the list `noted` (when given)"""
+    AS_READ entries of records marked as_read go into the list `noted` (when given), the any_error and may_fail lines of a kit with
+    `harness_code` into the list `lines` (when given)"""
     problems, rows = [], []
+    harness = harness_functions(expect)
+    open_lines, status = [], []
     named = {}                                  # blob file -> the case that names it
     parts = expect["groups"][group] if group else list(expect["parts"])
     for part in parts:
@@ -291,9 +367,17 @@ def check(results, expect, group=None, noted=None):
         records, bad = read_part(pathlib.Path(results) / f"p208_{part}.jsonl")
         mine = [f"{part}: {b}" for b in bad]
         found = allowed = 0
+        soft = may_fail_part(want)
+        if soft and records is None:
+            records = {}
         if records is not None:
+            hard = []                              # what decides even in a may_fail part
             for case, spec in want.items():
                 r = records.get(case)
+                if spec.get("any_error"):
+                    whys, text = open_outcome(r, spec, harness) if r is not None else ([], "no record")
+                    open_lines.append(f"- {part}: {case}: {text}")
+                    hard += [f"{part}: {case}: {w}" for w in whys]
                 if r is None:
                     dep = spec.get("optional_if_error_of")
                     if dep and dep in records and has_error(records[dep]):
@@ -304,7 +388,7 @@ def check(results, expect, group=None, noted=None):
                 if r.get("part") != spec["kind"]:
                     mine.append(f"{part}: {case}: record part is {r.get('part')!r}, expected {spec['kind']!r}")
                 outputs = r.get("outputs")
-                why, matched = error_problem(r, spec)
+                why, matched = (None, has_error(r)) if spec.get("any_error") else error_problem(r, spec)
                 allowed += matched
                 if why:
                     mine.append(f"{part}: {case}: {why}")
@@ -316,7 +400,7 @@ def check(results, expect, group=None, noted=None):
                     mine.append(f"{part}: {case}: {why}")
             for case, r in records.items():
                 if case not in want:
-                    mine.append(f"{part}: {case}: not expected in this part")
+                    (hard if soft else mine).append(f"{part}: {case}: not expected in this part")
                 nodes = blob_nodes(r, None, [])
                 for node, holder in nodes:
                     name = node["blob"]
@@ -337,9 +421,18 @@ def check(results, expect, group=None, noted=None):
                 for k, a in enumerate((spec or {}).get("nested") or []):
                     if k not in matched:
                         mine.append(f"{part}: {case}: notes.{a['field']} lacks the known error {a['identifier']} in {a['name']}")
+            if soft:
+                state = "NO_RECORD" if not found else \
+                    "ERROR_RECORDED" if mine or any(recorded_errors(records[c]) for c in want if c in records) else "OK"
+                status.append(f"{part.upper()}_{state} ({step_text(results, part)})")
+                status += [f"- {m} (may_fail: listed, not a fault)" for m in mine]
+                mine = []
+            mine += hard
         rows.append((part, len(want), found, allowed, len(mine)))
         problems += mine
     check_blobs(results, named, problems)
+    if lines is not None and expect.get("harness_code"):
+        lines += [""] + status + [f"ANY_ERROR_SPECS {len(open_lines)}"] + open_lines
     return problems, rows
 
 
@@ -523,6 +616,14 @@ def step_seconds(steps, pattern=STEP):
     return out
 
 
+def without_parts(outputs, parts):
+    """outputs_sha256.txt without the lines of these parts' record files (unchanged when there are none)"""
+    if not outputs or not parts:
+        return outputs
+    names = tuple(f"p208_{p}.jsonl".encode() for p in parts)
+    return b"".join(line for line in outputs.splitlines(keepends=True) if not line.rstrip().endswith(names))
+
+
 def judge(jobs_file, artifacts_file, zips, run, attempt, sha, battery_result, expect):
     """(problems, coverage, summary text): problems are real failures; coverage lists the groups with fewer than MIN_APPROVED approved-CPU
     draws, which is a shortfall of the run (draw again), not a failure of the harness"""
@@ -571,6 +672,8 @@ def judge(jobs_file, artifacts_file, zips, run, attempt, sha, battery_result, ex
         if name.removesuffix(".zip") not in listed:
             problems.append(f"fetched archive {name} is not a listed trial draw record of this attempt")
 
+    soft = [p for g in groups for p in expect["groups"][g] if may_fail_part(expect["parts"][p])] if expect.get("harness_code") else []
+    soft_lines = []
     rows = []
     approved_by_group = collections.defaultdict(list)       # group -> [(label, outputs bytes)] of approved draws that passed
     approved_n = collections.Counter()
@@ -611,7 +714,10 @@ def judge(jobs_file, artifacts_file, zips, run, attempt, sha, battery_result, ex
                 failed.append(f"gate/gate_close.txt is {gate_close or 'missing'!r}, not 'GRAPH_GATE_PASS'")
             if check_line is None or not check_line.startswith("TRIAL_CHECK_PASS"):
                 failed.append(f"trial_check.txt is {check_line or 'missing'!r}, not TRIAL_CHECK_PASS")
-            outputs = record.get("outputs_sha256.txt")
+            outputs = without_parts(record.get("outputs_sha256.txt"), soft)
+            for line in (record.get("trial_check.txt") or b"").decode("utf-8", errors="replace").splitlines():
+                if line.startswith(tuple(f"{p.upper()}_" for p in soft if p in expect["groups"].get(g, []))):
+                    soft_lines.append(f"- {label}: {line}")
             if not outputs or b"p208_" not in outputs:
                 failed.append("outputs_sha256.txt is missing or lists no record file")
             state = "pass" if not failed else "FAILED"
@@ -649,6 +755,9 @@ def judge(jobs_file, artifacts_file, zips, run, attempt, sha, battery_result, ex
         out.append(f"| {g} | {' '.join(expect['groups'][g])} | {approved_n[g]} | {passed} | {same[g]} |")
     out += ["", "### Draws", "", "| Group | OS | Draw | CPU | Result | Job |", "|---|---|---|---|---|---|"]
     out += [f"| {g} | {o} | {d} | {cpu} | {state} | {conclusion} |" for g, o, d, cpu, state, conclusion in rows]
+    if expect.get("harness_code"):
+        n = sum(bool(s.get("any_error")) for part in expect["parts"].values() for s in part.values())
+        out += ["", f"### ANY_ERROR_SPECS {n} (records whose outcome TRIAL_EXPECT leaves open)", ""] + soft_lines
     # R27: a part is timed only from the approved draws that passed of its OWN group (a job of another group skips that part's step, and
     # the skipped step's times are ignored); every part of TRIAL_EXPECT is listed, one without such a draw with 0 draws and no min or max
     seconds = {p: [] for g in groups for p in expect["groups"][g]}  # part -> [(seconds, label)]
@@ -723,11 +832,11 @@ def main(argv):
         except (OSError, ValueError, KeyError) as exc:
             print(f"TRIAL_CHECK_FAIL: {type(exc).__name__}: {exc}")
             return 1
-        noted = []
-        problems, rows = check(results, expect, group, noted)
+        noted, lines = [], []
+        problems, rows = check(results, expect, group, noted, lines)
         as_read = ["", f"AS_READ ({len(noted)}: recorded as MATLAB wrote it, allowed in a record TRIAL_EXPECT marks as_read, not a fault)"] \
             + [f"- {n}" for n in noted] if noted else []
-        text = render_check(group, problems, rows, as_read + seconds_lines(results, expect, group))
+        text = render_check(group, problems, rows, lines + as_read + seconds_lines(results, expect, group))
         sys.stdout.write(text)
         return 1 if problems else 0
     print(__doc__, file=sys.stderr)
