@@ -345,14 +345,17 @@ What differs from the run-6 lane:
   their own seed text, set names and call ids. Every line of the table has at least one call in both. Each part has a kit folder of its own.
 - **Steps.** One per part. A step with `continue-on-error` holds only calls that are recorded and not compared (and, in the trial and the real run, the
   fine-tuning call on 20 nodes); parts under `busy` in the kit's `plan.json` hold one call that may never return, with a short time limit.
+  The trial has the job groups of the disclosed run, so that every step after the battery meets the same kinds of results folder.
 - **Check.** `tools/check_g4body.py`: `draw` and `verdict` for the trial (its rules are in its header; `tools/trial_check.py` is used, not changed), and
-  `records` for the disclosed run, which fails only for a missing record or a fault of the harness. Scoring is not done here.
+  `records` for the disclosed run, which fails only for a missing record or a fault of the harness. A call without a record is named as stopped by the
+  step limit when its step ran that long. Scoring is not done here.
 - **Files outside the compared results:** `results/session/timing` (seconds) and `results/session/reached` (which BCT, GraphVar and driver files MATLAB
   had loaded). The trial lists every reached file that no line of the table names. The table is completed from that list before the trial that
   clears the disclosed run.
 - **Between that trial and the disclosed run nothing of the driver, the kit code, the table or the check changes.** A changed expectation is a change in
   `tools/g4body_kit.py` and needs a new trial.
-- `tools/test_g4body.py` checks the kits, that the steps of both workflows are the parts of their kit, and the check tool on broken records.
+- `tools/test_g4body.py` checks the kits, that the steps of both workflows are the parts of their kit, the text of their step "Hash outputs" on every
+  kind of results folder, and the check tool on broken records.
 
 ## Self-test
 

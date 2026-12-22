@@ -10,6 +10,7 @@ import pathlib
 import re
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -78,7 +79,8 @@ class Kits(unittest.TestCase):
         """every call of the kits for table v0.2.6 is still there: id, order, part, arguments, seed, expected outcome and the bytes of its matrices.
         `needs` is not part of it: it only says which further functions a call reaches, and the table now names seven more of them. NAMED lists them
         with the functions whose calls they stand in, and the number of older calls that name them in the disclosed run and in the trial.
-        The matrices of part own_eig have new seeds, so their bytes are left out; test_the_seeds_of_own_eig looks at them."""
+        The matrices of part own_eig have new seeds, so their bytes are left out; test_the_seeds_of_own_eig looks at them. The fine-tuning call on
+        20 nodes has another matrix and is left out; the trial's calls counted as group a, before its parts got the groups of the disclosed run."""
         directed = [d + 'In' for d in ('In', 'Out')] + [d + 'Out' for d in ('In', 'Out')]
         NAMED = {'gtom': (['gtom2'], (2, 2)),
                  'assortativity_bin': (['assortativity_' + x for x in ['bin2'] + directed], (28, 28)),
@@ -87,16 +89,16 @@ class Kits(unittest.TestCase):
                  'edge_betweenness_wei': (['edge_betweenness_wei_length'], (12, 12)),
                  'path_transitivity': (['path_transitivity2'], (70, 59)),
                  'strengths_und_sign': (['strengths_und_sign_' + x for x in ('Spos', 'Sneg', 'vpos', 'vneg')], (16, 16))}
-        for at, (kit, want) in enumerate(((self.real, (1938, '9c6519ccbf3b4e71f588b6ee435c288eb2cafd6419d328a726975497ac6584cd')),
-                                          (self.trial, (1989, '2f7cb51b1d034855f64b9ec4e270baccd57d02b4f13245545b30a039f7d7b74a')))):
+        for at, (kit, want) in enumerate(((self.real, (1937, '0d326555b65e7b5f863e280a973f1b06c42697804795ebe420823e86c7c4e579')),
+                                          (self.trial, (1988, 'efffab69ea3bc6fcbfcffc8b404f42a0ad26030e9756e9b2acedd54b3f7f5d23')))):
             h, count, named = hashlib.sha256(), 0, dict.fromkeys(NAMED, 0)
             for part, calls in kit.parts.items():
-                for c in calls if part not in kit.added else ():
+                for c in calls if part not in kit.added and part != 'own_tune' else ():
                     x, needs = kit.index[part][c['id']], {n['fn'] for n in c['needs']}
                     for fn, (callers, _) in NAMED.items():
                         self.assertEqual(fn in needs, c['fn'] in callers, c['id'])
                         named[fn] += fn in needs
-                    h.update(json.dumps([{f: v for f, v in c.items() if f != 'needs'}, x['expect'], kit.group[part], part in kit.own, part in kit.busy]).encode())
+                    h.update(json.dumps([{f: v for f, v in c.items() if f != 'needs'}, x['expect'], 'a' if at else kit.group[part], part in kit.own, part in kit.busy]).encode())
                     for a in c['args']:
                         if a['kind'] in ('mat', 'columns', 'distances') and part != 'own_eig':
                             r, k, flat = kit.mats[a['value']]
@@ -144,6 +146,19 @@ class Kits(unittest.TestCase):
             self.assertEqual([kit.mats[c['args'][0]['value']][:2] for c in calls], [(10, w) for w in widths])
             self.assertTrue(all((c['op'], c['fn'], c['outs'], c['seed']) == ('prim', 'gram', ['G'], None) and kit.index['gram'][c['id']]['use'] == 'recorded' for c in calls))
 
+    def test_the_fine_tuning_call_has_an_asymmetric_network(self):
+        for kit in (self.real, self.trial):
+            (c,) = kit.parts['own_tune']
+            r, k, flat = kit.mats[c['args'][0]['value']]
+            self.assertEqual((c['id'], c['fn'], r, k), (kit.prefix + 'R18-a2-20-run', 'modularity_finetune_und_sign', 20, 20))
+            self.assertTrue(min(flat) < 0 < max(flat) and any(flat[20 * j + i] != flat[20 * i + j] for i in range(20) for j in range(i)))
+            self.assertFalse(any(flat[21 * i] for i in range(20)))
+
+    def test_the_trial_has_every_group_of_the_disclosed_run(self):
+        """a step after the battery sees in the trial the same kinds of results folder as in the run"""
+        self.assertEqual(set(self.trial.group.values()), set(self.real.group.values()))
+        self.assertEqual({p: self.real.group[p] for p in self.real.group if p in self.trial.group and self.real.group[p] != self.trial.group[p]}, {})
+
     def test_nothing_is_shared_between_the_kits(self):
         a, b = self.trial, self.real
         self.assertTrue(all(c.startswith('tr-') for p in a.index.values() for c in p))
@@ -187,6 +202,41 @@ class Kits(unittest.TestCase):
             self.assertIn(f"group: [{', '.join(sorted(set(kit.group.values())))}]", text)
 
 
+class HashOutputs(unittest.TestCase):
+    """the text of the step itself, run the way the runner does it, on made-up results folders"""
+
+    def run_step(self, flow, folder, files):
+        text = (FLOWS / flow).read_text(encoding='utf-8')
+        block = re.search(r'\n      - name: Hash outputs\n(?:        if: .*\n)        run: \|\n((?:          .*\n)+)', text)[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            (tmp / 'results' / folder).mkdir(parents=True)
+            for name, data in files.items():
+                path = tmp / 'results' / folder / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            (tmp / 'step.sh').write_text(re.sub('(?m)^          ', '', block))
+            done = subprocess.run(['bash', '-e', str(tmp / 'step.sh')], cwd=tmp, capture_output=True, text=True)
+            out = tmp / 'results' / folder / 'outputs_sha256.txt'
+            return done.returncode, out.read_text().splitlines() if out.is_file() else None
+
+    def test_every_kind_of_results_folder(self):
+        def sha(data):
+            return hashlib.sha256(data).hexdigest()
+        blobs = {'blobs/b.bin': b'2', 'blobs/a.bin': b'1'}
+        kinds = {'without phase1m': {'g4fn_x.jsonl': b'x', **blobs}, 'without any blob': {'g4fn_x.jsonl': b'x'},
+                 'phase1m without blobs': {'g4fn_x.jsonl': b'x', 'phase1m/measures.jsonl': b'm', **blobs},
+                 'phase1m with blobs': {'g4fn_x.jsonl': b'x', 'phase1m/measures.jsonl': b'm', 'phase1m/blobs/c.bin': b'3', **blobs}}
+        for flow, folder in (('ref-g4body.yml', 'g4body'), ('trial-g4body.yml', 'g4body-trial')):
+            for kind, files in kinds.items():
+                with self.subTest(f'{flow}, {kind}'):
+                    code, lines = self.run_step(flow, folder, files)
+                    want = [f'{sha(files[n])}  {n}' for n in ('g4fn_x.jsonl', 'phase1m/measures.jsonl') if n in files]
+                    joined = b''.join(files[n] for n in sorted(files) if n.endswith('.bin'))
+                    self.assertEqual(lines, want + [f'{sha(joined)}   blobs (concatenated, sorted by name)'])
+                    self.assertEqual(code, 0, 'the step ends with an error although every line is written')
+
+
 def made_up(kit, expect, folder):
     """records that pass: one zero word per output, the expected error where there is one, MATLAB's own number where the check knows it"""
     results, session = folder / 'results', folder / 'reached'
@@ -228,15 +278,15 @@ class Check(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp)
 
-    def look(self, change=None):
-        """(faults, differences, notes) of a copy of the good records after one change"""
+    def look(self, change=None, groups=None, born=None, limits=None):
+        """(faults, differences, notes) of a copy of the good records after one change, over all groups or those named"""
         d = self.tmp / 'copy'
         shutil.copytree(self.tmp / 'good', d)
         try:
             if change:
                 change(d)
-            faults, differ, notes, _ = C.examine(d / 'results', self.tmp / 'kit', 'a', d / 'reached', self.expect)
-            return faults, differ, notes
+            got = [C.examine(d / 'results', self.tmp / 'kit', g, d / 'reached', self.expect, born, limits) for g in groups or sorted(self.expect['groups'])]
+            return tuple(sorted({x for r in got for x in r[k]}) for k in range(3))
         finally:
             shutil.rmtree(d)
 
@@ -298,7 +348,8 @@ class Check(unittest.TestCase):
         ]
         for message, where, change in cases:
             with self.subTest(message):
-                self.assertTrue(any(message in x for x in self.look(change)[where]), self.look(change)[where][:3])
+                got = self.look(change)[where]
+                self.assertTrue(any(message in x for x in got), got[:3])
 
     def add(self, d, line):
         with open(d / 'results/g4fn_std1.jsonl', 'a') as fh:
@@ -319,26 +370,68 @@ class Check(unittest.TestCase):
         faults, differ, notes = self.look(self.edit('own_r14_m78', lambda r: True, lambda r: r.update(outputs={}, error={'identifier': 'MATLAB:x', 'message': '', 'top': 'eig:1'})))
         self.assertEqual((faults, differ), ([], []))
 
+    def test_a_call_stopped_by_the_step_limit_is_named_as_that(self):
+        def cut(part, lines):
+            def change(d):
+                path = d / f'results/g4fn_{part}.jsonl'
+                path.write_text(''.join(path.read_text().splitlines(True)[:lines]))
+            return change
+        limits = C.step_limits(True)
+        said = f"stopped by the step limit of {limits['own_tune']} minutes"
+        for seconds, later, named in ((0, 1000, True), (40, 1000, True), (-250, 1000, False), (3600, 5000, False), (0, None, False)):
+            born = {'gate_open.txt': 100, 'g4fn_env.jsonl': 200, 'g4fn_own_tune.jsonl': 1000}
+            if later:
+                born.update({'g4fn_own_r19a_x.jsonl': 1000 + 60 * limits['own_tune'] + seconds, 'gate_close.txt': 90000})
+            faults, _, _ = self.look(cut('own_tune', 1), 'c', born, limits)
+            self.assertEqual(faults, ['own_tune: tr-R18-a2-20-run: no record' + (': ' + said if named else '')], (seconds, later))
+        # a part of several calls: the one that ran and those that never began; a call that may never return is listed, not a fault
+        part = next(p for p in self.expect['own'] if len(self.expect['parts'][p]) > 1 and p not in self.expect['busy'])
+        born = {f'g4fn_{part}.jsonl': 1000, 'gate_close.txt': 1000 + 60 * limits[part]}
+        faults, _, _ = self.look(cut(part, 1), 'c', born, limits)
+        self.assertEqual(len(faults), 2 * len(self.expect['parts'][part]) - 1)
+        self.assertTrue(all('stopped by the step limit' in x for x in faults))
+        born = {'g4fn_own_r11_r1_1.jsonl': 1000, 'gate_close.txt': 1000 + 60 * limits['own_r11_r1_1']}
+        faults, _, notes = self.look(cut('own_r11_r1_1', 1), 'b', born, limits)
+        self.assertEqual(faults, [])
+        self.assertTrue(any('stopped by the step limit' in n and 'may never return' in n for n in notes))
+
+    def test_the_step_limits_are_read_from_the_workflows(self):
+        for trial, gen in ((True, TRIAL), (False, REAL)):
+            limits = C.step_limits(trial)
+            self.assertLessEqual({'env', *gen.make().parts}, set(limits))
+        self.assertEqual((C.step_limits(False)['own_tune'], C.step_limits(True)['own_tune']), (20, 5))
+
+    def test_creation_times(self):
+        born = C.created(self.tmp / 'good/results')
+        self.assertTrue(set(born) <= {f'g4fn_{p}.jsonl' for p in ['env', *self.expect['parts']]})
+        self.assertEqual(C.created(self.tmp / 'nothing'), {})
+
     def test_the_verdict(self):
-        good = {'cpu.txt': 'CPU approved: X\n', 'gate/gate_close.txt': 'GRAPH_GATE_PASS\n', 'trial_check.txt': 'TRIAL_CHECK_PASS group=a\n',
-                'outputs_sha256.txt': ''.join(f'{"b" * 64}  g4fn_{p}.jsonl\n' for p in ['env', *self.expect['groups']['a']])}
+        def passing(g):
+            return {'cpu.txt': 'CPU approved: X\n', 'gate/gate_close.txt': 'GRAPH_GATE_PASS\n', 'trial_check.txt': f'TRIAL_CHECK_PASS group={g}\n',
+                    'outputs_sha256.txt': ''.join(f'{"b" * 64}  g4fn_{p}.jsonl\n' for p in ['env', *self.expect['groups'][g]])}
+        B = next(g for g, parts in self.expect['groups'].items() if self.expect['busy'][0] in parts)          # the group of the calls that may hang
+        good = passing(B)
         refused = {'cpu.txt': 'x\n', 'refused.txt': 'REFUSED\tdraw\tCPU rejected: Y\n'}
         busy = f"g4fn_{self.expect['busy'][0]}.jsonl"
 
-        def state(draws, ends=None):
+        def state(draws, ends=None, others=2):
+            """draws: of group B; every other group has `others` draws that pass"""
             d = self.tmp / 'verdict'
             (d / 'zips').mkdir(parents=True)
             try:
                 jobs, arts = [], []
-                for k, members in enumerate(draws, 1):
-                    jobs.append({'name': f'battery (ubuntu-22.04, {k}, a)', 'conclusion': (ends or {}).get(k, 'success'), 'steps': []})
+                every = [(k, B, m, (ends or {}).get(k, 'success')) for k, m in enumerate(draws, 1)]
+                every += [(k, g, passing(g), 'success') for g in self.expect['groups'] if g != B for k in range(1, others + 1)]
+                for k, g, members, end in every:
+                    jobs.append({'name': f'battery (ubuntu-22.04, {k}, {g})', 'conclusion': end, 'steps': []})
                     buf = io.BytesIO()
                     with zipfile.ZipFile(buf, 'w') as z:
                         for name, text in members.items():
                             z.writestr(name, text)
-                    name = f'trial-draw-g4body-ubuntu-22.04-{k}-a-a1'
+                    name = f'trial-draw-g4body-ubuntu-22.04-{k}-{g}-a1'
                     (d / 'zips' / f'{name}.zip').write_bytes(buf.getvalue())
-                    arts.append({'id': k, 'name': name, 'expired': False, 'digest': 'sha256:' + hashlib.sha256(buf.getvalue()).hexdigest(),
+                    arts.append({'id': len(arts) + 1, 'name': name, 'expired': False, 'digest': 'sha256:' + hashlib.sha256(buf.getvalue()).hexdigest(),
                                  'workflow_run': {'id': int(RUN), 'head_sha': SHA}})
                 for name, rows in (('jobs', jobs), ('arts', arts)):
                     (d / name).write_text(''.join(json.dumps(r) + '\n' for r in rows))
@@ -347,6 +440,7 @@ class Check(unittest.TestCase):
                 shutil.rmtree(d)
         self.assertEqual(state([good, good, refused])[0], 'PASS')
         self.assertEqual(state([good, refused])[0], 'COVERAGE')
+        self.assertEqual(state([good, good], others=1)[0], 'COVERAGE')
         for name, text in (('trial_check.txt', 'TRIAL_CHECK_FAIL\n'), ('gate/gate_close.txt', 'no\n'), ('outputs_sha256.txt', good['outputs_sha256.txt'].replace('b', 'c', 3)),
                            ('outputs_sha256.txt', '')):
             self.assertEqual(state([good, good, {**good, name: text}])[0], 'FAIL', name)

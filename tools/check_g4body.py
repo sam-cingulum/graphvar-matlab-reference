@@ -20,6 +20,8 @@ usage:
   check_g4body.py records RESULTS KIT --group G [--reached DIR]
       The same reading for one job of the disclosed run, from KIT/index.json and KIT/plan.json. Exit 1 only for a missing record (as above) and
       a fault of the harness; every other difference from the expected outcome is listed: it is a result of the run.
+      In both, a call without a record is named as stopped by the step limit when its step ran as long as the workflow lets it: the time from the
+      creation of its g4fn_<part>.jsonl, at the first call, to that of the next file of a later step. Without these times it is only `no record`.
   check_g4body.py fetch-list ARTIFACTS.jsonl RUN ATTEMPT
   check_g4body.py verdict JOBS.jsonl ARTIFACTS.jsonl ZIPS RUN ATTEMPT SHA BATTERY_RESULT TRIAL_EXPECT.json
       The trial's verdict, by the rules of tools/trial_check.py (whose readers it uses): TRIAL_VERDICT_PASS (exit 0) needs 2 approved draws or
@@ -34,6 +36,7 @@ import os
 import pathlib
 import re
 import struct
+import subprocess
 import sys
 
 sys.dont_write_bytecode = True
@@ -43,6 +46,7 @@ import trial_check as T  # noqa: E402
 
 BATTERY = 'g4body'
 REACHED = 'results/session/reached'
+FLOWS = HERE.parent / '.github' / 'workflows'
 MIN_APPROVED = 2
 
 
@@ -185,10 +189,38 @@ def reached(folder, parts):
     return out
 
 
-def examine(results, kit, group, reached_dir, expect):
+def step_limits(trial):
+    """part -> minutes, as the workflow has them"""
+    text = (FLOWS / f"{'trial' if trial else 'ref'}-{BATTERY}.yml").read_text(encoding='utf-8')
+    return {m[1]: int(m[2]) for m in re.finditer(r'(?m)^      - name: "\w+ g4body, part (\w+) .*\n(?:        .*\n)*?        timeout-minutes: (\d+)$', text)}
+
+
+def created(results):
+    """file name -> second of its creation, for the record files and the gate's; empty where the file system does not keep it"""
+    files = sorted(pathlib.Path(results).glob('g4fn_*.jsonl')) + sorted(p for p in (pathlib.Path(results) / 'gate').glob('*') if p.is_file())
+    if not files:
+        return {}
+    run = subprocess.run(['stat', '-c', '%W %n', *map(str, files)], capture_output=True, text=True)
+    rows = [ln.split(' ', 1) for ln in run.stdout.splitlines()]
+    return {pathlib.Path(n).name: int(t) for t, n in rows if t.isdigit() and int(t) > 0}
+
+
+def stopped(part, born, limits):
+    """the words for a call without a record whose step ran to its limit, else ''. Both times are taken after MATLAB has started, so their distance is
+    the limit give or take the difference of two starts: a quarter of the limit, 2 minutes at most, is allowed for that"""
+    start, minutes = born.get(f'g4fn_{part}.jsonl'), limits.get(part)
+    later = [t for t in born.values() if start is not None and t > start]
+    if not later or minutes is None:
+        return ''
+    slack = min(15 * minutes, 120)
+    return f': stopped by the step limit of {minutes} minutes' if abs(min(later) - start - 60 * minutes) <= slack else ''
+
+
+def examine(results, kit, group, reached_dir, expect, born=None, limits=None):
     """(faults, differences, notes, text lines): faults always fail; differences fail the trial only"""
     results, kit = pathlib.Path(results), pathlib.Path(kit)
     words, named = Words(results), {}
+    born, limits = created(results) if born is None else born, limits or {}
     faults, differ, notes, lines = [], [], [], []
     parts = expect['groups'][group]
     lines.append(f"{'part':<34} {'calls':>5} {'records':>7} {'errors':>6} {'faults':>6} {'differ':>6}")
@@ -198,12 +230,13 @@ def examine(results, kit, group, reached_dir, expect):
         faults += [f'{part}: {b}' for b in bad]
         records = records or {}
         errors = 0
+        why = stopped(part, born, limits) if any(c not in records for c in specs) else ''
         for case, spec in specs.items():
             r = records.get(case)
             if case + '-begin' not in records:
-                faults.append(f'{part}: {case}: never started')
+                faults.append(f'{part}: {case}: never started{why}')
             if r is None:
-                (notes if part in expect['busy'] else faults).append(f'{part}: {case}: no record' + (' (this call may never return)' if part in expect['busy'] else ''))
+                (notes if part in expect['busy'] else faults).append(f'{part}: {case}: no record{why}' + (' (this call may never return)' if part in expect['busy'] else ''))
                 continue
             errors += T.has_error(r)
             fault, other = outcome(r, spec)
@@ -331,7 +364,7 @@ def check(argv, trial):
         else:
             raise ValueError(f'unknown option {rest[0]}')
         rest = rest[2:]
-    faults, differ, notes, lines = examine(results, kit, group, folder, expectation(kit, trial))
+    faults, differ, notes, lines = examine(results, kit, group, folder, expectation(kit, trial), limits=step_limits(trial))
     head = 'TRIAL_CHECK' if trial else 'RECORDS_CHECK'
     bad = faults + differ if trial else faults
     print(f"{head}_{'FAIL' if bad else 'PASS'} group={group} faults={len(faults)} differ={len(differ)}", '', *lines, sep='\n')
