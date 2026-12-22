@@ -20,12 +20,12 @@ TRIAL_EXPECT_RUN5.json
   groups    a: rz5 env5; b: lab5 md5 (the workflow's two groups of parts)
   harness_code   the files whose functions are the harness's own: an error raised in one of them is never an allowed GraphVar error
   parts     per part, every record `case` the driver writes, in order: kind, error (null, or the exact identifier and top frame the record
-            must carry), outputs, n (job records), optional_if_error_of (only when set), and, only when true:
+            must carry), outputs, n (job records), optional_if_error_of and nested (only when set), and, only when true:
             as_read    recorded as MATLAB wrote it, unscored
             any_error  (R80 (2); as_read records only: lab5 arm G, the rz5 b1 arm-G twins, env5) the outcome is not known yet, so a
                        GraphVar error is allowed and listed; a harness error is not
             may_fail   (env5 only) a missing or failed record does not decide the verdict (design section 8)
-  THE OUTCOME TABLE is EXPECT_ERROR_RUN5 and EXPECT_STOP_RUN5 below. Between the first trial and the real run only this table (and so
+  THE OUTCOME TABLE is EXPECT_ERROR_RUN5, EXPECT_STOP_RUN5 and EXPECT_NESTED_RUN5 below. Between the first trial and the real run only this table (and so
   TRIAL_EXPECT_RUN5.json) may change. After trial 1 every any_error case of lab5 and rz5 gets its exact outcome here, so the trial that
   clears the real run has any_error on env5 only.
 """
@@ -59,6 +59,8 @@ B1_ZERO = 3                        # the 1-based position of the one edge-less s
 EXPECT_ERROR_RUN5 = {}
 # jobs that end without an error and without success (res 0), so that the driver writes no record after the job's own
 EXPECT_STOP_RUN5 = set()
+# case -> [{'field': 'files_group', 'name': ..., 'identifier': ...}]: saved files of the record that MATLAB cannot load back (trial_check `nested`)
+EXPECT_NESTED_RUN5 = {}
 
 
 def rsfor(tag):
@@ -222,8 +224,11 @@ def records(d, errors=None, stops=()):
 def expected(d):
     parts = records(d, EXPECT_ERROR_RUN5, EXPECT_STOP_RUN5)
     cases = {c for part in parts.values() for c in part}
-    stray = sorted((set(EXPECT_ERROR_RUN5) | set(EXPECT_STOP_RUN5)) - cases)
+    stray = sorted((set(EXPECT_ERROR_RUN5) | set(EXPECT_STOP_RUN5) | set(EXPECT_NESTED_RUN5)) - cases)
     assert not stray, 'the outcome table names a case no record has: %s' % stray
+    for part in parts.values():
+        for case in set(part) & set(EXPECT_NESTED_RUN5):
+            part[case]['nested'] = EXPECT_NESTED_RUN5[case]
     return {'battery': 'p208-run5', 'kit': 'p208-run5-trial', 'driver': 'drivers/ref_p208_run5.m', 'harness_code': HARNESS_CODE,
             'groups': GROUPS, 'scale': [], 'parts': {p: parts[p] for g in GROUPS.values() for p in g}}
 

@@ -3755,5 +3755,259 @@ class P208R4WorkflowShapeTest(unittest.TestCase):
         self.assertIn("if: ${{ always() && steps.cpu.outputs.approved != '' }}", steps[-1])
 
 
+# ------------------------------------------------------------------------------------------------ the P2-08 run-5 lane: trial_check (R80)
+GEN_RUN5 = REPO / "tools" / "gen_p208_run5.py"
+GEN_RUN5_TRIAL = REPO / "tools" / "gen_p208_run5_trial.py"
+DRIVER_RUN5 = REPO / "drivers" / "ref_p208_run5.m"
+P208RUN5 = REPO / "drivers" / "p208run5"
+T5 = "trl5-"
+RUN5_DRAW = "trial-draw-p208-run5-"
+
+
+class TrialKitRun5Base(TrialKitR4Base):
+    """The run-5 trial kit (tools/gen_p208_run5_trial.py) generated once, besides the run-3 and run-4 trial kits of the bases."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.kit5 = pathlib.Path(cls._tmp.name) / "trial5"
+        run = run_py(GEN_RUN5_TRIAL, cls.kit5)
+        assert run.returncode == 0, run.stderr
+        cls.expect5 = json.loads((cls.kit5 / "TRIAL_EXPECT_RUN5.json").read_text())
+        cls.q5 = json.loads((cls.kit5 / "p208_run5_in.json").read_text())
+
+
+class TrialCheckRun5Test(TrialKitRun5Base):
+    """tools/trial_check.py RESULTS TRIAL_EXPECT_RUN5.json --group G: any_error, may_fail and the new notes, and the older lanes as before"""
+    ENV = T5 + "env5-start"
+    LAB = T5 + "lab-12-4-G"
+    B1 = T5 + "rz-b1-L-n8-v1-G"
+    GV_ERROR = {"identifier": "MATLAB:load:couldNotReadFile", "message": "m", "top": "GraphVar_GroupCommunity_Plot_HZ:62"}
+
+    def check(self, records, group, expect=None, step=None, raw=None):
+        with scratch_dir() as tmp:
+            tmp = pathlib.Path(tmp)
+            write_records(tmp / "res", records)
+            if step is not None:
+                (tmp / "res" / "env5_step.txt").write_text(step + "\n")
+            for name, text in (raw or {}).items():
+                (tmp / "res" / name).write_text(text)
+            path = tmp / "expect.json"
+            path.write_text(json.dumps(expect or self.expect5))
+            run = run_py(TRIAL_CHECK, tmp / "res", path, "--group", group)
+            return run.returncode, run.stdout
+
+    def find(self, rec, case):
+        return [r for lines in rec.values() for r in lines if r["case"] == case][0]
+
+    def drop(self, rec, *cases):
+        for part in rec:
+            rec[part] = [r for r in rec[part] if r["case"] not in cases]
+
+    def test_a_complete_run5_trial_passes_in_both_groups(self):
+        self.assertEqual(self.expect5["battery"], "p208-run5")
+        self.assertEqual(self.expect5["groups"], {"a": ["rz5", "env5"], "b": ["lab5", "md5"]})
+        for group, n in (("a", 5), ("b", 18)):
+            code, out = self.check(good_records(self.expect5, group), group, step="outcome=success seconds=41")
+            self.assertEqual(code, 0, out)
+            self.assertTrue(out.startswith(f"TRIAL_CHECK_PASS group={group}\n"), out)
+            self.assertIn(f"\nANY_ERROR_SPECS {n}\n", out)
+        code, out = self.check(good_records(self.expect5, "a"), "a", step="outcome=success seconds=41")
+        self.assertIn("\nENV5_OK (outcome=success seconds=41)\n", out)
+        self.assertIn(f"- env5: {self.ENV}: none\n", out)
+
+    def test_any_error_is_only_on_the_as_read_records_the_ruling_names(self):
+        marked = {c for p in self.expect5["parts"].values() for c, s in p.items() if s.get("any_error")}
+        want = {self.ENV}
+        for jb in self.q5["jobs"]:
+            if jb["arm"] == "G" and jb["part"] == "lab5":
+                want |= {jb["id"], jb["id"] + "-hz"}
+            if jb["arm"] == "G" and "-rz-b1-" in jb["id"]:
+                want |= {jb["id"], jb["id"] + "-np1"}
+        self.assertEqual(marked, want)
+        self.assertEqual(len(marked), 23)
+        for p in self.expect5["parts"].values():
+            for c, s in p.items():
+                if s.get("any_error"):
+                    self.assertTrue(s["as_read"], c)
+                    self.assertIsNone(s["error"], c)
+        for older in (self.expect, self.expect4):
+            self.assertNotIn("harness_code", older)
+            for p in older["parts"].values():
+                self.assertFalse([c for c, s in p.items() if "any_error" in s or "may_fail" in s])
+
+    def test_a_graphvar_error_is_allowed_and_listed_and_its_followers_may_be_absent(self):
+        rec = good_records(self.expect5, "b")
+        self.find(rec, self.LAB + "-hz")["error"] = dict(self.GV_ERROR)
+        code, out = self.check(rec, "b")
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"- lab5: {self.LAB}-hz: MATLAB:load:couldNotReadFile at GraphVar_GroupCommunity_Plot_HZ:62\n", out)
+        rec = good_records(self.expect5, "b")
+        self.find(rec, self.LAB)["error"] = {"identifier": "", "message": "m", "top": "GroupCommunity:318"}
+        self.drop(rec, self.LAB + "-hz-begin", self.LAB + "-hz")
+        code, out = self.check(rec, "b")
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"- lab5: {self.LAB}: (no identifier) at GroupCommunity:318\n", out)
+        self.assertIn(f"- lab5: {self.LAB}-hz: no record\n", out)
+        del self.find(rec, self.LAB)["error"]                        # absent followers without an error of the job stay a problem
+        code, out = self.check(rec, "b")
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"- lab5: {self.LAB}-hz: no record\n", out)
+        rec = good_records(self.expect5, "a")
+        self.find(rec, self.B1 + "-np1")["error"] = {"identifier": "MATLAB:x:y", "message": "m", "top": "GroupCommunity_nonpar_Q:90"}
+        code, out = self.check(rec, "a")
+        self.assertEqual(code, 0, out)
+
+    def test_a_harness_error_is_never_allowed(self):
+        tops = {"P208 identifier": {"identifier": "P208:wrapE:call", "message": "m", "top": "GroupCommunity:10"},
+                "driver function": {"identifier": "MATLAB:x:y", "message": "m", "top": "hz_call:905"},
+                "driver main": {"identifier": "MATLAB:x:y", "message": "m", "top": "ref_p208_run5:70"},
+                "anonymous in a driver function": {"identifier": "MATLAB:x:y", "message": "m", "top": "one_text/@(v)f(v):4"},
+                "run-5 common": {"identifier": "MATLAB:x:y", "message": "m", "top": "p208_num_text:26"},
+                "pinned function": {"identifier": "MATLAB:x:y", "message": "m", "top": "p208_select_num:41"},
+                "no top frame": {"identifier": "MATLAB:x:y", "message": "m"}}
+        for why, error in tops.items():
+            for group, part, case in (("b", "lab5", self.LAB), ("a", "rz5", self.B1), ("a", "env5", self.ENV)):
+                rec = good_records(self.expect5, group)
+                self.find(rec, case)["error"] = dict(error)
+                code, out = self.check(rec, group)
+                self.assertEqual(code, 1, f"{why} {case}\n{out}")
+                self.assertRegex(out, rf"(?m)^- {part}: {re.escape(case)}: harness error ", why)
+        rec = good_records(self.expect5, "a")
+        self.find(rec, self.ENV)["notes"]["fig"] = {"start_error": {"identifier": "MATLAB:UndefinedFunction", "message": "m",
+                                                                    "top": "do_env5:381"}}
+        self.assertEqual(self.check(rec, "a")[0], 1)
+
+    def test_any_error_without_as_read_or_beside_an_exact_error_is_a_problem(self):
+        for change in ({"as_read": False}, {"error": dict(self.GV_ERROR)}):
+            expect = json.loads(json.dumps(self.expect5))
+            expect["parts"]["lab5"][self.LAB].update(change)
+            rec = good_records(self.expect5, "b")
+            self.find(rec, self.LAB)["error"] = dict(self.GV_ERROR)
+            code, out = self.check(rec, "b", expect)
+            self.assertEqual(code, 1, out)
+            self.assertIn("any_error is only for a record marked as_read without an exact expected error", out)
+
+    def test_an_as_read_record_without_any_error_still_needs_its_exact_outcome(self):
+        rec = good_records(self.expect5, "b")
+        self.find(rec, T5 + "md-gc1-N-hz")["error"] = dict(self.GV_ERROR)
+        code, out = self.check(rec, "b")
+        self.assertEqual(code, 1, out)
+        rec = good_records(self.expect5, "b")
+        self.find(rec, T5 + "lab-12-4-E")["error"] = dict(self.GV_ERROR)
+        self.assertEqual(self.check(rec, "b")[0], 1)
+
+    def test_a_missing_or_failed_env5_does_not_decide(self):
+        rec = good_records(self.expect5, "a")
+        del rec["env5"]                                              # the step was killed: no file at all
+        code, out = self.check(rec, "a", step="outcome=failure seconds=1200")
+        self.assertEqual(code, 0, out)
+        self.assertIn("\nENV5_NO_RECORD (outcome=failure seconds=1200)\n", out)
+        code, out = self.check(rec, "a", raw={"p208_env5.jsonl": '{"case": "trl5-env5-st'})        # killed while writing
+        self.assertEqual(code, 0, out)
+        self.assertIn("\nENV5_NO_RECORD (step outcome not recorded)\n", out)
+        rec = good_records(self.expect5, "a")
+        self.find(rec, self.ENV)["notes"]["fig"] = {"start_error": {"identifier": "MATLAB:hg:x", "message": "m", "top": "GraphVar:88"}}
+        code, out = self.check(rec, "a", step="outcome=success seconds=9")
+        self.assertEqual(code, 0, out)
+        self.assertIn("\nENV5_ERROR_RECORDED (outcome=success seconds=9)\n", out)
+        self.assertIn(f"- env5: {self.ENV}: MATLAB:hg:x at GraphVar:88\n", out)
+        rec = good_records(self.expect5, "a")
+        self.drop(rec, T5 + "rz-L-n3-v1-eq-E-np1")                   # any other missing record still decides
+        self.assertEqual(self.check(rec, "a")[0], 1)
+        rec = good_records(self.expect5, "a")
+        rec["env5"].append({"case": T5 + "other", "part": "env5", "outputs": {}, "notes": {}})
+        self.assertEqual(self.check(rec, "a")[0], 1)
+
+    def test_label_hex_and_e_names_are_not_nested_faults(self):
+        rec = good_records(self.expect5, "b")
+        job = self.find(rec, T5 + "lab-0-m0-4-E")
+        job["notes"]["label_hex"] = ["0000000000000000", "8000000000000000", []]
+        job["notes"]["e_names"] = [{"group": 1, "name": "0", "gv_class": "char", "gv_codes": 0},
+                                   {"group": 2, "name": "4", "gv_class": "char", "gv_codes": 4}]
+        code, out = self.check(rec, "b")
+        self.assertEqual(code, 0, out)
+
+    def test_the_outcome_table_replaces_any_error_by_the_exact_outcome(self):
+        gen = load_module("gen_p208_run5_trial_for_table", GEN_RUN5_TRIAL)
+        hz = self.LAB + "-hz"
+        error = {"identifier": "MATLAB:load:couldNotReadFile", "top": "GraphVar_GroupCommunity_Plot_HZ:62"}
+        parts = gen.records(self.q5, {self.LAB: None, hz: error}, {T5 + "lab-nan-4-G"})
+        lab = parts["lab5"]
+        for case, want in ((self.LAB, None), (hz, error)):
+            self.assertEqual(lab[case]["error"], want)
+            self.assertNotIn("any_error", lab[case])
+            self.assertTrue(lab[case]["as_read"])
+        self.assertNotIn("optional_if_error_of", lab[hz])
+        self.assertIn(T5 + "lab-nan-4-G", lab)
+        self.assertNotIn(T5 + "lab-nan-4-G-hz", lab)
+        known = {c: None for c in gen.any_error_cases(self.q5) if c != self.ENV}
+        left = [c for p in gen.records(self.q5, known).values() for c, s in p.items() if s.get("any_error")]
+        self.assertEqual(left, [self.ENV])
+
+    def test_the_older_lanes_print_none_of_the_new_lines(self):
+        for expect, groups in ((self.expect, "abcd"), (self.expect4, "ab")):
+            for group in groups:
+                code, out = self.check(good_records(expect, group), group, expect)
+                self.assertEqual(code, 0, out)
+                self.assertNotIn("ANY_ERROR_SPECS", out)
+                self.assertNotRegex(out, "(?m)^ENV")
+
+
+class TrialVerdictRun5Test(TrialKitRun5Base):
+    """tools/trial_check.py verdict on the run-5 lane: battery p208-run5, the env5 lines, and env5 left out of the identical-outputs check"""
+    RUN, SHA = "5353", "d" * 40
+
+    def verdict(self, expect, env5=("5" * 64, "5" * 64), rz5=("9" * 64, "9" * 64), status="ENV5_OK (outcome=success seconds=41)"):
+        """two approved draws per group; env5 and rz5: the sha256 of the part's file in each group-a draw (None: no file)"""
+        with scratch_dir() as tmp:
+            tmp = pathlib.Path(tmp)
+            zips = tmp / "zips"
+            zips.mkdir()
+            jobs, listing = [], []
+            for number, (g, d) in enumerate([(g, d) for g in "ab" for d in (0, 1)], 1):
+                o = "ubuntu-24.04"
+                jobs.append({"name": f"battery ({o}, {d + 1}, {g})", "conclusion": "success", "steps": []})
+                lines = [(env5[d], "p208_env5.jsonl"), (rz5[d], "p208_rz5.jsonl")] if g == "a" else [("7" * 64, "p208_lab5.jsonl")]
+                members = {"cpu.txt": "CPU approved: AMD EPYC 7763 64-Core Processor\n", "gate/gate_open.txt": "GRAPH_GATE_OPEN_OK\n",
+                           "gate/gate_close.txt": "GRAPH_GATE_PASS\n",
+                           "trial_check.txt": f"TRIAL_CHECK_PASS group={g}\n\n" + (status + "\n" if g == "a" else ""),
+                           "outputs_sha256.txt": "".join(f"{h}  {n}\n" for h, n in lines if h) + "2" * 64 + " blobs (concatenated)\n"}
+                buffer = io.BytesIO()
+                with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+                    for member, text in members.items():
+                        archive.writestr(member, text)
+                name = f"{RUN5_DRAW}{o}-{d + 1}-{g}-a1"
+                (zips / f"{name}.zip").write_bytes(buffer.getvalue())
+                listing.append({"id": number, "name": name, "expired": False,
+                                "digest": "sha256:" + hashlib.sha256(buffer.getvalue()).hexdigest(),
+                                "workflow_run": {"id": int(self.RUN), "head_sha": self.SHA}})
+            (tmp / "jobs.jsonl").write_text("".join(json.dumps(j) + "\n" for j in jobs))
+            (tmp / "artifacts.jsonl").write_text("".join(json.dumps(a) + "\n" for a in listing))
+            (tmp / "expect.json").write_text(json.dumps(expect))
+            env = {k: v for k, v in os.environ.items() if k != "GITHUB_STEP_SUMMARY"}
+            run = run_py(TRIAL_CHECK, "verdict", tmp / "jobs.jsonl", tmp / "artifacts.jsonl", zips, self.RUN, "1", self.SHA, "success",
+                         tmp / "expect.json", env=env)
+            return run.returncode, run.stdout
+
+    def test_the_lane_passes_and_shows_the_env5_lines(self):
+        code, out = self.verdict(self.expect5)
+        self.assertEqual(code, 0, out)
+        self.assertTrue(out.rstrip().endswith("TRIAL_VERDICT_PASS"), out)
+        self.assertIn("## P2-08 trial verdict (p208-run5)", out)
+        self.assertIn("ANY_ERROR_SPECS 23 ", out)
+        self.assertEqual(out.count(": ENV5_OK (outcome=success seconds=41)"), 2)
+
+    def test_env5_that_differs_or_is_absent_does_not_decide_but_any_other_part_does(self):
+        self.assertEqual(self.verdict(self.expect5, env5=("5" * 64, "6" * 64))[0], 0)
+        self.assertEqual(self.verdict(self.expect5, env5=("5" * 64, None))[0], 0)
+        code, out = self.verdict(self.expect5, rz5=("9" * 64, "8" * 64))
+        self.assertEqual(code, 1, out)
+        self.assertIn("p208_rz5.jsonl", out)
+        strict = json.loads(json.dumps(self.expect5))
+        del strict["parts"]["env5"][T5 + "env5-start"]["may_fail"]
+        self.assertEqual(self.verdict(strict, env5=("5" * 64, "6" * 64))[0], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
