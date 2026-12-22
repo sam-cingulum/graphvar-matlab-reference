@@ -15,7 +15,7 @@
  *   [Ah, tau, info]        = kp207d('gehrd', A, ilo, ihi)            optimal workspace
  *   [Ah, tau, info]        = kp207d('gehrd_lw', A, ilo, ihi, lwork)  given workspace
  *   [Q, info]              = kp207d('orghr', Ah, tau, ilo, ihi)
- *   [T, Z, wr, wi, info]   = kp207d('hseqr', H, Z, ilo, ihi, job, compz)   optimal workspace
+ *   [T, Z, wr, wi, info]   = kp207d('hseqr', H, Z, ilo, ihi, job, compz)   workspace max(optimal, 11 n)
  *   [VR, m, info]          = kp207d('trevc', T, Z, howmny)           dtrevc_ side 'R'; howmny 'B' = back-transform
  *                                                                          into Z, 'A' = eigenvectors of T (Z unused)
  *   [V, info]              = kp207d('gebak', scale, ilo, ihi, V, side)     job 'B'
@@ -189,7 +189,7 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[]) {
         I lda = n > 0 ? n : 1, ilo = (I)num(prhs[3], "ilo"), ihi = (I)num(prhs[4], "ihi");
         double *wr = mxCalloc(lda, sizeof(double)), *wi = mxCalloc(lda, sizeof(double));
         dhseqr_(c1, c2, &n, &ilo, &ihi, mxGetPr(H), &lda, wr, wi, mxGetPr(Z), &lda, &wq, &lw, &info);
-        lw = (I)wq;
+        lw = (I)wq > 11 * n ? (I)wq : 11 * n;
         double *work = mxMalloc((size_t)(lw > 1 ? lw : 1) * sizeof(double));
         dhseqr_(c1, c2, &n, &ilo, &ihi, mxGetPr(H), &lda, wr, wi, mxGetPr(Z), &lda, work, &lw, &info);
         plhs[0] = H;
