@@ -60,7 +60,27 @@ TNAMESX = ['5% b', 'in\\out', '\'q\' "w"', 'c, d; e', ' front', 'Same', 'Same', 
 # ------------------------------------------------------------------------------------------------ the outcome table (the only part that may change)
 # case -> {'identifier': ..., 'top': ...}: the record carries exactly this error; case -> None: the record carries no error (known, exact).
 # A case that is not here has no error, except the any_error cases (see any_error_cases), whose outcome trial 1 will show.
-EXPECT_ERROR_RUN7 = {}
+EXPECT_ERROR_RUN7 = {
+    'trl7-md-c7-L-hz': None,
+    'trl7-md-c7e-L-hz': None,
+    'trl7-md-c8-L-hz': None,
+    'trl7-md-c12-L-hz': None,
+    'trl7-md-iso-L-hz': None,
+    'trl7-md-m14-L-hz': None,
+    'trl7-md-m14-N-hz': None,
+    'trl7-md-gc2-m-L-hz': None,
+    'trl7-md-c11-L-hz': None,
+    'trl7-md-thr-p2-L-hz': None,
+    'trl7-md-thr-a2-L-hz': None,
+    'trl7-md-o2-L-hz': None,
+    'trl7-md-q4-L-hz': None,
+    'trl7-md-o5-L-hz': None,
+    'trl7-md-o7-N-hz': None,
+    'trl7-md-o8-L-hz': None,
+    'trl7-md-l8-L-hz': None,
+    'trl7-md-names-L-hz': None,
+    'trl7-md-namesx-L-hz': None,
+}
 # jobs that end without an error and without success (res 0), so that the driver writes no record after the job's own
 EXPECT_STOP_RUN7 = set()
 # case -> [{'field': 'files_group', 'name': ..., 'identifier': ...}]: saved files of the record that MATLAB cannot load back (trial_check `nested`)
