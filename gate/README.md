@@ -336,6 +336,24 @@ What differs from the run-6 lane:
   first expectation, a trial twin for every real job, no shared input), `TrialCheckRun7Test`, `TrialVerdictRun7Test`, `P208Run7WorkflowShapeTest`
   (the one driver call is run 6's on run 7's folders).
 
+### G4 part 1, the direct calls: `trial-g4body.yml` and `ref-g4body.yml`
+
+- **Battery.** `drivers/ref_g4fn.m` runs single calls of BCT 2019, GraphVar 2.03a, MATLAB and the bodies of the engine's rules, one record per call.
+  Which calls: `tools/g4/p212_calls.tsv`, the call table of graphvar-spec P2-12, verbatim. `tools/g4body_kit.py` refuses any other sha256, so a change
+  to the table is a new spec version and a change of that pin.
+- **Kits.** `tools/gen_g4body.py` (disclosed run, 268 and 379 nodes) and `tools/gen_g4body_trial.py` (trial, 24 and 30 nodes) run the same code with
+  their own seed text, set names and call ids. Every line of the table has at least one call in both. Each part has a kit folder of its own.
+- **Steps.** One per part. A step with `continue-on-error` holds only calls that are recorded and not compared (and, in the trial and the real run, the
+  fine-tuning call on 20 nodes); parts under `busy` in the kit's `plan.json` hold one call that may never return, with a short time limit.
+- **Check.** `tools/check_g4body.py`: `draw` and `verdict` for the trial (its rules are in its header; `tools/trial_check.py` is used, not changed), and
+  `records` for the disclosed run, which fails only for a missing record or a fault of the harness. Scoring is not done here.
+- **Files outside the compared results:** `results/session/timing` (seconds) and `results/session/reached` (which BCT, GraphVar and driver files MATLAB
+  had loaded). The trial lists every reached file that no line of the table names. The table is completed from that list before the trial that
+  clears the disclosed run.
+- **Between that trial and the disclosed run nothing of the driver, the kit code, the table or the check changes.** A changed expectation is a change in
+  `tools/g4body_kit.py` and needs a new trial.
+- `tools/test_g4body.py` checks the kits, that the steps of both workflows are the parts of their kit, and the check tool on broken records.
+
 ## Self-test
 
 `.github/workflows/gate-selftest.yml` runs `python3 -I gate/tests/test_gate.py` on every pull request, with no MATLAB.

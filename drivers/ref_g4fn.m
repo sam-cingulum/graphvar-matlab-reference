@@ -10,12 +10,15 @@ function ref_g4fn(bctDir, gvDir, kitDir, outDir, part, role)
 %     from   bct, gv, arme, rules, g4 or matlab     needs: list of {fn, from}, further functions that the call reaches
 %            or bundled: GraphVar's own copy of BCT, in front of BCT 2019 for this one call (line 45, recorded beside arm G)
 %   op  fn         outs = fn(args)                  op  prim       fn is cube, gram, tmul or eig
-%       rule       g3_rules(fn, handle, W)              construct  P1-01 section 4 with BCT's own threshold functions
+%       rule       g3_rules(fn, handle, W)              construct  P1-01 section 4 with BCT's own threshold functions;
+%                                                                  args R, keep, type, value, mode, rule, and P for type significance
 %       refuse     g4_refuse(fn, fields)                threshold  g4_threshold(texts, type)
 %       typed      str2double on a cell of texts, and on each text (line 10)
 % Writes outDir/g4fn_<part>.jsonl: a begin line and a record per call, or for part env one record with every path. Seconds go to the timing
 % file only, when role is given. An error of the called function is a result and goes into the record. An error of the kit or of the path
 % stops the part.
+% A result that isreal calls not real is stored as <name>_re and <name>_im, never under its own name, and notes.complex lists the name.
+% Which files MATLAB has loaded goes to results/session/reached/ (one text file per part), never into a record: it can differ from draw to draw.
 if nargin < 6, role = ''; end
 here = fileparts(mfilename('fullpath'));
 gvs = fullfile(gvDir, 'src');
@@ -66,12 +69,14 @@ for k = 1:numel(calls)
     end
     seconds = toc(t0);
     if strcmp(c.op, 'fn') && ~isempty(c.seed), rec.outputs.after = rand(1, 4); end      % the next draws, also after an error (line 66)
+    rec = split_complex(rec);
     [msg, id] = lastwarn;
     if ~isempty(msg), rec.notes.warning = struct('identifier', id, 'message', msg); end
     g3_record('emit', out, outDir, rec);
     if ~isempty(role), g3_record('timing', role, ['g4fn_' part], c.id, seconds); end
 end
 if count == 0, error('g4fn:part', 'the kit has no call in part %s', part); end
+reached_files(part, role, ctx);
 end
 
 % ------------------------------------------------------------------------------------------------ the calls
@@ -108,10 +113,31 @@ function o = typed(texts, o)
 % P2-12 line 10: a user's threshold texts become numbers by one call on the cell of all of them; single is one call per text, which must give
 % the same words
 o.value = str2double(texts);
-one = zeros(1, numel(texts));
+one = zeros(1, numel(texts));                                               % a text such as 1i makes both complex
 for k = 1:numel(texts), one(k) = str2double(texts{k}); end
 o.single = one;
-o.same = isequal(num2hex(o.value(:)), num2hex(one(:)));
+o.same = isreal(o.value) == isreal(one) && isequal(num2hex(real(o.value(:))), num2hex(real(one(:)))) ...
+    && isequal(num2hex(imag(o.value(:))), num2hex(imag(one(:))));
+end
+
+function rec = split_complex(rec)
+% The record writer keeps the real part only, without an error, when an array has more than 4,096 words. So the parts are stored apart, also
+% when the imaginary part is all zero: what isreal says is what counts.
+names = fieldnames(rec.outputs);
+o = struct();
+list = cell(1, 0);
+for k = 1:numel(names)
+    v = rec.outputs.(names{k});
+    if isreal(v)
+        o.(names{k}) = v;
+    else
+        o.([names{k} '_re']) = real(v);
+        o.([names{k} '_im']) = imag(v);
+        list{end + 1} = names{k}; %#ok<AGROW>
+    end
+end
+rec.outputs = o;
+if ~isempty(list), rec.notes.complex = list; end
 end
 
 function o = primitive(name, args, o)
@@ -134,12 +160,17 @@ switch name
 end
 end
 
-function W = construct(R, keep, type, value, mode, rule)
+function W = construct(R, keep, type, value, mode, rule, P)
 % P1-01 section 4, v4, steps A to C: no zero is rewritten on the way in, so a -0 stays unless a step sets the entry. value is the number, not
-% its text (line 10 has the texts). keep is one flag per region, or 0 x 0 for all regions.
+% its text (line 10 has the texts). keep is one flag per region, or 0 x 0 for all regions. P, the p-values, comes with type significance only
+% and is masked like R; an entry with P equal to value stays.
+if strcmp(type, 'significance') ~= (nargin > 6)
+    error('g4fn:construct:args', 'construct takes P for type significance, and only then');
+end
 if ~isempty(keep)
     keep = keep ~= 0;
     R = R(keep, keep);
+    if nargin > 6, P = P(keep, keep); end
 end
 n = size(R, 1);
 switch type
@@ -150,6 +181,10 @@ switch type
         W = threshold_absolute(R, value);
     case 'proportional'
         W = threshold_proportional(R, value);
+    case 'significance'
+        W = R;
+        W(P > value) = 0;
+        W(1:n + 1:end) = 0;
     otherwise
         error('g4fn:construct:type', 'no threshold type named %s', type);
 end
@@ -286,6 +321,34 @@ rec.outputs.threads = maxNumCompThreads;
 g3_record('emit', out, outDir, rec);
 if ~isempty(wrong), error('g4fn:path', '%s', wrong); end
 if own > 0, error('g4fn:path', 'GraphVar brings a str2double of its own'); end
+end
+
+function reached_files(part, role, ctx)
+% Every file of BCT, GraphVar and this harness that MATLAB has loaded since the session began (not only by the last call), and how many others.
+% The folder is neither hashed nor compared nor scored, like the one of the timing file.
+[m, x] = inmem('-completenames');
+f = [reshape(m, 1, numel(m)), reshape(x, 1, numel(x))];
+ours = cell(1, 0);
+other = 0;
+for k = 1:numel(f)
+    p = g3_record('path', f{k}, ctx);
+    if startsWith(p, '<BCT>/') || startsWith(p, '<GV>/') || startsWith(p, '<DRV>/')
+        ours{end + 1} = p; %#ok<AGROW>
+    else
+        other = other + 1;
+    end
+end
+ours = unique(ours);
+d = fullfile('results', 'session', 'reached');
+if ~isfolder(d), mkdir(d); end
+name = ['g4fn_' part '.txt'];
+if ~isempty(role), name = [role '_' name]; end
+fid = fopen(fullfile(d, name), 'w');
+if fid < 0, error('g4fn:open', 'cannot write the list of reached files'); end
+fprintf(fid, '# part %s: every file under BCT, GraphVar and drivers that MATLAB has loaded since this session began\n', part);
+for k = 1:numel(ours), fprintf(fid, '%s\n', ours{k}); end
+fprintf(fid, '# other files: %d\n', other);
+fclose(fid);
 end
 
 function stand_in(here, outDir)
