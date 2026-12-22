@@ -18,7 +18,8 @@ Two inputs differ from their real twins in kind, only so that no matrix is a rea
   - the edges of the rb6 graphs, of the single-module graph and of the separate pairs weigh 0.55 (RULING 117, point 2);
   - the second subject of trl6_x2 has no edge but a NON-ZERO DIAGONAL (RULING 110, question 3). A 2-by-2 matrix without an edge is otherwise
     all zeros, and that matrix is in the real kit, so tools/trial_check.py's overlap check would rightly refuse the trial kit. The diagonal
-    keeps the matrix edge-less and makes it the trial's own; the checker stays as it is.
+    makes the matrix the trial's own, and the checker stays as it is. No two regions are joined, but the matrix is not all zeros: the trial
+    has no rb6 subject of that kind, and the coverage note says so.
 
 TRIAL_EXPECT_RUN6.json
   battery   'p208-run6': the step names `Trial p208-run6, part <part> ...`, the draw records `trial-draw-p208-run6-<os>-<draw>-<group>-a<n>`
