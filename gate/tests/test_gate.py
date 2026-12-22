@@ -4009,5 +4009,388 @@ class TrialVerdictRun5Test(TrialKitRun5Base):
         self.assertEqual(self.verdict(strict, env5=("5" * 64, "6" * 64))[0], 1)
 
 
+# ------------------------------------------------------------------------------------------------ the P2-08 run-5 lane: kits, driver, workflows
+import ast  # noqa: E402
+import struct  # noqa: E402
+
+RUN5_PINNED = {   # byte copies of the files pinned before the first trial (the kit generator and the two clean-room label functions)
+    "tools/gen_p208_run5.py": "4bbd8eb95a0dbc778b4a5890785a2aecb717f9dd98b27c51e6b9776abc9f060c",
+    "drivers/p208run5/common/p208_label_name.m": "3eac1fdfc8c78da481cc3af7633e1e039a1de4f420c11ca5a4fafb52b0da8322",
+    "drivers/p208run5/common/p208_select_num.m": "ba2be3464d3c448034c977ae4d5e2aa63ecbc1b432451e381125f70ad4dd1b82",
+    "drivers/p208/common/p208_core_perm.m": "ce41c3e2ce0ce246232df9d9e66ee80239329eb4978b98b46c54fb42a29950d9"}
+RUN5_KIT = {"p208_run5_in.json": "ed88c13fedec63f62f18ce889a62372de672e6594a461c17a948cfec5a0e8808",
+            "p208_run5_in.bin": "6d6b1f0a068686752144b2788b158527506c296d5fae296257eb238207438d14"}
+# Run 4's lane stays byte-identical to harness d6d75af1: its driver, drivers/p208r4/**, two workflows and two generators, one digest as run 3's
+RUN4_FILES_DIGEST = "c634640ac6b9cad7d114dba860446339797efe93041e0a7e8342b9603fa435e7"
+
+
+def run4_files():
+    names = [p.relative_to(REPO).as_posix() for p in P208R4.rglob("*") if p.is_file()]
+    names += ["drivers/ref_p208_r4.m", ".github/workflows/ref-p208-r4.yml", ".github/workflows/trial-p208-r4.yml", "tools/gen_p208_r4.py",
+              "tools/gen_p208_r4_trial.py"]
+    return sorted(names)
+
+
+class P208Run5FrozenAndDriverTest(unittest.TestCase):
+    """drivers/ref_p208_run5.m is ref_p208_r4.m plus the design's section 7 changes; run 4's lane and the pinned files are untouched"""
+    R4 = DRIVER_R4.read_text()
+    R5 = DRIVER_RUN5.read_text()
+    CHANGED = {"ref_p208_r4", "set_arm", "reset_state", "make_workspace", "run_chain", "sel_inputs", "lab_text", "run_gc3"}
+    NEW = {"ref_p208_run5", "do_env5", "env5_controls", "env5_val", "env5_large", "is_1000", "label_bits", "one_text", "load_only"}
+
+    def test_run4_lane_is_byte_identical_to_d6d75af1(self):
+        h = hashlib.sha256()
+        for n in run4_files():
+            h.update(f"{n}\0{sha(REPO / n)}\n".encode())
+        self.assertEqual(h.hexdigest(), RUN4_FILES_DIGEST)
+
+    def test_the_pinned_files_are_byte_copies(self):
+        for name, want in RUN5_PINNED.items():
+            self.assertEqual(sha(REPO / name), want, name)
+        self.assertEqual(sorted(p.relative_to(P208RUN5).as_posix() for p in P208RUN5.rglob("*") if p.is_file()),
+                         ["common/p208_label_name.m", "common/p208_num_text.m", "common/p208_select_num.m", "wrapE/modularity_group_Louvain.m",
+                          "wrapE/modularity_group_Newman.m", "wrapE/p208_sel_cell.m"])
+
+    def test_every_function_the_change_list_does_not_name_is_byte_identical(self):
+        f4, f5 = matlab_functions(self.R4), matlab_functions(self.R5)
+        self.assertEqual(set(f5) - set(f4), self.NEW)
+        self.assertEqual(set(f4) - set(f5), {"ref_p208_r4"})
+        for name in sorted(set(f4) - self.CHANGED):
+            old, new = f4[name], f5[name]
+            if name in ("fig_val", "load_one"):                      # a new function stands before the heading that followed these two
+                old, new = (t.split("\n% ----")[0].rstrip("\n") for t in (old, new))
+            self.assertEqual(new, old, name)
+
+    def test_kit_parts_and_paths(self):
+        main = matlab_functions(self.R5)["ref_p208_run5"]
+        self.assertIn("inName = 'p208_run5_in';", main)
+        self.assertIn("case 'env5', do_env5(ctx);", main)
+        self.assertIn("case {'rz5', 'lab5', 'md5'}", main)
+        self.assertIn("otherwise, error('ref_p208_run5:part', 'unknown part %s', part);", main)
+        self.assertIn("'wrapE', fullfile(here, 'p208run5', 'wrapE')", main)
+        self.assertIn("'common5', fullfile(here, 'p208run5', 'common')", main)
+        self.assertIn("addpath(D.common, D.stubs, D.wrap, D.wrapN, D.common4, D.common5);", main)
+        self.assertIn("P208.e_names = {}; P208.e_calls = 0;", matlab_functions(self.R5)["reset_state"])
+
+    def test_no_label_is_written_with_the_short_general_format(self):
+        self.assertNotIn("%g", self.R5)
+        f = matlab_functions(self.R5)
+        self.assertIn("if lnum(i), l = p208_num_text(lx(i)); elseif iscell(lb), l = lb{i};", f["make_workspace"])
+        self.assertIn("p208_num_text", f["sel_inputs"])
+        self.assertIn("p208_num_text", f["one_text"])
+
+    def test_labels_come_from_the_kits_bits_and_are_checked_first(self):
+        f = matlab_functions(self.R5)
+        self.assertIn("x(i) = hex2num(hx{i});", f["label_bits"])
+        self.assertIn("if typecast(x(i), 'uint64') ~= u", f["label_bits"])
+        self.assertEqual(f["label_bits"].count("error('P208:kit:labelBits'"), 4)
+        rc = f["run_chain"]
+        first = rc.index("[lx, lnum] = label_bits(jb);")
+        for later in ("p208_select_num(", "p208_select(", "make_workspace(", "call_group("):
+            self.assertLess(first, rc.index(later), later)
+        self.assertIn("rec.notes.label_hex = reshape(jb.labels_hex, 1, []);", rc)
+
+    def test_the_numeric_selection_is_for_arm_E_GC2_jobs_with_only_numeric_labels(self):
+        rc = matlab_functions(self.R5)["run_chain"]
+        self.assertIn("numOn = selOn && all(lnum);", rc)
+        self.assertIn("[g1, g2, v1, v2] = p208_select_num(lx, selIn);", rc)
+        self.assertIn("labels2 = {p208_label_name(v1), p208_label_name(v2)};", rc)
+        self.assertIn("            [labels2, idx] = p208_select(selLabels, selIn);", rc)
+        self.assertIn("if numOn, P208.sel.values = [v1 v2]; end", rc)
+        self.assertIn("if ~strcmp(e.identifier, 'GV:group:moreThanTwoLabels'), rethrow(e); end", rc)
+
+    def test_the_gc3_core_E_branch_calls_the_existing_core_on_exactly_one_file_per_group(self):
+        f = matlab_functions(self.R5)
+        branch = f["run_gc3"].split("    % run 5, core E", 1)[1]
+        self.assertIn("A1 = load_only(gvd{1}, pat, 1);", branch)
+        self.assertIn("A2 = load_only(gvd{2}, pat, 2);", branch)
+        self.assertIn("S = p208_core_perm(reshape(A1.Result, 1, []), reshape(A2.Result, 1, []), np.nperm,", branch)
+        self.assertIn("np.doZh, np.doMInVIn, q_vals{1}.Result, q_vals{2}.Result, hz, c_vals{1}.Result, c_vals{2}.Result);", branch)
+        self.assertIn("recn.outputs.(['core_' fnm{k}]) = S.(fnm{k});", branch)
+        self.assertIn("if numel(f) ~= 1\n    error('P208:gc3:cOutFiles', 'group %d: %d files match", f["load_only"])
+
+    def test_env5_writes_its_one_record_before_a_teardown_with_delete(self):
+        e = matlab_functions(self.R5)["do_env5"]
+        self.assertEqual(e.count("emit(ctx.out, ctx.outDir, rec);"), 1)
+        self.assertLess(e.index("cd(pw);"), e.index("emit("))        # the results folder is a relative path
+        self.assertLess(e.index("emit("), e.index("delete(h(k))"))
+        code = "\n".join(line.split("%")[0] for line in e.splitlines())
+        self.assertNotRegex(code, r"(?<!f)close\(")
+        self.assertIn("fig.start_error = errs(err);", e)
+        self.assertIn("fig.start_note = 'OpeningFcn run';", e)
+        self.assertIn("'p208_env5_teardown.txt'", e)
+
+    def test_the_naming_hook(self):
+        cell = (P208RUN5 / "wrapE" / "p208_sel_cell.m").read_text()
+        self.assertIn("P208.e_calls = P208.e_calls + 1;", cell)
+        self.assertIn("if g > numel(P208.sel.values)\n        error('P208:wrapE:call'", cell)
+        self.assertIn("name = p208_label_name(P208.sel.values(g));", cell)
+        self.assertIn("    g = find(strcmp(P208.sel.labels, groups_label));", cell)
+        old = (P208R4 / "wrapE" / "p208_sel_cell.m").read_text()
+        self.assertEqual(cell.split("passed = numel(Ci);", 1)[1].replace("'label', name", "'label', groups_label"),
+                         old.split("passed = numel(Ci);", 1)[1])
+        for algo in ("Louvain", "Newman"):
+            old = (P208R4 / "wrapE" / f"modularity_group_{algo}.m").read_text().splitlines()
+            new = (P208RUN5 / "wrapE" / f"modularity_group_{algo}.m").read_text().splitlines()
+            self.assertEqual([new[0]] + new[3:5] + new[6:], [old[0]] + old[3:5] + old[6:])
+            self.assertEqual(new[5], "[Ci, groups_label] = p208_sel_cell(Ci, groups_label);")
+
+
+class P208Run5KitTest(unittest.TestCase):
+    """tools/gen_p208_run5.py (the pinned real kit) and tools/gen_p208_run5_trial.py (the trial kit)"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = scratch_dir()
+        root = pathlib.Path(cls._tmp.name)
+        cls.real, cls.trial, cls.run4, cls.run3 = root / "real", root / "trial", root / "run4", root / "run3"
+        assert run_py(GEN_RUN5, cls.real).returncode == 0
+        assert run_py(GEN_RUN5_TRIAL, cls.trial).returncode == 0
+        assert run_py(GEN_R4, cls.run4).returncode == 0
+        real_kits(cls.run3)
+        cls.q = json.loads((cls.real / "p208_run5_in.json").read_text())
+        cls.t = json.loads((cls.trial / "p208_run5_in.json").read_text())
+        cls.gen = load_module("gen_p208_run5_trial_for_test", GEN_RUN5_TRIAL)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_the_real_kit_is_the_pinned_one(self):
+        self.assertEqual({p.name: sha(p) for p in self.real.iterdir()}, RUN5_KIT)
+        self.assertEqual(len(self.q["jobs"]), 50)
+        self.assertEqual(self.q["env5"], {"id": "run5-env5-start"})
+
+    def test_the_trial_generator_is_deterministic(self):
+        with scratch_dir() as tmp:
+            self.assertEqual(run_py(GEN_RUN5_TRIAL, pathlib.Path(tmp) / "t").returncode, 0)
+            for name in ("p208_run5_in.json", "p208_run5_in.bin", "TRIAL_EXPECT_RUN5.json"):
+                self.assertEqual((pathlib.Path(tmp) / "t" / name).read_bytes(), (self.trial / name).read_bytes(), name)
+
+    def test_no_bare_nan_or_infinity_token(self):
+        def refuse(token):
+            raise ValueError(token)
+        for folder in (self.real, self.trial):
+            json.loads((folder / "p208_run5_in.json").read_text(), parse_constant=refuse)
+
+    def test_numeric_labels_are_text_and_bits_that_agree(self):
+        texts = {}
+        for q in (self.q, self.t):
+            for jb in q["jobs"]:
+                self.assertTrue(all(isinstance(x, str) for x in jb["labels"]), jb["id"])
+                self.assertEqual("labels_hex" in jb, jb["part"] == "lab5", jb["id"])
+                for text, bits in zip(jb["labels"], jb.get("labels_hex", [])):
+                    if bits is None:
+                        self.assertIn(text, ("a", "b"))
+                        continue
+                    self.assertRegex(bits, "^[0-9a-f]{16}$")
+                    x = struct.unpack(">d", bytes.fromhex(bits))[0]
+                    self.assertNotRegex(text, "[eE+]")
+                    self.assertEqual(struct.pack(">d", float(text)).hex(), bits, text)
+                    self.assertEqual(self.num_text_steps(x), text)
+                    texts[text] = bits
+        for text in ("-0", "1.0000001", "0.0000001", "NaN", "Inf", "2.0000003", "0.000003", "-2.5"):
+            self.assertIn(text, texts)
+
+    @staticmethod
+    def num_text_steps(x):
+        """the digit steps of drivers/p208run5/common/p208_num_text.m"""
+        if x != x:
+            return "NaN"
+        sign, a = "-" if math.copysign(1, x) < 0 else "", abs(x)
+        if a == math.inf:
+            return sign + "Inf"
+        if a == 0:
+            return sign + "0"
+        for nd in range(1, 18):
+            t = "%.*e" % (nd - 1, a)
+            if float(t) == a:
+                break
+        digits, ex = t.split("e")
+        digits, ex = digits.replace(".", "").rstrip("0"), int(ex)
+        if ex < 0:
+            return sign + "0." + "0" * (-ex - 1) + digits
+        if len(digits) <= ex + 1:
+            return sign + digits + "0" * (ex + 1 - len(digits))
+        return sign + digits[:ex + 1] + "." + digits[ex + 1:]
+
+    def test_the_records_are_the_designs(self):
+        for q, count, as_read in ((self.q, {"rz5": 52, "env5": 1, "lab5": 24, "md5": 24}, 34),
+                                  (self.t, {"rz5": 36, "env5": 1, "lab5": 24, "md5": 14}, 29)):
+            recs = self.gen.records(q)
+            self.assertEqual({p: sum(r["kind"] != "begin" for r in v.values()) for p, v in recs.items()}, count)
+            self.assertEqual(sum(r.get("as_read", False) for v in recs.values() for r in v.values()), as_read)
+
+    @staticmethod
+    def record_kinds(q, recs):
+        """{(part, job kind, arm, record suffix)} of a kit's records"""
+        jobs = {j["id"]: j for j in q["jobs"]}
+        out = set()
+        for part, cases in recs.items():
+            for case, r in cases.items():
+                if r["kind"] == "begin" or part == "env5":
+                    continue
+                m = re.fullmatch(r"(.+?)(|-B|-np|-np1|-hz)", case)
+                jb = jobs[m[1]]
+                out.add((part, jb["kind"], jb["arm"], m[2]))
+        return out
+
+    def test_every_trial_record_kind_is_a_real_record_kind_and_the_reverse(self):
+        self.assertEqual(self.record_kinds(self.t, self.gen.records(self.t)), self.record_kinds(self.q, self.gen.records(self.q)))
+
+    def test_the_trial_kit_shares_nothing_with_the_real_kits_of_runs_3_4_and_5(self):
+        run = run_py(TRIAL_CHECK, "overlap", self.trial, self.real, self.run4, self.run3)
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.assertTrue(run.stdout.startswith("KIT_OVERLAP_NONE\n"), run.stdout)
+        run = run_py(TRIAL_CHECK, "overlap", self.real, self.run4, self.run3)
+        self.assertEqual(run.returncode, 0, run.stdout)
+        nperm = [{j["np"]["nperm"] for j in q["jobs"] if j["np"]} for q in (self.q, self.t)]
+        self.assertEqual(nperm, [{2, 15}, {3, 5, 8}])
+
+    @staticmethod
+    def shape(jb, sizes):
+        np_ = jb["np"] or {}
+        hexes = jb.get("labels_hex")
+        if not jb["labels"]:
+            labels = "-"
+        elif hexes is None:
+            labels = "text"
+        elif None in hexes:
+            labels = "mixed"
+        else:
+            labels = next((t for t in ("NaN", "Inf") if t in jb["labels"]), "numeric")
+        b1 = "-rz-b1-" in jb["id"]
+        out = (jb["part"], jb["kind"], jb["arm"], jb["algo"], jb["gamma"], np_.get("core"), np_.get("doZh"), np_.get("doMInVIn"), labels, jb["hz"], b1)
+        if sizes and jb["part"] == "rz5" and jb["kind"] == "gc2" and not b1:
+            out += ("eq" if jb["labels"].count("A") == jb["labels"].count("B") else "uneq",)
+        return out
+
+    def test_every_real_job_shape_has_a_trial_twin(self):
+        self.assertEqual({self.shape(j, False) for j in self.q["jobs"]} - {self.shape(j, False) for j in self.t["jobs"]}, set())
+        left = {self.shape(j, True) for j in self.q["jobs"]} - {self.shape(j, True) for j in self.t["jobs"]}
+        # with the group sizes as a further factor the design's twin table leaves these four (each in both arms), for the coverage note
+        self.assertEqual({(s[3], s[7], s[-1]) for s in left}, {(1, 1, "uneq"), (1, 0, "eq"), (0, 1, "eq"), (0, 0, "uneq")})
+        self.assertEqual(len(left), 8)
+
+    def test_the_b1_twin_has_one_edge_less_subject_at_the_fixed_position(self):
+        jb = next(j for j in self.t["jobs"] if j["id"] == "trl5-rz-b1-L-n8-v1-E")
+        s = self.t["sets"][jb["set"]]
+        raw = (self.trial / "p208_run5_in.bin").read_bytes()
+        n = s["n"]
+        empty = [i for i, sub in enumerate(s["subjects"], 1) if not any(raw[8 * sub["off"]:8 * (sub["off"] + n * n)])]
+        self.assertEqual(empty, [self.gen.B1_ZERO])
+        self.assertEqual((jb["algo"], jb["labels"], jb["np"]["nperm"], jb["np"]["doMInVIn"]), (1, ["A", "B", "B", "B", "B"], 8, 1))
+
+    def test_the_trial_generator_imports_only_the_standard_library_and_the_battery_s_generators(self):
+        tree = ast.parse(GEN_RUN5_TRIAL.read_text())
+        names = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+        names |= {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+        self.assertEqual({n for n in names if n.split(".")[0] not in sys.stdlib_module_names}, {"gen_p208_run5"})
+
+
+class P208Run5WorkflowShapeTest(unittest.TestCase):
+    """ref-p208-run5.yml (2 groups x 2 OS x 10 draws) and trial-p208-run5.yml (2 x 2 x 6): the same steps and driver calls, other paths"""
+    REAL = (WORKFLOWS / "ref-p208-run5.yml").read_text()
+    TEXT = (WORKFLOWS / "trial-p208-run5.yml").read_text()
+    PATHS = (("'cases/p208-run5'", "'cases/p208-run5-trial'"), ("'results/p208-run5'", "'results/p208-run5-trial'"))
+    PARTS = [("rz5", "a", 90), ("env5", "a", 20), ("lab5", "b", 45), ("md5", "b", 45)]
+
+    @staticmethod
+    def battery_steps(text):
+        """[(part, group, timeout, command, continue-on-error)] of the driver steps, in order"""
+        out = []
+        for m in re.finditer(r"        ?(?:- )?name: \"[^\"]*part (\w+) [^\n]*\n        if: \$\{\{ ([^\n]*) \}\}\n(        continue-on-error: true\n)?"
+                             r"        timeout-minutes: (\d+)\n        uses: matlab-actions/run-command@[0-9a-f]{40}\n        with:\n"
+                             r"          command: ([^\n]+)\n", text.replace("      - name:", "        name:")):
+            out.append((m[1], re.search(r"matrix\.group == '(\w)'", m[2])[1], int(m[4]), m[5], bool(m[3])))
+        return out
+
+    def test_the_driver_calls_are_the_registered_runs_on_the_trial_paths(self):
+        real, trial = self.battery_steps(self.REAL), self.battery_steps(self.TEXT)
+        self.assertEqual([r[:3] for r in real], self.PARTS)
+        self.assertEqual([t[:2] for t in trial], [p[:2] for p in self.PARTS])
+        for r, t in zip(real, trial):
+            command = r[3]
+            self.assertTrue(command.startswith(RELEASE_CHECK + "maxNumCompThreads(1); addpath('drivers'); ref_p208_run5("), r[0])
+            self.assertIn(f"'cases/p208-run5', 'results/p208-run5', '{r[0]}', fullfile(getenv('RUNNER_TEMP'),'p208logged'))", command)
+            for old, new in self.PATHS:
+                command = command.replace(old, new)
+            self.assertEqual(command, t[3], r[0])
+            self.assertLessEqual(t[2], min(r[2], 20), r[0])
+            self.assertEqual((r[4], t[4]), (r[0] == "env5",) * 2)    # only env5 may fail without failing the job
+        for text in (self.REAL, self.TEXT):
+            self.assertEqual(text.count("ref_p208_run5("), 4)
+            self.assertNotRegex(text, r"ref_p208(_r4)?\(")
+            self.assertEqual(text.count("continue-on-error"), 1)
+
+    def test_env5_is_group_a_s_last_part_and_its_outcome_is_written_before_the_check(self):
+        for text, out in ((self.REAL, "results/p208-run5"), (self.TEXT, "results/p208-run5-trial")):
+            order = [text.index(x) for x in ("part rz5 (", "name: Start time of the env5 step", "- id: env5\n", "part env5 (",
+                                             "name: Outcome and seconds of the env5 step", "uses: ./gate/close", "name: Hash outputs")]
+            self.assertEqual(order, sorted(order))
+            self.assertIn(f"| tee {out}/env5_step.txt\n", text)
+            self.assertIn('"outcome=${{ steps.env5.outcome }} seconds=', text)
+        self.assertLess(self.TEXT.index("env5_step.txt"), self.TEXT.index("name: Trial check"))
+
+    def test_the_outcome_step_writes_the_line_trial_check_reads(self):
+        script = run_block(self.TEXT, "      - name: Outcome and seconds of the env5 step").replace("${{ steps.env5.outcome }}", "failure")
+        with scratch_dir() as tmp:
+            tmp = pathlib.Path(tmp)
+            (tmp / "results" / "p208-run5-trial").mkdir(parents=True)
+            (tmp / "env5_start.txt").write_text("1000\n")
+            run = subprocess.run(["bash", "-c", script], cwd=tmp, env=dict(os.environ, RUNNER_TEMP=str(tmp)), capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertRegex((tmp / "results" / "p208-run5-trial" / "env5_step.txt").read_text(), r"^outcome=failure seconds=\d+\n$")
+
+    def test_matrix_and_job_caps(self):
+        self.assertIn("os: [ubuntu-22.04, ubuntu-24.04]\n        draw: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]\n        group: [a, b]\n", self.REAL)
+        self.assertIn("os: [ubuntu-22.04, ubuntu-24.04]\n        draw: [1, 2, 3, 4, 5, 6]\n        group: [a, b]\n", self.TEXT)
+        for g in "ab":
+            self.assertLess(sum(t for _, gg, t in self.PARTS if gg == g) + 30, 360)
+
+    def test_same_environment_and_input_hashes(self):
+        def top(text):
+            return text.split("\njobs:\n")[0].split("\nenv:\n")[1]
+        self.assertEqual(top(self.TEXT), top(self.REAL))
+        self.assertEqual(top(self.REAL), top(P208R4WorkflowShapeTest.REAL))
+        for text in (self.REAL, self.TEXT):
+            self.assertIn("products: Statistics_and_Machine_Learning_Toolbox", text)
+            self.assertIn("find drivers/p208 drivers/p208r4 drivers/p208run5 -type f | LC_ALL=C sort | xargs sha256sum", text)
+        self.assertIn("sha256sum tools/gen_p208_run5.py tools/gen_p208.py tools/p208_make_logged.py drivers/ref_p208_run5.m", self.REAL)
+        self.assertIn("sha256sum tools/gen_p208_run5_trial.py tools/p208_make_logged.py drivers/ref_p208_run5.m", self.TEXT)
+        self.assertIn("python3 -I tools/gen_p208_run5.py cases/p208-run5\n", self.REAL)
+        self.assertIn("python3 -I tools/gen_p208_run5_trial.py cases/p208-run5-trial\n", self.TEXT)
+
+    def test_artifacts_check_and_verdict(self):
+        tail = "-${{ matrix.os }}-${{ matrix.draw }}-${{ matrix.group }}"
+        self.assertIn(f"name: p208-run5{tail}\n          path: results/p208-run5\n", self.REAL)
+        self.assertIn(f"name: trial-draw-p208-run5{tail}-a${{{{ github.run_attempt }}}}", self.TEXT)
+        self.assertIn(f"name: trial-p208-run5{tail}\n", self.TEXT)
+        self.assertIn('python3 -I tools/trial_check.py results/p208-run5-trial cases/p208-run5-trial/TRIAL_EXPECT_RUN5.json --group '
+                      '"${{ matrix.group }}" | tee results/p208-run5-trial/trial_check.txt', self.TEXT)
+        self.assertIn('fetch-list "$v/artifacts.jsonl" "$RUN" "$ATTEMPT" p208-run5 > "$v/fetch.txt"', self.TEXT)
+        self.assertIn('python3 -I tools/gen_p208_run5_trial.py "$v/kit"', self.TEXT)
+        self.assertIn('"$RUNNER_TEMP/verdict/kit/TRIAL_EXPECT_RUN5.json"', self.TEXT)
+        self.assertNotIn("trial", self.REAL.lower().replace("trial-p208-run5.yml has passed", ""))
+        spec = load_module("trial_check_for_run5", TRIAL_CHECK)
+        self.assertEqual(spec.MIN_APPROVED, 2)
+
+    def test_the_groups_are_those_of_trial_expect(self):
+        groups = {}
+        for part, group, *_ in self.battery_steps(self.TEXT):
+            groups.setdefault(group, []).append(part)
+        self.assertEqual(groups, load_module("gen_p208_run5_trial_for_groups", GEN_RUN5_TRIAL).GROUPS)
+
+    def test_every_trial_step_after_the_cpu_guard_is_skipped_on_refusal(self):
+        body = WorkflowTest.jobs(None, self.TEXT)["battery"]
+        steps = re.split(r"\n      - ", body.split("\n    steps:\n", 1)[1])
+        cpu = [i for i, s in enumerate(steps) if s.startswith("id: cpu\n")]
+        self.assertEqual(len(cpu), 1)
+        for step in steps[cpu[0] + 1:-1]:
+            cond = re.search(r"\n        if: \$\{\{ (.*) \}\}\n", "\n" + step)
+            self.assertTrue(cond and TrialWorkflowShapeTest.APPROVED in cond.group(1), step.splitlines()[0])
+        self.assertIn("if: ${{ always() && steps.cpu.outputs.approved != '' }}", steps[-1])
+
+
 if __name__ == "__main__":
     unittest.main()
