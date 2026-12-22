@@ -1,0 +1,38 @@
+lane	step	smoke	holdout	reason of the smoke limit
+1M	env	5	PENDING	3 times the slowest step of run 51069694640 (99 s), whose kit is smaller
+1M	text	5	PENDING	3 times the slowest step of run 51069694640 (99 s), whose kit is smaller
+1M	row	5	PENDING	3 times the slowest step of run 51069694640 (99 s), whose kit is smaller
+1M	big	5	PENDING	3 times the slowest step of run 51069694640 (99 s), whose kit is smaller
+1M	bare	5	PENDING	3 times the slowest step of run 51069694640 (99 s), whose kit is smaller
+1M	n268-c	3	PENDING	above the longest time estimated for the same step at 379 nodes from the times of run 51069694640 (62 s)
+1M	n268-ma	12	PENDING	above the longest time estimated from the times of run 51069694640 (458 s)
+1M	n268-p	4	PENDING	above the longest time estimated for the same step at 379 nodes from the times of run 51069694640 (168 s)
+1M	n268-s	10	PENDING	above the longest time estimated from the times of run 51069694640 (355 s)
+1M	n268-ms	3	PENDING	above the longest time estimated for the same step at 379 nodes from the times of run 51069694640 (120 s)
+1M	n268-mz	5	PENDING	above the longest time estimated for the same step at 379 nodes from the times of run 51069694640 (264 s)
+1M	n268-dr	3	PENDING	above the longest time estimated for the same step at 379 nodes from the times of run 51069694640 (57 s)
+1M	n268-cm	4	PENDING	above the longest time estimated for the same step at 379 nodes from the times of run 51069694640 (201 s)
+1M	n268-cn	3	PENDING	above the longest time estimated for the same step at 379 nodes from the times of run 51069694640 (15 s)
+1M	n268-ca	3	PENDING	above the longest time estimated for the same step at 379 nodes from the times of run 51069694640 (29 s)
+1M	n268-cz	4	PENDING	above the longest time estimated for the same step at 379 nodes from the times of run 51069694640 (164 s)
+1M	n379-c	3	PENDING	above the longest time estimated from the times of run 51069694640 (62 s)
+1M	n379-ma	20	PENDING	above the longest time estimated from the times of run 51069694640 (751 s)
+1M	n379-p	5	PENDING	above the longest time estimated from the times of run 51069694640 (168 s)
+1M	n379-s	15	PENDING	above the longest time estimated from the times of run 51069694640 (595 s)
+1M	n379-ms	4	PENDING	above the longest time estimated from the times of run 51069694640 (120 s)
+1M	n379-mz	7	PENDING	above the longest time estimated from the times of run 51069694640 (264 s)
+1M	n379-dr	3	PENDING	above the longest time estimated from the times of run 51069694640 (57 s)
+1M	n379-cm	5	PENDING	above the longest time estimated from the times of run 51069694640 (201 s)
+1M	n379-cn	3	PENDING	above the longest time estimated from the times of run 51069694640 (15 s)
+1M	n379-ca	3	PENDING	above the longest time estimated from the times of run 51069694640 (29 s)
+1M	n379-cz	5	PENDING	above the longest time estimated from the times of run 51069694640 (164 s)
+1R	env	5	PENDING	3 times the slowest step of run 51069694640 (99 s), whose kit is smaller
+1R	few	5	PENDING	3 times the slowest step of run 51069694640 (99 s), whose kit is smaller
+1R	n268-nu	15	PENDING	above the longest time estimated from the times of run 51069694640 (680 s)
+1R	n268-nd	23	PENDING	above the longest time estimated from the times of run 51069694640 (1104 s)
+1R	n268-nr	3	PENDING	above the longest time estimated from the times of run 51069694640 (108 s)
+1R	n268-nm2	6	PENDING	above the longest time estimated from the times of run 51069694640 (251 s)
+1R	n379-nu	30	PENDING	above the longest time estimated from the times of run 51069694640 (1392 s)
+1R	n379-nd	50	PENDING	above the longest time estimated from the times of run 51069694640 (2376 s)
+1R	n379-nr	6	PENDING	above the longest time estimated from the times of run 51069694640 (227 s)
+1R	n379-nm2	9	PENDING	above the longest time estimated from the times of run 51069694640 (381 s)
