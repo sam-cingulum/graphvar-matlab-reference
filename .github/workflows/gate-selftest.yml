@@ -48,6 +48,10 @@ jobs:
         run: python3 -I -B tools/check_g4_static.py
       - name: G4 static check self-test (every broken copy fails with the message that names its fault)
         run: python3 -I -B tools/test_g4_static.py -v
+      - name: G4 direct-call driver static check (drivers/ref_g4fn.m, no MATLAB, nothing executed)
+        run: python3 -I -B tools/check_g4fn_static.py
+      - name: G4 direct-call driver static check self-test (every broken copy fails with the message that names its fault)
+        run: python3 -I -B tools/test_g4fn_static.py -v
       - name: Fetch scripts (a failed transfer is tried 3 times, 5 s and 20 s apart, a wrong hash never, stub curl and no network)
         run: python3 -I -B tools/test_fetch_scripts.py -v
       - name: G3 firstblind and timing smoke (words, outcomes, workflow shape; the committed timing manifest is what its seed generates)
