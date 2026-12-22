@@ -1,4 +1,12 @@
 function ref_p208_run6(bctDir, gvDir, inDir, outDir, part, logDir)
+% P2-08 RUN 6 battery (R2026b; design lead-inbox/P208-RUN6-DESIGN-2026-12-22.md, rulings 107, 108, 110, 116, 117). A copy of
+% drivers/ref_p208_run5.m (harness 3337908, which stays byte-identical) with these changes only: the kit is inDir/p208_run6_in.json and .bin
+% (tools/gen_p208_run6.py); the parts are rs6 (do_rs) and rb6 as6 th6 rc6 pv6 sh6 md6 bg6 (do_jobs); make_workspace reads each subject at its
+% own n, writes the p-value matrix PValMatrix beside R (pn above 0, noP 0) and, in a job with row_ids, writes the sheet from row_ids and
+% row_labels; call_group passes a 1-by-0 threshold list when thrEmpty is 1; recW 1 puts the matrix recorder drivers/p208run6/wraprec in front
+% (recording only) and the job record gets out:in_W_<k>, the first argument of helper call k; run_gc3 gives the second folder mask2;
+% hz_call takes regionNames; rec.timing also for a direct call, the permutation test and the display step. The functions of the parts env,
+% env4, env5 and cmp are not in this copy. Arm E is run 5's, unchanged. Run-5 header follows.
 % P2-08 RUN 5 battery (R2026b; design lead-inbox/P208-RUN5-DESIGN-2026-12-22.md, rulings R58 to R80). A copy of drivers/ref_p208_r4.m
 % (harness d6d75af1, which stays byte-identical) with these changes only: the kit is inDir/p208_run5_in.json and .bin
 % (tools/gen_p208_run5.py) for every part; the parts are rz5 lab5 md5 env5; a job with labels_hex has its numeric labels built from those
@@ -45,17 +53,17 @@ D = struct('common', fullfile(here, 'p208', 'common'), 'stubs', fullfile(here, '
     'wrapN', fullfile(here, 'p208', 'wrapN'), 'wrapE', fullfile(here, 'p208run5', 'wrapE'), 'hzstubs', fullfile(here, 'p208', 'hzstubs'), ...
     'plotstubs', fullfile(here, 'p208', 'plotstubs'), 'logged', logDir, 'gvcl', fullfile(getenv_or(outDir), 'p208gvcl'), ...
     'common4', fullfile(here, 'p208r4', 'common'), 'wrapsel', fullfile(here, 'p208r4', 'wrapsel'), ...
-    'common5', fullfile(here, 'p208run5', 'common'));
-inName = 'p208_run5_in';                                  % run 5: one kit for every part (tools/gen_p208_run5.py)
+    'common5', fullfile(here, 'p208run5', 'common'), 'wraprec', fullfile(here, 'p208run6', 'wraprec'));
+inName = 'p208_run6_in';                                  % run 6: one kit for every part (tools/gen_p208_run6.py)
 q = jsondecode(fileread(fullfile(inDir, [inName '.json'])));
 X = readwords(fullfile(inDir, [inName '.bin']));
 tmp = getenv('RUNNER_TEMP');
 if isempty(tmp), tmp = outDir; end
-ctx = struct('q', {q}, 'X', {X}, 'D', {D}, 'out', out, 'outDir', outDir, 'tmp', fullfile(tmp, ['p208run5work_' part]), 'bct', bctDir, 'gv', gvDir, ...
+ctx = struct('q', {q}, 'X', {X}, 'D', {D}, 'out', out, 'outDir', outDir, 'tmp', fullfile(tmp, ['p208run6work_' part]), 'bct', bctDir, 'gv', gvDir, ...
     'gvs', gvs, 'part', part);
 global P208 P208O workspacePath running InterimResultsID root_path %#ok<NUSED>
 P208 = struct('J', q.J, 'kNet', 0, 'kMeas', 0, 'depth', 0, 'unit', 0, 'log', {{}}, 'dlg', {{}}, 'dirs', {{}}, 'alg', 'Louvain', 'dd', struct(), ...
-    'sel', [], 'subjC', {{}}, 'selUsed', {{}}, 'e_names', {{}}, 'e_calls', 0);
+    'sel', [], 'subjC', {{}}, 'selUsed', {{}}, 'e_names', {{}}, 'e_calls', 0, 'recW', {{}});
 P208O = struct();
 for nm = {'modularity_cOut_und', 'modularity_louvain_cOut_und', 'consensus_adapted_louvain', 'consensus_adapted_newman', 'randsample'}
     P208O.(nm{1}) = str2func(nm{1});
@@ -65,10 +73,10 @@ InterimResultsID = 'default';
 addpath(D.common, D.stubs, D.wrap, D.wrapN, D.common4, D.common5);
 if isfolder(D.logged), addpath(D.logged); end
 switch part
-    case 'env5', do_env5(ctx);
-    case {'rz5', 'lab5', 'md5'}
+    case 'rs6', do_rs(ctx);
+    case {'rb6', 'as6', 'th6', 'rc6', 'pv6', 'sh6', 'md6', 'bg6'}
         do_jobs(ctx, part);
-    otherwise, error('ref_p208_run5:part', 'unknown part %s', part);
+    otherwise, error('ref_p208_run6:part', 'unknown part %s', part);
 end
 if isfolder(ctx.tmp), rmdir(ctx.tmp, 's'); end
 end
@@ -89,14 +97,16 @@ X = typecast(u, 'double');
 X = X(:);
 end
 
-function set_arm(ctx, arm, signed, withSel)
+function set_arm(ctx, arm, signed, withSel, recW)
 % G: GraphVar's own group step. E: the engine's group step in front (wrapE); a signed job in arm E also gets GraphVar's copy of
 % community_louvain in front of BCT's (copied at run time from the fetched GraphVar tree; its default objective is the signed one,
 % P2-06 section 2.5).
 % Run 5: wrapE is drivers/p208run5/wrapE; withSel (an arm-E GC2 job only) also puts drivers/p208r4/wrapsel in front of drivers/p208/wrap.
+% Run 6: recW 1 (an arm-G job only) puts the matrix recorder drivers/p208run6/wraprec in front of drivers/p208/wrap.
 global P208
 D = ctx.D;
-for d = {D.wrapE, D.gvcl, D.wrapsel}
+if recW == 1 && ~strcmp(arm, 'G'), error('P208:kit:recW', 'the matrix recorder is for arm G only'); end
+for d = {D.wrapE, D.gvcl, D.wrapsel, D.wraprec}
     if contains(path, d{1}), rmpath(d{1}); end
 end
 if strcmp(arm, 'E')
@@ -108,6 +118,7 @@ if strcmp(arm, 'E')
         addpath(D.gvcl);
     end
 end
+if recW == 1, addpath(D.wraprec); end
 rehash;
 P208.arm = arm;
 end
@@ -117,6 +128,7 @@ global P208
 P208.J = ctx.q.J; P208.kNet = 0; P208.kMeas = 0; P208.depth = 0; P208.unit = 0; P208.log = {}; P208.dlg = {};
 P208.sel = []; P208.subjC = {}; P208.selUsed = {};      % run 4: the arm-E selection of the job, the helpers' stored C, its use log
 P208.e_names = {}; P208.e_calls = 0;                    % run 5: the naming hook's log and its count of the job's group calls
+P208.recW = {};                                         % run 6: the matrix recorder's store
 p208_log('reset');
 end
 
@@ -277,305 +289,7 @@ else
 end
 end
 
-% ------------------------------------------------------------------------------------------------ part env4 (run 4, design section 5)
-function do_env4(ctx)
-% One record (case id from the kit's env4.id): the window file's controls, by two routes. AS_READ, unscored. (1) load -mat: a depth-first
-% walk of the saved figure structure over every node (children), recording for every node whose properties hold a Tag: Tag, Type (when
-% stored), Style, String and Value (when present) and the list of stored property names. (2) openfig, always attempted: every uicontrol's
-% Tag, Style, String, Value, Min, Max and Enable. openfig does not run the window's opening function, so these are the file's stored or
-% default values. A failure of either route is recorded (load_error, openfig_error) and the part goes on.
-rec = newrec(ctx.q.env4.id, 'env4');
-f = fullfile(ctx.gvs, 'gui', 'GraphVar', 'GraphVar.fig');
-fig = struct();
-try
-    S = load(f, '-mat');
-    fn = fieldnames(S);
-    fig.load_vars = fn';
-    nodes = {};
-    for i = 1:numel(fn)
-        nodes = walk_fig(ctx, S.(fn{i}), nodes, rec.case);
-    end
-    fig.load_nodes = nodes;
-    fig.load_count = numel(nodes);
-catch err
-    fig.load_error = errs(err);
-end
-h = [];
-try
-    h = openfig(f, 'new', 'invisible');
-    u = findall(h, 'Type', 'uicontrol');
-    c = cell(1, numel(u));
-    for i = 1:numel(u)
-        e = struct();
-        for p = {'Tag', 'Style', 'String', 'Value', 'Min', 'Max', 'Enable'}
-            e.(p{1}) = fig_val(ctx, get(u(i), p{1}), rec.case, sprintf('of%d_%s', i, p{1}));
-        end
-        c{i} = e;
-    end
-    fig.openfig_controls = c;
-    fig.openfig_count = numel(u);
-    close(h);
-catch err2
-    fig.openfig_error = errs(err2);
-    try
-        if ~isempty(h) && all(ishghandle(h)), delete(h); end
-    catch
-    end
-end
-fig.openfig_note = 'no OpeningFcn run';
-rec.notes.fig = fig;
-emit(ctx.out, ctx.outDir, rec);
-end
-
-function nodes = walk_fig(ctx, node, nodes, caseId)
-% depth-first over the saved figure structure (as find_tag, but over every node); a node with a Tag in its properties is recorded
-if ~isstruct(node), return; end
-for m = 1:numel(node)
-    nd = node(m);
-    if isfield(nd, 'properties') && isstruct(nd.properties) && isfield(nd.properties, 'Tag')
-        pr = nd.properties;
-        e = struct('Tag', fig_val(ctx, pr.Tag, caseId, sprintf('ld%d_Tag', numel(nodes) + 1)));
-        if isfield(nd, 'type'), e.Type = fig_val(ctx, nd.type, caseId, sprintf('ld%d_Type', numel(nodes) + 1)); end
-        if isfield(pr, 'Style'), e.Style = fig_val(ctx, pr.Style, caseId, sprintf('ld%d_Style', numel(nodes) + 1)); end
-        if isfield(pr, 'String'), e.String = fig_val(ctx, pr.String, caseId, sprintf('ld%d_String', numel(nodes) + 1)); end
-        if isfield(pr, 'Value'), e.Value = fig_val(ctx, pr.Value, caseId, sprintf('ld%d_Value', numel(nodes) + 1)); end
-        e.propnames = fieldnames(pr)';
-        nodes{end+1} = e; %#ok<AGROW>
-    end
-    if isfield(nd, 'children')
-        nodes = walk_fig(ctx, nd.children, nodes, caseId);
-    end
-end
-end
-
-function v = fig_val(ctx, x, caseId, fld)
-% a property value as recorded: a character row as itself, anything else through enc (class, size, words or text or cells)
-if ischar(x) && (isrow(x) || isempty(x))
-    v = x;
-else
-    v = enc(ctx, x, caseId, fld);
-end
-end
-
-% ------------------------------------------------------------------------------------------------ part env5 (run 5, design section 5)
-function do_env5(ctx)
-% One record (case id from the kit's env5.id), AS_READ, unscored, in a MATLAB process of its own: GraphVar's window is started by its main
-% function without arguments, figures invisible by default, in an empty workspace folder, with the dialog stubs on the path. Then every
-% graphics object of its figures that has a Tag: Type, Tag, Style, String, Value, Min, Max, Enable and Data where present, and hits_1000,
-% every (Type, Tag, property) whose value is the number 1000 or the text 1000. A failed start is recorded (fig.start_error). The record is
-% written before any teardown; the figures are removed with delete, never close, and a teardown error goes to the step log and to
-% p208_env5_teardown.txt, not into a record. An error of this function's own reading goes to rec.error. No blob file is ever written.
-global P208 workspacePath
-rec = newrec(ctx.q.env5.id, 'env5');
-reset_state(ctx);
-set(groot, 'DefaultFigureVisible', 'off');
-old = findall(groot, 'Type', 'figure');
-wd = fullfile(ctx.tmp, 'env5');
-if isfolder(wd), rmdir(wd, 's'); end
-mkdir(wd);
-workspacePath = wd;
-addpath(fullfile(ctx.gv, 'src', 'gui', 'GraphVar'), '-end');
-rehash;
-fig = struct();
-lastwarn('');
-pw = pwd;
-cd(wd);
-try
-    GraphVar;
-    fig.start_note = 'OpeningFcn run';
-catch err
-    fig.start_error = errs(err);
-end
-cd(pw);
-[wmsg, wid] = lastwarn;
-rec.notes.lastwarn = struct('id', wid, 'msg', wmsg);
-if isstruct(P208) && isfield(P208, 'dlg'), rec.notes.dialogs = P208.dlg; end
-h = [];
-try
-    h = findall(groot, 'Type', 'figure');
-    if ~isempty(old), h = h(~ismember(h, old)); end
-    [fig.controls, fig.hits_1000] = env5_controls(ctx, h, rec.case);
-    fig.figures = numel(h);
-    fig.count = numel(fig.controls);
-catch err
-    rec.error = errs(err);
-end
-rec.notes.fig = fig;
-emit(ctx.out, ctx.outDir, rec);
-for k = 1:numel(h)
-    try
-        if ishghandle(h(k)), delete(h(k)); end
-    catch err
-        e = errs(err);
-        fprintf('env5 teardown: %s %s\n', e.identifier, e.message);
-        fid = fopen(fullfile(ctx.outDir, 'p208_env5_teardown.txt'), 'a');
-        fprintf(fid, '%s %s\n', e.identifier, e.message);
-        fclose(fid);
-    end
-end
-end
-
-function [c, hits] = env5_controls(ctx, h, caseId)
-% the tagged objects of the figures h, in findall's order, and the properties that hold 1000
-c = {};
-hits = {};
-for k = 1:numel(h)
-    o = findall(h(k));
-    for i = 1:numel(o)
-        tag = get(o(i), 'Tag');
-        if isempty(tag), continue; end
-        e = struct('figure', k, 'Type', get(o(i), 'Type'), 'Tag', tag);
-        for p = {'Style', 'String', 'Value', 'Min', 'Max', 'Enable', 'Data'}
-            if isprop(o(i), p{1}), e.(p{1}) = env5_val(ctx, get(o(i), p{1}), caseId); end
-        end
-        c{end+1} = e; %#ok<AGROW>
-        all1 = get(o(i));
-        fn = fieldnames(all1);
-        for j = 1:numel(fn)
-            if is_1000(all1.(fn{j})), hits{end+1} = struct('Type', e.Type, 'Tag', tag, 'property', fn{j}); end %#ok<AGROW>
-        end
-    end
-end
-end
-
-function v = env5_val(ctx, x, caseId)
-% fig_val, with an on/off state as its text and an array too large for the record as its class and size only
-if isa(x, 'matlab.lang.OnOffSwitchState'), x = char(x); end
-if env5_large(x)
-    v = struct('class', class(x), 'size', size(x), 'too_large', 1);
-else
-    v = fig_val(ctx, x, caseId, 'env5');
-end
-end
-
-function t = env5_large(x)
-t = numel(x) > 4096;
-if iscell(x) && ~t, t = any(cellfun(@env5_large, x(:))); end
-end
-
-function t = is_1000(x)
-if ischar(x)
-    t = strcmp(strtrim(x), '1000');
-elseif isnumeric(x)
-    t = isscalar(x) && x == 1000;
-elseif iscell(x)
-    t = any(cellfun(@is_1000, x(:)));
-else
-    t = false;
-end
-end
-
-% ------------------------------------------------------------------------------------------------ parts: env, rs, cmp
-function do_env(ctx)
-q = ctx.q;
-rec = newrec('p208-env', 'env');
-rec.notes.version = version;
-rec.notes.lapack = version('-lapack');
-rec.notes.blas = version('-blas');
-rec.notes.J = q.J;
-nm = {'GroupCommunity', 'GroupCommunity_nonpar_Q', 'Compare_communities', 'GraphVar_GroupCommunity_Plot_HZ', 'GraphVar_calc_GroupCommunity', ...
-    'modularity_group_Newman', 'modularity_group_Louvain', 'modularity_cOut_und', 'modularity_louvain_cOut_und', 'consensus_adapted_newman', ...
-    'consensus_adapted_louvain', 'consensus_und', 'agreement', 'partition_distance', 'module_degree_zscore', 'diversity_coef_sign', ...
-    'community_louvain', 'modularity_und', 'null_model_und_sign', 'c_null_model_und_sign', 'randsample', 'strmatch', 'importSpreadsheet', ...
-    'abs_rel_correct', 'getArgs', 'folder', 'GraphVarError', 'threshold_proportional', 'threshold_absolute', 'dlmcell', 'unique', 'dummyvar', ...
-    'multiWaitbar', 'questdlg', 'errordlg', 'msgbox', 'uiwait', 'figure', 'hist', 'GraphVar_getDialogData', 'uigetdir'};
-w = struct();
-for k = 1:numel(nm), w.(nm{k}) = clean(which(nm{k}), ctx); end
-rec.notes.which = w;
-ex = struct();
-for k = {'strmatch', 'randsample', 'dummyvar', 'c_null_model_und_sign', 'uigetdir', 'hist'}
-    ex.(k{1}) = exist(k{1});
-end
-rec.notes.exist = ex;
-try
-    rec.notes.license_stats = license('test', 'Statistics_Toolbox');
-catch err
-    rec.notes.license_stats_error = errs(err);
-end
-% the initial values of the group-community controls of the GraphVar window, read from the figure file (a MAT file)
-rec.notes.fig = fig_defaults(ctx, {'gamma', 'doZh', 'doMInVIn', 'BrainNet_vis', 'RandomNetwork_check', 'RandomNetwork_n'});
-emit(ctx.out, ctx.outDir, rec);
-% the logged copy of modularity_und returns the words of BCT's own (the nm6 battery proved it; checked again here on two graphs)
-rec = newrec('p208-env-logged', 'env');
-rec.notes.which_und = clean(which('modularity_und'), ctx);
-try
-    for g = 1:2
-        n = 6 + 6 * g;
-        W = zeros(n);
-        for i = 1:n
-            for j = i+1:n
-                if mod(i * 7 + j * 3, 5) < 2 || floor((i - 1) / 3) == floor((j - 1) / 3)
-                    W(i, j) = 1 + mod(i + j, 3) / 4; W(j, i) = W(i, j);
-                end
-            end
-        end
-        p208_log('reset');
-        [C1, Q1] = modularity_und(W);
-        S = p208_log('get');
-        rmpath(ctx.D.logged);
-        [C2, Q2] = modularity_und(W);
-        addpath(ctx.D.logged);
-        rec.notes.(sprintf('same_%d', g)) = double(isequal(C1, C2) && isequaln(Q1, Q2));
-        rec.notes.(sprintf('eigcalls_%d', g)) = S.calls;
-        rec.notes.(sprintf('eigkeys_%d', g)) = size(S.key, 1);
-    end
-catch err
-    rec.error = errs(err);
-end
-emit(ctx.out, ctx.outDir, rec);
-end
-
-function r = fig_defaults(ctx, tags)
-r = struct();
-f = fullfile(ctx.gvs, 'gui', 'GraphVar', 'GraphVar.fig');
-try
-    S = load(f, '-mat');
-    fn = fieldnames(S);
-    root = S.(fn{1});
-    for k = 1:numel(tags)
-        hit = find_tag(root, tags{k});
-        r.(tags{k}) = hit;
-    end
-    r.method = 'load -mat';
-catch err
-    r.load_error = errs(err);
-    try
-        h = openfig(f, 'new', 'invisible');
-        for k = 1:numel(tags)
-            o = findobj(h, 'Tag', tags{k});
-            e = struct('found', numel(o));
-            if ~isempty(o)
-                e.String = get(o(1), 'String');
-                e.Value = get(o(1), 'Value');
-            end
-            r.(tags{k}) = e;
-        end
-        close(h);
-        r.method = 'openfig';
-    catch err2
-        r.openfig_error = errs(err2);
-    end
-end
-end
-
-function e = find_tag(node, tag)
-% depth-first search of the saved figure structure for the object with the Tag; returns its String and Value properties
-e = struct('found', 0);
-if isstruct(node) && isfield(node, 'properties') && isstruct(node.properties) && isfield(node.properties, 'Tag') && ischar(node.properties.Tag) && strcmp(node.properties.Tag, tag)
-    e.found = 1;
-    if isfield(node.properties, 'String'), e.String = node.properties.String; end
-    if isfield(node.properties, 'Value'), e.Value = node.properties.Value; end
-    return
-end
-if isstruct(node) && isfield(node, 'children')
-    ch = node.children;
-    for i = 1:numel(ch)
-        e = find_tag(ch(i), tag);
-        if e.found, return; end
-    end
-end
-end
-
+% ------------------------------------------------------------------------------------------------ part rs6
 function do_rs(ctx)
 % randsample(1:c, c, false) against randperm(c, c) on the same seed: the permutation, the stream position after (the next four rand values)
 global P208O
@@ -583,6 +297,7 @@ for k = 1:numel(ctx.q.rs)
     cs = ctx.q.rs(k);
     rec = newrec(cs.id, 'rs');
     c = cs.c;
+    t0 = tic;
     try
         rng(cs.seed, 'twister');
         a = P208O.randsample(1:c, c, false);
@@ -607,26 +322,7 @@ for k = 1:numel(ctx.q.rs)
     catch err
         rec.notes.rs_scalar_error = errs(err);
     end
-    emit(ctx.out, ctx.outDir, rec);
-end
-end
-
-function do_cmp(ctx)
-for k = 1:numel(ctx.q.cmp)
-    cs = ctx.q.cmp(k);
-    rec = newrec(cs.id, 'cmp');
-    a = double(cs.a(:));
-    b = double(cs.b(:));
-    lastwarn('');
-    try
-        [A, B] = Compare_communities(a, b);
-        rec.outputs.bl_fu = A;
-        rec.outputs.fu_bl = B;
-    catch err
-        rec.error = errs(err);
-    end
-    [wmsg, wid] = lastwarn;
-    rec.notes.lastwarn = struct('id', wid, 'msg', wmsg);
+    rec.timing = struct('seconds_x1000', round(1000 * toc(t0)));
     emit(ctx.out, ctx.outDir, rec);
 end
 end
@@ -676,6 +372,8 @@ end
 end
 
 function [wd, files, n, brain] = make_workspace(ctx, jb, setName, nsub, tag, withSheet)
+% Run 6: each subject's matrix has its own n (sb.n); n and brain are the set's (the largest). pn above 0 and noP 0: PValMatrix, pn-by-pn, is
+% saved beside R. With row_ids the sheet has exactly the rows row_ids, row_labels, in that order; labels is not read for it.
 q = ctx.q;
 wd = fullfile(ctx.tmp, regexprep([jb.id tag], '[^A-Za-z0-9_-]', '_'));
 if isfolder(wd), rmdir(wd, 's'); end
@@ -691,15 +389,19 @@ if isstruct(subs), subs = num2cell(subs); end
 files = cell(1, nsub);
 for i = 1:nsub
     sb = subs{i};
+    ns = sb.n;
     if sb.nwin == 0
-        R = reshape(ctx.X(sb.off + (1:n*n)), n, n);
+        R = reshape(ctx.X(sb.off + (1:ns*ns)), ns, ns);
         c = struct('R', R);
     else
         R = cell(1, sb.nwin);
         for w = 1:sb.nwin
-            R{w} = reshape(ctx.X(sb.off + (w - 1) * n * n + (1:n*n)), n, n);
+            R{w} = reshape(ctx.X(sb.off + (w - 1) * ns * ns + (1:ns*ns)), ns, ns);
         end
         c = struct('R', {R}, 'is_dyn', 1);
+    end
+    if sb.pn > 0 && getf(jb, 'noP', 0) == 0
+        c.PValMatrix = reshape(ctx.X(sb.poff + (1:sb.pn*sb.pn)), sb.pn, sb.pn);
     end
     files{i} = fullfile(wd, 'subjects', [sb.name '.mat']);
     save(files{i}, '-struct', 'c');
@@ -708,15 +410,25 @@ brain = ones(1, n);
 mk = getf(jb, 'mask', []);
 if ~isempty(mk), brain(mk) = 0; end
 if withSheet
-    lb = jb.labels;
-    omit = getf(jb, 'omit', []);
-    [lx, lnum] = label_bits(jb);
     fid = fopen(fullfile(wd, 'vars.csv'), 'w');
     fprintf(fid, 'No;ID;%s\n', jb.field);
-    for i = 1:nsub
-        if any(omit == i), continue; end
-        if lnum(i), l = p208_num_text(lx(i)); elseif iscell(lb), l = lb{i}; else, l = p208_num_text(lb(i)); end
-        fprintf(fid, '%d;%s;%s\n', i, subs{i}.name, l);
+    if isfield(jb, 'row_ids')
+        if ~iscell(jb.row_ids) || ~iscell(jb.row_labels) || numel(jb.row_ids) ~= numel(jb.row_labels)
+            error('P208:kit:rows', '%s: row_ids and row_labels are not two text lists of equal length', jb.id);
+        end
+        for i = 1:numel(jb.row_ids)
+            % one text per row: fprintf stops at the first conversion that has no data, so an empty label would lose the line end
+            fprintf(fid, '%s', [sprintf('%d;', i) jb.row_ids{i} ';' jb.row_labels{i} newline]);
+        end
+    else
+        lb = jb.labels;
+        omit = getf(jb, 'omit', []);
+        [lx, lnum] = label_bits(jb);
+        for i = 1:nsub
+            if any(omit == i), continue; end
+            if lnum(i), l = p208_num_text(lx(i)); elseif iscell(lb), l = lb{i}; else, l = p208_num_text(lb(i)); end
+            fprintf(fid, '%d;%s;%s\n', i, subs{i}.name, l);
+        end
     end
     fclose(fid);
     % GroupCommunity (group type 2) loads <workspace>/ImportSettings.mat for userVar, the column of the subject name in the sheet (the 'ID'
@@ -733,16 +445,21 @@ end
 
 function [res, lab, i1, i2, err] = call_group(ctx, jb, wd, files, brain, groupType, withSheet)
 % GroupCommunity with the arguments GraphVar_calc_GroupCommunity builds; the thresholds, type and settings are the job's
+% Run 6: thrEmpty 1 passes a 1-by-0 list (getf would give its default); the task tree, which shows progress only, is then built for 1 threshold
 global workspacePath running
 workspacePath = wd;
 running = 1;
 nSub = numel(files);
-thr = getf(jb, 'thr', 0);
-thr = thr(:)';
+if getf(jb, 'thrEmpty', 0) == 1
+    thr = zeros(1, 0);
+else
+    thr = getf(jb, 'thr', 0);
+    thr = thr(:)';
+end
 nR = getf(jb, 'nRandom', 0);
 tasks = folder('All Tasks', 1, 1, { ...
     folder('Create Shuffeld Subjects', 1, nSub), ...
-    folder('Thresholds', 1, numel(thr), { ...
+    folder('Thresholds', 1, max(numel(thr), 1), { ...
         folder('Types', 0, 2, { folder('Thresholding Subject', 1, nSub), folder('Randomize Subject', 1, nSub * max(nR, 1)) }), ...
         folder('Graph Function', 1, 1, { folder('Subject', 1, nSub) }) ...
     }) }).init();
@@ -774,7 +491,7 @@ kind = jb.kind;
 withSheet = strcmp(kind, 'gc2');
 arm = getf(jb, 'arm', 'G');
 selOn = strcmp(arm, 'E') && strcmp(kind, 'gc2');
-set_arm(ctx, arm, getf(jb, 'signed', 0), selOn);
+set_arm(ctx, arm, getf(jb, 'signed', 0), selOn, getf(jb, 'recW', 0));
 reset_state(ctx);
 P208.alg = ternary(jb.algo == 1, 'Louvain', 'Newman');
 algName = P208.alg;
@@ -838,6 +555,7 @@ if selOn
     lab = P208.sel.labels;
 end
 rec.timing = struct('seconds_x1000', round(1000 * toc(t0)));
+rec = put_recW(rec);
 [wmsg, wid] = lastwarn;
 rec.notes.lastwarn = struct('id', wid, 'msg', wmsg);
 rec.notes.dialogs = P208.dlg;
@@ -863,6 +581,14 @@ elseif strcmp(kind, 'gc3') && jobOK
     run_gc3(ctx, jb, wd, algName);
 end
 if isfolder(wd) && ~strcmp(kind, 'gc3'), rmdir(wd, 's'); end
+end
+
+function rec = put_recW(rec)
+% run 6: the matrix recorder's store as out:in_W_<k>, k the helper call's position in the job; nothing when the recorder is off
+global P208
+for k = 1:numel(P208.recW)
+    rec.outputs.(sprintf('in_W_%d', k)) = P208.recW{k};
+end
 end
 
 function t = ternary(c, a, b)
@@ -939,6 +665,7 @@ for it = 1:numel(thr)
     P208.unit = 0;
     lastwarn('');
     P208.log = {};
+    t0 = tic;
     if strcmp(np.core, 'G')
         addpath(ctx.D.plotstubs);
         try
@@ -961,6 +688,7 @@ for it = 1:numel(thr)
             rec.error = errs(err);
         end
     end
+    rec.timing = struct('seconds_x1000', round(1000 * toc(t0)));
     P208.unit = 0;
     [wmsg, wid] = lastwarn;
     rec.notes.lastwarn = struct('id', wid, 'msg', wmsg);
@@ -978,7 +706,8 @@ function run_gc3(ctx, jb, wdA, algName)
 global P208
 % the second group's job
 jb2 = jb; jb2.id = [jb.id '-B']; jb2.set = jb.set2; jb2.nsub = jb.nsub2;
-set_arm(ctx, getf(jb, 'arm', 'G'), 0, false);
+if ~isempty(getf(jb, 'mask2', [])), jb2.mask = jb.mask2; end      % run 6: the second folder's own region mask
+set_arm(ctx, getf(jb, 'arm', 'G'), 0, false, getf(jb, 'recW', 0));
 reset_state(ctx);      % the second group's job is a job of its own: its counters start at 0 (spec section 8.4)
 [wdB, filesB, ~, brainB] = make_workspace(ctx, jb2, jb2.set, jb2.nsub, '-B', false);
 rec = newrec(jb2.id, 'job');
@@ -986,11 +715,12 @@ lastwarn('');
 [res, lab, i1, i2, err] = call_group(ctx, jb2, wdB, filesB, brainB, 1, false); %#ok<ASGLU>
 if ~isempty(err), rec.error = err; end
 rec.outputs.res = double(~isempty(res) && res);
-if ~isempty(lab) && (ischar(lab) || iscell(lab) || isnumeric(lab))   % as the first job's record (the prediction has the groups' indices)
+if ~isempty(lab) && (ischar(lab) || iscell(lab) || isnumeric(lab))   % as the first job's record
     rec.notes.labels = lab_text(lab);
     rec.outputs.idx1 = double(i1(:));
     rec.outputs.idx2 = double(i2(:));
 end
+rec = put_recW(rec);
 rec.notes.wraplog = fixlog(P208.log);
 rec.notes.counts = [P208.kNet P208.kMeas];
 rec.notes.files_graphvars = collect_dir(ctx, fullfile(wdB, 'results', 'default', 'GraphVars'), [rec.case '__gv']);
@@ -1035,6 +765,7 @@ end
 if np.negz == 1, hz(hz == 0) = -0; end
 P208.unit = 0; P208.log = {}; P208.kNet = 0; P208.kMeas = 0;   % the permutation test of pre-calculated groups is a job of its own (spec section 8.4)
 lastwarn('');
+t0 = tic;
 if strcmp(np.core, 'G')
     addpath(ctx.D.plotstubs);
     try
@@ -1060,6 +791,7 @@ else
         recn.error = errs(err);
     end
 end
+recn.timing = struct('seconds_x1000', round(1000 * toc(t0)));
 P208.unit = 0;
 [wmsg, wid] = lastwarn;
 recn.notes.lastwarn = struct('id', wid, 'msg', wmsg);
@@ -1097,7 +829,8 @@ emit(ctx.out, ctx.outDir, newrec([rec.case '-begin'], 'begin'));
 thr = getf(jb, 'thr', 0); thr = thr(:)';
 np = getf(jb, 'np', struct('nperm', 1, 'doZh', 1, 'doMInVIn', 1));
 P208.dd = struct('thresholds', thr, 'doZh', np.doZh, 'doMInVIn', np.doMInVIn, 'BrainNet_vis', 0, 'brainD', brain);
-nm = arrayfun(@(k) sprintf('R%d', k), 1:numel(brain), 'UniformOutput', false);
+nm = reshape(getf(jb, 'regionNames', {}), 1, []);          % run 6: the kit's region names, 1-by-N
+if isempty(nm), nm = arrayfun(@(k) sprintf('R%d', k), 1:numel(brain), 'UniformOutput', false); end
 handles = struct('vpFiles', {files}, 'BrainMap', {nm});
 workspacePath = wdA;
 InterimResultsID = 'default';
@@ -1108,6 +841,7 @@ P208.unit = 0; P208.log = {}; P208.dlg = {};
 P208.dirs = {fullfile(wdA, 'results', 'default', 'GroupCommunity'), fullfile(wdB, 'results', 'default', 'GroupCommunity')};
 lastwarn('');
 pw = pwd;
+t0 = tic;
 try
     if gtype == 3
         GraphVar_GroupCommunity_Plot_HZ(handles, 0, 3, np.nperm);
@@ -1119,6 +853,7 @@ try
 catch err
     rec.error = errs(err);
 end
+rec.timing = struct('seconds_x1000', round(1000 * toc(t0)));
 cd(pw);
 rmpath(ctx.D.hzstubs, ctx.D.plotstubs);
 rmpath(fullfile(ctx.gv, 'src', 'gui', 'GraphVar'));
