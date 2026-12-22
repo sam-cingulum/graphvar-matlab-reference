@@ -53,13 +53,13 @@ WRAPPERS = {"libmwblas.so": ["dgemm_", "ddot_"], "libmwlapack.so": ["dgeqrf_", "
 # Workflows that future runs use: they must call gate/open and gate/close.
 GATED = {"ref-g1-gated.yml", "ref-g1-paired.yml", "ref-phase1-gated.yml", "ref-p103-gated.yml", "ref-nm.yml", "ref-nm2.yml", "ref-nm3.yml", "ref-nm4.yml", "ref-nm5.yml", "ref-nm6.yml", "ref-nm6b.yml", "ref-nm6c.yml",
          "ref-nm-rank.yml", "ref-p2.yml", "ref-p2b.yml", "ref-p2c.yml", "ref-p2d.yml", "ref-g2-timing.yml",
-         "ref-g2-firstblind.yml", "ref-g3-timing.yml", "ref-g3-firstblind.yml", "ref-p207a.yml", "ref-p207b.yml", "ref-p207c.yml", "ref-p207e.yml", "ref-p209.yml", "ref-p210.yml", "ref-p210b.yml", "ref-negzero.yml", "ref-negzero2.yml", "ref-negzero3.yml", "ref-p208.yml", "ref-p208-r4.yml"}
+         "ref-g2-firstblind.yml", "ref-g3-timing.yml", "ref-g3-firstblind.yml", "ref-p207a.yml", "ref-p207b.yml", "ref-p207c.yml", "ref-p207e.yml", "ref-p209.yml", "ref-p210.yml", "ref-p210b.yml", "ref-negzero.yml", "ref-negzero2.yml", "ref-negzero3.yml", "ref-p208.yml", "ref-p208-r4.yml", "ref-p208-run5.yml"}
 # Jobs inside gated workflows that are deliberately not on R2026b (evidence on old releases, no CPU gate).
 UNGATED_JOBS = {("ref-nm2.yml", "old")}
 # Jobs that never run MATLAB (no gate of their own): verdict jobs judge the run from the gated draws' records, and
 # ref-g2-firstblind.yml's and ref-g3-firstblind.yml's plan jobs only read the committed kit file and write the draw matrix.
 VERDICT_JOBS = {("ref-g1-gated.yml", "verdict"), ("ref-g1-paired.yml", "verdict"), ("ref-g2-timing.yml", "verdict"),
-                ("trial-p208.yml", "verdict"), ("trial-p208-r4.yml", "verdict"),
+                ("trial-p208.yml", "verdict"), ("trial-p208-r4.yml", "verdict"), ("trial-p208-run5.yml", "verdict"),
                 ("ref-g2-firstblind.yml", "verdict"), ("ref-g2-firstblind.yml", "plan"),
                 ("ref-g3-timing.yml", "verdict"), ("ref-g3-firstblind.yml", "verdict"), ("ref-g3-firstblind.yml", "plan")}
 # Byte-identical to harness main fa2b8471 (28 Nov 2026): these back recorded runs (G1 is scored) and stay as
@@ -82,7 +82,7 @@ HISTORICAL_TOOLS = {"tools/cpu_gate.sh": "53b27ad940328c832350d8192fce3afe33e366
 SELFTEST = {"gate-selftest.yml"}
 # Trial lanes (gate/README.md, "Trial runs"): a copy of a battery's workflow on a tiny made-up kit, run before the battery's one registered run.
 # They get every gated-file check GATED gets, and they never touch a registered kit or result (WorkflowTest.test_trial_workflows_...).
-TRIAL = {"trial-p208.yml", "trial-p208-r4.yml"}
+TRIAL = {"trial-p208.yml", "trial-p208-r4.yml", "trial-p208-run5.yml"}
 RELEASE_CHECK = "addpath('gate'); graph_release_check(); rmpath('gate'); "
 
 # Fake MKL providers (the CPM harness's test fixtures, effective_mkl_v1427_v1428/test_preflight.py and
