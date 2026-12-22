@@ -283,6 +283,10 @@ What differs from the run-4 lane:
   from that line whether the real run keeps the step.
 - Between the first trial and the real run only the outcome table (and so `TRIAL_EXPECT_RUN5.json`) may change, on the branch `p208-run5-trial`, never
   on main. The driver check above applies with `drivers/ref_p208_run5.m drivers/p208 drivers/p208r4 drivers/p208run5 tools/p208_make_logged.py`.
+- **Record of the lane (22 Dec 2026).** Trial 1, run 50951324076 on `650982b`: pass, `ANY_ERROR_SPECS 23`; it set the outcome table. Trial 2, run
+  50952611078 on `896e82e`: pass, `ANY_ERROR_SPECS 1`, the same output bytes. Real run 50953639284, attempt 1, on that same commit: 19 approved draws,
+  every output file identical across them. `env5` recorded an error in all three: GraphVar's window stops during its own start, at a folder path
+  saved in the release. `TrialCheckRun5Test` and `TrialVerdictRun5Test` test the `any_error` rules on the empty table and pin the committed one.
 - `gate/tests/test_gate.py`: `P208Run5FrozenAndDriverTest` (run 4's lane and the pinned files by sha256, every unchanged driver function
   byte-identical), `P208Run5KitTest` (the pinned real kit, a trial twin for every real job shape, no shared input), `P208Run5WorkflowShapeTest`,
   `TrialCheckRun5Test`, `TrialVerdictRun5Test`.
