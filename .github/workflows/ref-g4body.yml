@@ -890,7 +890,7 @@ jobs:
         run: |
           set -euo pipefail
           cd results/g4body
-          mkdir -p blobs phase1m
+          mkdir -p blobs phase1m/blobs
           {
             find . -maxdepth 1 -name 'g4fn_*.jsonl' | sed 's|^[.]/||' | LC_ALL=C sort | xargs -r sha256sum
             find phase1m -maxdepth 1 -name '*.jsonl' | LC_ALL=C sort | xargs -r sha256sum

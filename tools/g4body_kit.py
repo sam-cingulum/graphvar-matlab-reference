@@ -941,8 +941,8 @@ def refusals(kit, s, k):
     weight_rule('R18', 'C6;C7', [('r1', 'ka', notsym), ('r2', 'ulp', notsym), ('a1', 'signed', None), ('a3', 'pm0', None)],
                 {'C6': (('C6', 'modularity_louvain_und_sign'), '')}, False)
     if k == 1:
-        t = Sets(kit, 20, 0, {**s.opt, 'density': 0.4})
-        kit.call(kit.step('own-tune', 'c', True), 'R18-a2-20-run', kit.find('neighbour', 'R18', 'C8'), W=kit.mat('tune_20', t.get('KA-S')))
+        W = directed(20, 0.4, signed, kit.rng(f"R18-a2/20/{s.opt['tune']}"))          # the seed was chosen outside this repository
+        kit.call(kit.step('own-tune', 'c', True), 'R18-a2-20-run', kit.find('neighbour', 'R18', 'C8'), W=kit.mat('tune2_20', W))
     line = kit.find('refusal', 'R21', 'SWP-W')
     for case, tag, ident in (('r1', 'signed', negw), ('r2', 'neg', negw), ('a1', 'signed-abs', None), ('a2', 'neg0', None)):
         kit.call(part, f'R21-{case}-{n}', line, ident or 'ok', W=w(tag), label=LABEL['SWP-W'])

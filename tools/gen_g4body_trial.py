@@ -5,6 +5,7 @@
 The same code as tools/gen_g4body.py (tools/g4body_kit.py) on 24 and 30 nodes, with its own seed text, its own 5-node component and call ids that
 start with tr-. Every line of the call table gets at least one call here too. n = 1,000 stays, because eig and the size limit of 1,000 nodes are
 part of what the trial is for, and 1,200 and 1,201, the limit of R25. The graph without an edge has 1,002 nodes here and 1,001 in the disclosed run. Only here: construct against ref_phase1 (part con0) and two calls whose result is complex (part cplx).
+The parts stand in the job groups of the disclosed run.
 Left out: the second size of the calls that may never return (R11, R12, R13, R21 on refused weights); the first size stays.
 """
 import json
@@ -19,7 +20,7 @@ SIZES = (24, 30)
 COMPONENT = [[0.0, -0.0, 0.0, 0.96875, 0.5], [-0.0, 0.0, 0.875, 0.53125, 0.0], [0.0, 0.875, 0.0, 0.375, 0.625], [0.96875, 0.53125, 0.375, 0.0, 0.953125],
              [0.5, 0.0, 0.625, 0.953125, 0.0]]
 EIG = {40: (2001, '43d682ec13964fac0b87ab74318a0809c1ba9e4c382065838bfd177ebd393c79'), 70: (2002, 'ad798ce5a4a8b28c75a796942590d615ab75f2176ac68365e372d1f4b775a3cf')}
-OPT = {'density': 0.3, 'clique': (8, 10), 'walk': (8, 10), 'walkdensity': 0.2, 'sum': 1, 'component': COMPONENT, 'big': 1000, 'edgeless': 1002, 'gram': {5: 0}, 'busy': 1, 'eig': EIG}
+OPT = {'density': 0.3, 'clique': (8, 10), 'walk': (8, 10), 'walkdensity': 0.2, 'sum': 1, 'component': COMPONENT, 'big': 1000, 'edgeless': 1002, 'gram': {5: 0}, 'tune': 3, 'busy': 1, 'eig': EIG}
 
 CONS_SHA256 = '491a5e7a4149b74756f85a9adbefca801beb655f8ed201afe79aa20a6836ee47'
 
@@ -39,12 +40,14 @@ def make():
     left = [r for r in kit.rows if r['row'] not in kit.used]
     if left:
         raise SystemExit('lines of the call table without a call: ' + '; '.join(f"{r['row']} {r['use']} {r['set']} {r['item']} {r['form']}" for r in left))
-    kit.group = {p: 'a' for p in kit.group}
     return kit
 
 
 def expect(kit):
-    return {'battery': 'g4body', 'groups': {'a': list(kit.parts)}, 'own': kit.own, 'busy': kit.busy,
+    groups = {}
+    for p in kit.parts:
+        groups.setdefault(kit.group[p], []).append(p)
+    return {'battery': 'g4body', 'groups': groups, 'own': kit.own, 'busy': kit.busy,
             'parts': {p: {c: {'expect': x['expect'], 'op': x['op'], 'outs': x['outs']} for c, x in v.items()} for p, v in kit.index.items()}}
 
 
