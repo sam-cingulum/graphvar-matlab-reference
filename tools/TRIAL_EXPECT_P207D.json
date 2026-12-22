@@ -1,0 +1,119 @@
+{
+ "battery": "p207d",
+ "about": [
+  "What a record of the P2-07d trial can hold. It follows from the trial kit (tools/gen_p207d_trial.py) and from the text of drivers/ref_p207d.m",
+  "alone; no result of MATLAB is in it, known or expected. parts: every case with its kind and number of rows, and for a matrix whether its",
+  "entries are finite (the probe is called for those only). outputs: rows, columns, condition. texts: condition. A condition other than always",
+  "means \"may be missing\": MATLAB's own result decides, and the check prints what is not there. text:X - the call X ended without an error.",
+  "chosen - exactly one eigenvalue is nearest to 1, within the limit. probe:X - the probe X was called and ended. zero:X - the info X is 0.",
+  "V_re and V_im may stand in the place of V. tools/test_trial_p207d.py compares this file with the kit and with the static check."
+ ],
+ "groups": {
+  "a": ["inv1", "inv2", "inv3", "mfpt1", "mfpt2", "mfpt3", "mfpt4"]
+ },
+ "record_files": ["p207d_inv1.jsonl", "p207d_inv2.jsonl", "p207d_inv3.jsonl", "p207d_mfpt1.jsonl", "p207d_mfpt2.jsonl", "p207d_mfpt3.jsonl", "p207d_mfpt4.jsonl"],
+ "parts": {
+  "inv1": {
+   "t_g21": {"kind": "mats", "n": 21, "finite": true},
+   "t_g57": {"kind": "mats", "n": 57, "finite": true},
+   "t_g47": {"kind": "mats", "n": 47, "finite": true},
+   "t_g60": {"kind": "mats", "n": 60, "finite": true},
+   "t_near40": {"kind": "mats", "n": 40, "finite": true},
+   "t_sym13": {"kind": "mats", "n": 13, "finite": true}
+  },
+  "inv2": {
+   "t_g22": {"kind": "mats", "n": 22, "finite": true},
+   "t_g43": {"kind": "mats", "n": 43, "finite": true},
+   "t_g53": {"kind": "mats", "n": 53, "finite": true},
+   "t_perm2": {"kind": "mats", "n": 2, "finite": true},
+   "t_nan11": {"kind": "mats", "n": 11, "finite": false},
+   "t_g70": {"kind": "mats", "n": 70, "finite": true}
+  },
+  "inv3": {
+   "t_g49": {"kind": "mats", "n": 49, "finite": true},
+   "t_g44": {"kind": "mats", "n": 44, "finite": true},
+   "t_g59": {"kind": "mats", "n": 59, "finite": true},
+   "t_perm3": {"kind": "mats", "n": 3, "finite": true},
+   "t_piv2": {"kind": "mats", "n": 2, "finite": true},
+   "t_g410": {"kind": "mats", "n": 410, "finite": true}
+  },
+  "mfpt1": {
+   "t_ratio4_1": {"kind": "graphs", "n": 4},
+   "t_copy10": {"kind": "graphs", "n": 10},
+   "t_few7": {"kind": "graphs", "n": 7},
+   "t_wei70": {"kind": "graphs", "n": 70}
+  },
+  "mfpt2": {
+   "t_ratio4_2": {"kind": "graphs", "n": 4},
+   "t_bin44": {"kind": "graphs", "n": 44},
+   "t_self2": {"kind": "graphs", "n": 2},
+   "t_dir420": {"kind": "graphs", "n": 420}
+  },
+  "mfpt3": {
+   "t_dir37": {"kind": "graphs", "n": 37},
+   "t_src9": {"kind": "graphs", "n": 9},
+   "t_bal4": {"kind": "graphs", "n": 4}
+  },
+  "mfpt4": {
+   "t_ring60": {"kind": "graphs", "n": 60},
+   "t_neg14": {"kind": "graphs", "n": 14},
+   "t_path45": {"kind": "graphs", "n": 45}
+  }
+ },
+ "outputs": {
+  "mats": {
+   "Z": ["n", "n", "text:call"],
+   "rcond": [1, 1, "text:rcond"],
+   "norm1_A": [1, 1, "always"],
+   "norm1_Z": [1, 1, "text:call"],
+   "lu_L": ["n", "n", "text:lu"],
+   "lu_U": ["n", "n", "text:lu"],
+   "lu_p": ["n", 1, "text:lu"],
+   "probe_getrf_LU": ["n", "n", "probe:probe_inv"],
+   "probe_getrf_ipiv": ["n", 1, "probe:probe_inv"],
+   "probe_getrf_info": [1, 1, "probe:probe_inv"],
+   "probe_getri_A": ["n", "n", "zero:probe_getrf_info"],
+   "probe_getri_info": [1, 1, "zero:probe_getrf_info"]
+  },
+  "graphs": {
+   "R": ["n", "n", "text:bct"],
+   "WR": ["n", "n", "text:gv"],
+   "limit": [1, 1, "always"],
+   "eps": [1, 1, "always"],
+   "rowsum": ["n", 1, "always"],
+   "P": ["n", "n", "text:step_P"],
+   "wr": ["n", 1, "text:step_eig"],
+   "wi": ["n", 1, "text:step_eig"],
+   "V": ["n", "n", "text:step_eig"],
+   "v": ["n", 1, "chosen"],
+   "M": ["n", "n", "chosen"],
+   "Z": ["n", "n", "text:step_Z"],
+   "probe_getrf_LU": ["n", "n", "probe:probe_inv"],
+   "probe_getrf_ipiv": ["n", 1, "probe:probe_inv"],
+   "probe_getrf_info": [1, 1, "probe:probe_inv"],
+   "probe_getri_A": ["n", "n", "zero:probe_getrf_info"],
+   "probe_getri_info": [1, 1, "zero:probe_getrf_info"],
+   "probe_gebal_A": ["n", "n", "probe:probe_eig"],
+   "probe_gebal_scale": ["n", 1, "probe:probe_eig"],
+   "probe_gebal_ilohi": [3, 1, "probe:probe_eig"],
+   "probe_gehrd_A": ["n", "n", "probe:probe_eig"],
+   "probe_gehrd_tau": ["n-1", 1, "probe:probe_eig"],
+   "probe_gehrd_info": [1, 1, "probe:probe_eig"],
+   "probe_orghr_Q": ["n", "n", "probe:probe_eig"],
+   "probe_orghr_info": [1, 1, "probe:probe_eig"],
+   "probe_hseqr_T": ["n", "n", "probe:probe_eig"],
+   "probe_hseqr_Z": ["n", "n", "probe:probe_eig"],
+   "probe_hseqr_wr": ["n", 1, "probe:probe_eig"],
+   "probe_hseqr_wi": ["n", 1, "probe:probe_eig"],
+   "probe_hseqr_info": [1, 1, "probe:probe_eig"],
+   "probe_trevc_V": ["n", "n", "zero:probe_hseqr_info"],
+   "probe_trevc_info": [3, 1, "zero:probe_hseqr_info"],
+   "probe_gebak_V": ["n", "n", "zero:probe_hseqr_info"],
+   "probe_gebak_info": [1, 1, "zero:probe_hseqr_info"]
+  }
+ },
+ "texts": {
+  "mats": {"call": "always", "rcond": "always", "lu": "always", "probe_inv": "always"},
+  "graphs": {"bct": "always", "gv": "always", "step_P": "always", "step_eig": "text:step_P", "probe_eig": "text:step_P", "step_Z": "chosen", "probe_inv": "chosen"}
+ }
+}

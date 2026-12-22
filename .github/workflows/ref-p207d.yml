@@ -1,0 +1,160 @@
+name: "P2-07d battery ref-p207d (inverse of a matrix, mean first passage time by BCT and by GraphVar's wrapper, through drivers/ref_p207d.m), gated"
+# Kit: tools/gen_p207d.py, all inputs made up. Dispatch ONCE (attempt 1), only after trial-p207d.yml has passed on byte-identical driver files. A
+# defect gets a new run, never a re-run: the first step stops every later attempt. A draw whose CPU is refused ends as success with a refusal record.
+# Each part is a step of its own. A part that fails or meets its limit doesn't stop the next one; the job stays red, and everything written is hashed
+# and uploaded. The parts don't depend on the MEX file: without it the driver files all but the probe's stages, and says so in the record.
+# A draw's folder: outputs/ (the driver's files, nothing else) and provenance/ (CPU, gate, digests, start marks, times).
+# The job limit is above the sum of the step limits, or it could cut a step inside its own. tools/check_p207d.py holds this file and trial-p207d.yml
+# to the same steps.
+on: workflow_dispatch
+permissions:
+  contents: read
+env:
+  MKL_CBWR: COMPATIBLE
+  MKL_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+jobs:
+  battery:
+    name: battery (${{ matrix.os }}, ${{ matrix.draw }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+        draw: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    steps:
+      - name: First attempt only (a failed run gets a new run, never a re-run)
+        run: test "$GITHUB_RUN_ATTEMPT" = 1
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - id: cpu
+        name: Approved CPU only
+        env:
+          DRAW: ${{ matrix.os }} draw ${{ matrix.draw }}
+        run: |
+          set -uo pipefail
+          mkdir -p results/p207d/provenance
+          rc=0
+          gate/cpu_guard.sh results/p207d/provenance/cpu.txt 2> "$RUNNER_TEMP/cpu_guard_stderr.txt" || rc=$?
+          cat "$RUNNER_TEMP/cpu_guard_stderr.txt" >&2
+          if [ "$rc" = 0 ]; then
+            echo "approved=true" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" = 86 ]; then
+            printf 'REFUSED\t%s\t%s\trun=%s attempt=%s sha=%s\n' "$DRAW" "$(head -n 1 "$RUNNER_TEMP/cpu_guard_stderr.txt")" \
+              "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" | tee results/p207d/provenance/refused.txt
+            echo "approved=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=CPU refused::$DRAW: $(head -n 1 "$RUNNER_TEMP/cpu_guard_stderr.txt"); draw recorded and skipped"
+          else
+            echo "cpu_guard.sh failed with exit $rc, which is not a refusal" >&2
+            exit "$rc"
+          fi
+      - name: Static check of the two workflows (no MATLAB)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: python3 -I -B tools/check_p207d.py
+      - name: Make the inputs, compare them with the pinned kit, and check the driver and the inputs as text (no MATLAB)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        timeout-minutes: 10
+        env:
+          KIT: "3ed5c352be150b5a4b8f9a24b1f26f2aa253c9d1681226057ac533aa65845004"
+        run: |
+          set -euo pipefail
+          python3 -I -B tools/gen_p207d.py cases/p207d
+          (cd cases/p207d && sha256sum p207d_inv1.json p207d_inv2.json p207d_inv3.json p207d_mfpt1.json p207d_mfpt2.json p207d_mfpt3.json p207d_mfpt4.json) | tee results/p207d/provenance/inputs_sha256.txt
+          sha256sum drivers/ref_p207d.m probes/p207d/kp207d.c .github/workflows/ref-p207d.yml | tee results/p207d/provenance/drivers_sha256.txt
+          sha256sum tools/gen_p207d.py | tee results/p207d/provenance/generators_sha256.txt
+          test "$(sha256sum < results/p207d/provenance/inputs_sha256.txt)" = "$KIT  -"
+          python3 -I -B tools/check_p207d_static.py . cases/p207d
+      - name: Fetch and verify GraphVar 2.03a from NITRC (never committed)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: tools/fetch_graphvar.sh "$RUNNER_TEMP/gv"
+      - name: Fetch and verify BCT 2019-03-03 (never committed)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: tools/fetch_bct.sh "$RUNNER_TEMP/bct"
+      - id: setup
+        name: Genuine MATLAB R2026b, gated (exact CPU, pinned binaries, ABI preflight, effective-MKL probe)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        uses: ./gate/open
+        with:
+          record: results/p207d/provenance/cpu.txt
+          out: results/p207d/provenance/gate
+      - id: symcheck
+        name: MEX symbol check against MATLAB's own libraries (gcc and nm only; no part depends on it)
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          python3 -I -B tools/mex_symcheck.py --root "$(cat results/p207d/provenance/gate/matlab_root.txt)" probes/p207d/kp207d.c 2>&1 | tee results/p207d/provenance/mex_symcheck.txt
+      - id: mex
+        name: Build the probe's MEX file (only after its symbol check; no part depends on it)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.symcheck.outcome == 'success' }}
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); d = fullfile(getenv('RUNNER_TEMP'),'p207dmex'); mkdir(d); mex('-R2018a','-silent','-outdir',d,'probes/p207d/kp207d.c','-lmwlapack','-lmwblas')
+      - name: "Battery p207d, part inv1 (inverse)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207d(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207d', 'results/p207d/outputs', 'results/p207d/provenance', 'inv1')
+      - name: "Battery p207d, part inv2 (inverse)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207d(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207d', 'results/p207d/outputs', 'results/p207d/provenance', 'inv2')
+      - name: "Battery p207d, part inv3 (inverse)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207d(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207d', 'results/p207d/outputs', 'results/p207d/provenance', 'inv3')
+      - name: "Battery p207d, part mfpt1 (mean first passage time)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207d(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207d', 'results/p207d/outputs', 'results/p207d/provenance', 'mfpt1')
+      - name: "Battery p207d, part mfpt2 (mean first passage time)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        timeout-minutes: 30
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207d(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207d', 'results/p207d/outputs', 'results/p207d/provenance', 'mfpt2')
+      - name: "Battery p207d, part mfpt3 (mean first passage time)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        timeout-minutes: 40
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207d(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207d', 'results/p207d/outputs', 'results/p207d/provenance', 'mfpt3')
+      - name: "Battery p207d, part mfpt4 (mean first passage time)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        timeout-minutes: 40
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207d(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207d', 'results/p207d/outputs', 'results/p207d/provenance', 'mfpt4')
+      - name: No MATLAB process left after the parts (one that outlived a step's limit is ended and recorded; that step is red already)
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/p207d/provenance/matlab_orphans.tsv clean last || [ $? -eq 1 ]
+      - name: Genuine MATLAB R2026b, gated (closing effective-MKL probe)
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        uses: ./gate/close
+        with:
+          out: results/p207d/provenance/gate
+      - name: Put the gate's two verdicts beside the other records and hash every output
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
+        run: |
+          set -euo pipefail
+          for f in gate_open.txt gate_close.txt; do
+            if [ -f "results/p207d/provenance/gate/$f" ]; then cp "results/p207d/provenance/gate/$f" "results/p207d/provenance/$f"; fi
+          done
+          mkdir -p results/p207d/outputs
+          (cd results/p207d/outputs && find . -type f -printf '%P\n' | LC_ALL=C sort | xargs -r -d '\n' sha256sum) | tee results/p207d/provenance/outputs_sha256.txt
+          cat results/p207d/provenance/timing.tsv || true
+      - name: Upload (also after a failed part, and for a refused CPU)
+        if: ${{ always() && steps.cpu.outputs.approved != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: p207d-${{ matrix.os }}-draw${{ matrix.draw }}
+          path: results/p207d
