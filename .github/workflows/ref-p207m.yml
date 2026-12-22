@@ -1,0 +1,782 @@
+name: "P2-07d battery ref-p207m (inverse of a matrix, mean first passage time by BCT and by GraphVar's wrapper), gated"
+# Kit: tools/gen_p207mf.py, table m, all inputs made up. Dispatch ONCE (attempt 1), only after trial-p207mf.yml has passed on byte-identical driver,
+# probe and fold files.
+# Every group of blocks is one MATLAB step with a limit of its own, then one step that puts digests in the place of long arrays (tools/fold_p207mf.py). A
+# group that fails or meets its limit doesn't stop the next one. A group that doesn't exist, or whose turn comes later than 200 minutes after the job
+# began, isn't started and isn't folded. The job's limit, 240 minutes, is less than the sum of the steps' limits; the 200 minutes leave time for the upload.
+# A draw's folder: outputs/ (one folder per block) and provenance/ (CPU, gate, digests, start marks, times). A refused CPU ends the draw as success with
+# a refusal record. tools/check_p207mf.py holds the four workflows of P2-07d to the same steps.
+on: workflow_dispatch
+permissions:
+  contents: read
+env:
+  MKL_CBWR: COMPATIBLE
+  MKL_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  P207_RUN: "m"
+  P207_SEED: "20261223"
+  P207_DRAWS: "tools/draws_p207m.json"
+  P207_KIT: "to be pinned"
+  P207_FOLD: ""
+  P207_MOST: "24"
+jobs:
+  battery:
+    name: battery (${{ matrix.os }}, ${{ matrix.draw }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+        draw: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    steps:
+      - name: First attempt only (a failed run gets a new run, never a re-run), and the time it began
+        run: |
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          echo "P207_BEGAN=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - id: cpu
+        name: Approved CPU only
+        env:
+          DRAW: ${{ matrix.os }} draw ${{ matrix.draw }}
+        run: |
+          set -uo pipefail
+          mkdir -p results/p207m/provenance
+          rc=0
+          gate/cpu_guard.sh results/p207m/provenance/cpu.txt 2> "$RUNNER_TEMP/cpu_guard_stderr.txt" || rc=$?
+          cat "$RUNNER_TEMP/cpu_guard_stderr.txt" >&2
+          if [ "$rc" = 0 ]; then
+            echo "approved=true" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" = 86 ]; then
+            printf 'REFUSED\t%s\t%s\trun=%s attempt=%s sha=%s\n' "$DRAW" "$(head -n 1 "$RUNNER_TEMP/cpu_guard_stderr.txt")" \
+              "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" | tee results/p207m/provenance/refused.txt
+            echo "approved=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=CPU refused::$DRAW: $(head -n 1 "$RUNNER_TEMP/cpu_guard_stderr.txt"); draw recorded and skipped"
+          else
+            echo "cpu_guard.sh failed with exit $rc, which is not a refusal" >&2
+            exit "$rc"
+          fi
+      - name: Static check of the four workflows (no MATLAB)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: python3 -I -B tools/check_p207mf.py .
+      - id: kit
+        name: Make the inputs, compare them with the pinned kit, and check them as text (no MATLAB)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          python3 -I -B tools/gen_p207mf.py "$P207_RUN" "$P207_SEED" "$P207_DRAWS" cases/p207m | tee results/p207m/provenance/kit.txt
+          (cd cases/p207m && find . -type f -printf '%P\n' | LC_ALL=C sort | xargs -r -d '\n' sha256sum) | tee results/p207m/provenance/inputs_sha256.txt
+          sha256sum drivers/ref_p207d.m drivers/ref_p207mf.m probes/p207d/kp207d.c tools/fold_p207mf.py .github/workflows/ref-p207m.yml | tee results/p207m/provenance/drivers_sha256.txt
+          sha256sum tools/gen_p207mf.py "$P207_DRAWS" tools/check_p207mf.py tools/check_p207mf_static.py | tee results/p207m/provenance/generators_sha256.txt
+          test "$(sha256sum < results/p207m/provenance/inputs_sha256.txt)" = "$P207_KIT  -"
+          groups="$(sed -n 's/^groups //p' results/p207m/provenance/kit.txt)"
+          test "$groups" -ge 1
+          test "$groups" -le "$P207_MOST"
+          python3 -I -B tools/check_p207mf_static.py . cases/p207m
+          echo "P207_MADE=$groups" >> "$GITHUB_ENV"
+      - name: Fetch and verify GraphVar 2.03a from NITRC (never committed)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: tools/fetch_graphvar.sh "$RUNNER_TEMP/gv"
+      - name: Fetch and verify BCT 2019-03-03 (never committed)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: tools/fetch_bct.sh "$RUNNER_TEMP/bct"
+      - id: setup
+        name: Genuine MATLAB R2026b, gated (exact CPU, pinned binaries, ABI preflight, effective-MKL probe)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        uses: ./gate/open
+        with:
+          record: results/p207m/provenance/cpu.txt
+          out: results/p207m/provenance/gate
+      - id: symcheck
+        name: MEX symbol check against MATLAB's own libraries (gcc and nm only; no group depends on it)
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          python3 -I -B tools/mex_symcheck.py --root "$(cat results/p207m/provenance/gate/matlab_root.txt)" probes/p207d/kp207d.c 2>&1 | tee results/p207m/provenance/mex_symcheck.txt
+      - id: mex
+        name: Build the probe's MEX file (only after its symbol check; no group depends on it)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.symcheck.outcome == 'success' }}
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); d = fullfile(getenv('RUNNER_TEMP'),'p207dmex'); mkdir(d); mex('-R2018a','-silent','-outdir',d,'probes/p207d/kp207d.c','-lmwlapack','-lmwblas')
+      - id: t01
+        name: "Group 01: is there one, and is there time"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          spent=$(( $(date +%s) - P207_BEGAN ))
+          go=no
+          if [ 1 -le "$P207_MADE" ] && [ "$spent" -lt 12000 ]; then go=yes; fi
+          printf '01\t%s\t%s\n' "$go" "$spent" | tee -a results/p207m/provenance/groups.tsv
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - id: g01
+        name: "Group 01: MATLAB"
+        if: ${{ !cancelled() && steps.t01.outputs.go == 'yes' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207mf(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207m', 'results/p207m/outputs', 'results/p207m/provenance', 1)
+      - id: f01
+        name: "Group 01: digests"
+        if: ${{ !cancelled() && (steps.g01.outcome == 'success' || steps.g01.outcome == 'failure') }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean g01 || rc=$?
+          test "$rc" -le 1
+          python3 -I -B tools/fold_p207mf.py cases/p207m results/p207m/outputs 1 ${P207_FOLD:+"$P207_FOLD"}
+      - id: t02
+        name: "Group 02: is there one, and is there time"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          spent=$(( $(date +%s) - P207_BEGAN ))
+          go=no
+          if [ 2 -le "$P207_MADE" ] && [ "$spent" -lt 12000 ]; then go=yes; fi
+          printf '02\t%s\t%s\n' "$go" "$spent" | tee -a results/p207m/provenance/groups.tsv
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - id: g02
+        name: "Group 02: MATLAB"
+        if: ${{ !cancelled() && steps.t02.outputs.go == 'yes' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207mf(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207m', 'results/p207m/outputs', 'results/p207m/provenance', 2)
+      - id: f02
+        name: "Group 02: digests"
+        if: ${{ !cancelled() && (steps.g02.outcome == 'success' || steps.g02.outcome == 'failure') }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean g02 || rc=$?
+          test "$rc" -le 1
+          python3 -I -B tools/fold_p207mf.py cases/p207m results/p207m/outputs 2 ${P207_FOLD:+"$P207_FOLD"}
+      - id: t03
+        name: "Group 03: is there one, and is there time"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          spent=$(( $(date +%s) - P207_BEGAN ))
+          go=no
+          if [ 3 -le "$P207_MADE" ] && [ "$spent" -lt 12000 ]; then go=yes; fi
+          printf '03\t%s\t%s\n' "$go" "$spent" | tee -a results/p207m/provenance/groups.tsv
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - id: g03
+        name: "Group 03: MATLAB"
+        if: ${{ !cancelled() && steps.t03.outputs.go == 'yes' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207mf(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207m', 'results/p207m/outputs', 'results/p207m/provenance', 3)
+      - id: f03
+        name: "Group 03: digests"
+        if: ${{ !cancelled() && (steps.g03.outcome == 'success' || steps.g03.outcome == 'failure') }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean g03 || rc=$?
+          test "$rc" -le 1
+          python3 -I -B tools/fold_p207mf.py cases/p207m results/p207m/outputs 3 ${P207_FOLD:+"$P207_FOLD"}
+      - id: t04
+        name: "Group 04: is there one, and is there time"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          spent=$(( $(date +%s) - P207_BEGAN ))
+          go=no
+          if [ 4 -le "$P207_MADE" ] && [ "$spent" -lt 12000 ]; then go=yes; fi
+          printf '04\t%s\t%s\n' "$go" "$spent" | tee -a results/p207m/provenance/groups.tsv
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - id: g04
+        name: "Group 04: MATLAB"
+        if: ${{ !cancelled() && steps.t04.outputs.go == 'yes' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207mf(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207m', 'results/p207m/outputs', 'results/p207m/provenance', 4)
+      - id: f04
+        name: "Group 04: digests"
+        if: ${{ !cancelled() && (steps.g04.outcome == 'success' || steps.g04.outcome == 'failure') }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean g04 || rc=$?
+          test "$rc" -le 1
+          python3 -I -B tools/fold_p207mf.py cases/p207m results/p207m/outputs 4 ${P207_FOLD:+"$P207_FOLD"}
+      - id: t05
+        name: "Group 05: is there one, and is there time"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          spent=$(( $(date +%s) - P207_BEGAN ))
+          go=no
+          if [ 5 -le "$P207_MADE" ] && [ "$spent" -lt 12000 ]; then go=yes; fi
+          printf '05\t%s\t%s\n' "$go" "$spent" | tee -a results/p207m/provenance/groups.tsv
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - id: g05
+        name: "Group 05: MATLAB"
+        if: ${{ !cancelled() && steps.t05.outputs.go == 'yes' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207mf(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207m', 'results/p207m/outputs', 'results/p207m/provenance', 5)
+      - id: f05
+        name: "Group 05: digests"
+        if: ${{ !cancelled() && (steps.g05.outcome == 'success' || steps.g05.outcome == 'failure') }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean g05 || rc=$?
+          test "$rc" -le 1
+          python3 -I -B tools/fold_p207mf.py cases/p207m results/p207m/outputs 5 ${P207_FOLD:+"$P207_FOLD"}
+      - id: t06
+        name: "Group 06: is there one, and is there time"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          spent=$(( $(date +%s) - P207_BEGAN ))
+          go=no
+          if [ 6 -le "$P207_MADE" ] && [ "$spent" -lt 12000 ]; then go=yes; fi
+          printf '06\t%s\t%s\n' "$go" "$spent" | tee -a results/p207m/provenance/groups.tsv
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - id: g06
+        name: "Group 06: MATLAB"
+        if: ${{ !cancelled() && steps.t06.outputs.go == 'yes' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207mf(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207m', 'results/p207m/outputs', 'results/p207m/provenance', 6)
+      - id: f06
+        name: "Group 06: digests"
+        if: ${{ !cancelled() && (steps.g06.outcome == 'success' || steps.g06.outcome == 'failure') }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean g06 || rc=$?
+          test "$rc" -le 1
+          python3 -I -B tools/fold_p207mf.py cases/p207m results/p207m/outputs 6 ${P207_FOLD:+"$P207_FOLD"}
+      - id: t07
+        name: "Group 07: is there one, and is there time"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          spent=$(( $(date +%s) - P207_BEGAN ))
+          go=no
+          if [ 7 -le "$P207_MADE" ] && [ "$spent" -lt 12000 ]; then go=yes; fi
+          printf '07\t%s\t%s\n' "$go" "$spent" | tee -a results/p207m/provenance/groups.tsv
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - id: g07
+        name: "Group 07: MATLAB"
+        if: ${{ !cancelled() && steps.t07.outputs.go == 'yes' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207mf(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207m', 'results/p207m/outputs', 'results/p207m/provenance', 7)
+      - id: f07
+        name: "Group 07: digests"
+        if: ${{ !cancelled() && (steps.g07.outcome == 'success' || steps.g07.outcome == 'failure') }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean g07 || rc=$?
+          test "$rc" -le 1
+          python3 -I -B tools/fold_p207mf.py cases/p207m results/p207m/outputs 7 ${P207_FOLD:+"$P207_FOLD"}
+      - id: t08
+        name: "Group 08: is there one, and is there time"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          spent=$(( $(date +%s) - P207_BEGAN ))
+          go=no
+          if [ 8 -le "$P207_MADE" ] && [ "$spent" -lt 12000 ]; then go=yes; fi
+          printf '08\t%s\t%s\n' "$go" "$spent" | tee -a results/p207m/provenance/groups.tsv
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - id: g08
+        name: "Group 08: MATLAB"
+        if: ${{ !cancelled() && steps.t08.outputs.go == 'yes' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207mf(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207m', 'results/p207m/outputs', 'results/p207m/provenance', 8)
+      - id: f08
+        name: "Group 08: digests"
+        if: ${{ !cancelled() && (steps.g08.outcome == 'success' || steps.g08.outcome == 'failure') }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean g08 || rc=$?
+          test "$rc" -le 1
+          python3 -I -B tools/fold_p207mf.py cases/p207m results/p207m/outputs 8 ${P207_FOLD:+"$P207_FOLD"}
+      - id: t09
+        name: "Group 09: is there one, and is there time"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          spent=$(( $(date +%s) - P207_BEGAN ))
+          go=no
+          if [ 9 -le "$P207_MADE" ] && [ "$spent" -lt 12000 ]; then go=yes; fi
+          printf '09\t%s\t%s\n' "$go" "$spent" | tee -a results/p207m/provenance/groups.tsv
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - id: g09
+        name: "Group 09: MATLAB"
+        if: ${{ !cancelled() && steps.t09.outputs.go == 'yes' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207mf(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207m', 'results/p207m/outputs', 'results/p207m/provenance', 9)
+      - id: f09
+        name: "Group 09: digests"
+        if: ${{ !cancelled() && (steps.g09.outcome == 'success' || steps.g09.outcome == 'failure') }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean g09 || rc=$?
+          test "$rc" -le 1
+          python3 -I -B tools/fold_p207mf.py cases/p207m results/p207m/outputs 9 ${P207_FOLD:+"$P207_FOLD"}
+      - id: t10
+        name: "Group 10: is there one, and is there time"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          spent=$(( $(date +%s) - P207_BEGAN ))
+          go=no
+          if [ 10 -le "$P207_MADE" ] && [ "$spent" -lt 12000 ]; then go=yes; fi
+          printf '10\t%s\t%s\n' "$go" "$spent" | tee -a results/p207m/provenance/groups.tsv
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - id: g10
+        name: "Group 10: MATLAB"
+        if: ${{ !cancelled() && steps.t10.outputs.go == 'yes' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207mf(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207m', 'results/p207m/outputs', 'results/p207m/provenance', 10)
+      - id: f10
+        name: "Group 10: digests"
+        if: ${{ !cancelled() && (steps.g10.outcome == 'success' || steps.g10.outcome == 'failure') }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean g10 || rc=$?
+          test "$rc" -le 1
+          python3 -I -B tools/fold_p207mf.py cases/p207m results/p207m/outputs 10 ${P207_FOLD:+"$P207_FOLD"}
+      - id: t11
+        name: "Group 11: is there one, and is there time"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          spent=$(( $(date +%s) - P207_BEGAN ))
+          go=no
+          if [ 11 -le "$P207_MADE" ] && [ "$spent" -lt 12000 ]; then go=yes; fi
+          printf '11\t%s\t%s\n' "$go" "$spent" | tee -a results/p207m/provenance/groups.tsv
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - id: g11
+        name: "Group 11: MATLAB"
+        if: ${{ !cancelled() && steps.t11.outputs.go == 'yes' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207mf(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207m', 'results/p207m/outputs', 'results/p207m/provenance', 11)
+      - id: f11
+        name: "Group 11: digests"
+        if: ${{ !cancelled() && (steps.g11.outcome == 'success' || steps.g11.outcome == 'failure') }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean g11 || rc=$?
+          test "$rc" -le 1
+          python3 -I -B tools/fold_p207mf.py cases/p207m results/p207m/outputs 11 ${P207_FOLD:+"$P207_FOLD"}
+      - id: t12
+        name: "Group 12: is there one, and is there time"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          spent=$(( $(date +%s) - P207_BEGAN ))
+          go=no
+          if [ 12 -le "$P207_MADE" ] && [ "$spent" -lt 12000 ]; then go=yes; fi
+          printf '12\t%s\t%s\n' "$go" "$spent" | tee -a results/p207m/provenance/groups.tsv
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - id: g12
+        name: "Group 12: MATLAB"
+        if: ${{ !cancelled() && steps.t12.outputs.go == 'yes' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207mf(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207m', 'results/p207m/outputs', 'results/p207m/provenance', 12)
+      - id: f12
+        name: "Group 12: digests"
+        if: ${{ !cancelled() && (steps.g12.outcome == 'success' || steps.g12.outcome == 'failure') }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean g12 || rc=$?
+          test "$rc" -le 1
+          python3 -I -B tools/fold_p207mf.py cases/p207m results/p207m/outputs 12 ${P207_FOLD:+"$P207_FOLD"}
+      - id: t13
+        name: "Group 13: is there one, and is there time"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          spent=$(( $(date +%s) - P207_BEGAN ))
+          go=no
+          if [ 13 -le "$P207_MADE" ] && [ "$spent" -lt 12000 ]; then go=yes; fi
+          printf '13\t%s\t%s\n' "$go" "$spent" | tee -a results/p207m/provenance/groups.tsv
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - id: g13
+        name: "Group 13: MATLAB"
+        if: ${{ !cancelled() && steps.t13.outputs.go == 'yes' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207mf(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207m', 'results/p207m/outputs', 'results/p207m/provenance', 13)
+      - id: f13
+        name: "Group 13: digests"
+        if: ${{ !cancelled() && (steps.g13.outcome == 'success' || steps.g13.outcome == 'failure') }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean g13 || rc=$?
+          test "$rc" -le 1
+          python3 -I -B tools/fold_p207mf.py cases/p207m results/p207m/outputs 13 ${P207_FOLD:+"$P207_FOLD"}
+      - id: t14
+        name: "Group 14: is there one, and is there time"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          spent=$(( $(date +%s) - P207_BEGAN ))
+          go=no
+          if [ 14 -le "$P207_MADE" ] && [ "$spent" -lt 12000 ]; then go=yes; fi
+          printf '14\t%s\t%s\n' "$go" "$spent" | tee -a results/p207m/provenance/groups.tsv
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - id: g14
+        name: "Group 14: MATLAB"
+        if: ${{ !cancelled() && steps.t14.outputs.go == 'yes' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207mf(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207m', 'results/p207m/outputs', 'results/p207m/provenance', 14)
+      - id: f14
+        name: "Group 14: digests"
+        if: ${{ !cancelled() && (steps.g14.outcome == 'success' || steps.g14.outcome == 'failure') }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean g14 || rc=$?
+          test "$rc" -le 1
+          python3 -I -B tools/fold_p207mf.py cases/p207m results/p207m/outputs 14 ${P207_FOLD:+"$P207_FOLD"}
+      - id: t15
+        name: "Group 15: is there one, and is there time"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          spent=$(( $(date +%s) - P207_BEGAN ))
+          go=no
+          if [ 15 -le "$P207_MADE" ] && [ "$spent" -lt 12000 ]; then go=yes; fi
+          printf '15\t%s\t%s\n' "$go" "$spent" | tee -a results/p207m/provenance/groups.tsv
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - id: g15
+        name: "Group 15: MATLAB"
+        if: ${{ !cancelled() && steps.t15.outputs.go == 'yes' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207mf(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207m', 'results/p207m/outputs', 'results/p207m/provenance', 15)
+      - id: f15
+        name: "Group 15: digests"
+        if: ${{ !cancelled() && (steps.g15.outcome == 'success' || steps.g15.outcome == 'failure') }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean g15 || rc=$?
+          test "$rc" -le 1
+          python3 -I -B tools/fold_p207mf.py cases/p207m results/p207m/outputs 15 ${P207_FOLD:+"$P207_FOLD"}
+      - id: t16
+        name: "Group 16: is there one, and is there time"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          spent=$(( $(date +%s) - P207_BEGAN ))
+          go=no
+          if [ 16 -le "$P207_MADE" ] && [ "$spent" -lt 12000 ]; then go=yes; fi
+          printf '16\t%s\t%s\n' "$go" "$spent" | tee -a results/p207m/provenance/groups.tsv
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - id: g16
+        name: "Group 16: MATLAB"
+        if: ${{ !cancelled() && steps.t16.outputs.go == 'yes' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207mf(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207m', 'results/p207m/outputs', 'results/p207m/provenance', 16)
+      - id: f16
+        name: "Group 16: digests"
+        if: ${{ !cancelled() && (steps.g16.outcome == 'success' || steps.g16.outcome == 'failure') }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean g16 || rc=$?
+          test "$rc" -le 1
+          python3 -I -B tools/fold_p207mf.py cases/p207m results/p207m/outputs 16 ${P207_FOLD:+"$P207_FOLD"}
+      - id: t17
+        name: "Group 17: is there one, and is there time"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          spent=$(( $(date +%s) - P207_BEGAN ))
+          go=no
+          if [ 17 -le "$P207_MADE" ] && [ "$spent" -lt 12000 ]; then go=yes; fi
+          printf '17\t%s\t%s\n' "$go" "$spent" | tee -a results/p207m/provenance/groups.tsv
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - id: g17
+        name: "Group 17: MATLAB"
+        if: ${{ !cancelled() && steps.t17.outputs.go == 'yes' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207mf(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207m', 'results/p207m/outputs', 'results/p207m/provenance', 17)
+      - id: f17
+        name: "Group 17: digests"
+        if: ${{ !cancelled() && (steps.g17.outcome == 'success' || steps.g17.outcome == 'failure') }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean g17 || rc=$?
+          test "$rc" -le 1
+          python3 -I -B tools/fold_p207mf.py cases/p207m results/p207m/outputs 17 ${P207_FOLD:+"$P207_FOLD"}
+      - id: t18
+        name: "Group 18: is there one, and is there time"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          spent=$(( $(date +%s) - P207_BEGAN ))
+          go=no
+          if [ 18 -le "$P207_MADE" ] && [ "$spent" -lt 12000 ]; then go=yes; fi
+          printf '18\t%s\t%s\n' "$go" "$spent" | tee -a results/p207m/provenance/groups.tsv
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - id: g18
+        name: "Group 18: MATLAB"
+        if: ${{ !cancelled() && steps.t18.outputs.go == 'yes' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207mf(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207m', 'results/p207m/outputs', 'results/p207m/provenance', 18)
+      - id: f18
+        name: "Group 18: digests"
+        if: ${{ !cancelled() && (steps.g18.outcome == 'success' || steps.g18.outcome == 'failure') }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean g18 || rc=$?
+          test "$rc" -le 1
+          python3 -I -B tools/fold_p207mf.py cases/p207m results/p207m/outputs 18 ${P207_FOLD:+"$P207_FOLD"}
+      - id: t19
+        name: "Group 19: is there one, and is there time"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          spent=$(( $(date +%s) - P207_BEGAN ))
+          go=no
+          if [ 19 -le "$P207_MADE" ] && [ "$spent" -lt 12000 ]; then go=yes; fi
+          printf '19\t%s\t%s\n' "$go" "$spent" | tee -a results/p207m/provenance/groups.tsv
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - id: g19
+        name: "Group 19: MATLAB"
+        if: ${{ !cancelled() && steps.t19.outputs.go == 'yes' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207mf(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207m', 'results/p207m/outputs', 'results/p207m/provenance', 19)
+      - id: f19
+        name: "Group 19: digests"
+        if: ${{ !cancelled() && (steps.g19.outcome == 'success' || steps.g19.outcome == 'failure') }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean g19 || rc=$?
+          test "$rc" -le 1
+          python3 -I -B tools/fold_p207mf.py cases/p207m results/p207m/outputs 19 ${P207_FOLD:+"$P207_FOLD"}
+      - id: t20
+        name: "Group 20: is there one, and is there time"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          spent=$(( $(date +%s) - P207_BEGAN ))
+          go=no
+          if [ 20 -le "$P207_MADE" ] && [ "$spent" -lt 12000 ]; then go=yes; fi
+          printf '20\t%s\t%s\n' "$go" "$spent" | tee -a results/p207m/provenance/groups.tsv
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - id: g20
+        name: "Group 20: MATLAB"
+        if: ${{ !cancelled() && steps.t20.outputs.go == 'yes' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207mf(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207m', 'results/p207m/outputs', 'results/p207m/provenance', 20)
+      - id: f20
+        name: "Group 20: digests"
+        if: ${{ !cancelled() && (steps.g20.outcome == 'success' || steps.g20.outcome == 'failure') }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean g20 || rc=$?
+          test "$rc" -le 1
+          python3 -I -B tools/fold_p207mf.py cases/p207m results/p207m/outputs 20 ${P207_FOLD:+"$P207_FOLD"}
+      - id: t21
+        name: "Group 21: is there one, and is there time"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          spent=$(( $(date +%s) - P207_BEGAN ))
+          go=no
+          if [ 21 -le "$P207_MADE" ] && [ "$spent" -lt 12000 ]; then go=yes; fi
+          printf '21\t%s\t%s\n' "$go" "$spent" | tee -a results/p207m/provenance/groups.tsv
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - id: g21
+        name: "Group 21: MATLAB"
+        if: ${{ !cancelled() && steps.t21.outputs.go == 'yes' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207mf(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207m', 'results/p207m/outputs', 'results/p207m/provenance', 21)
+      - id: f21
+        name: "Group 21: digests"
+        if: ${{ !cancelled() && (steps.g21.outcome == 'success' || steps.g21.outcome == 'failure') }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean g21 || rc=$?
+          test "$rc" -le 1
+          python3 -I -B tools/fold_p207mf.py cases/p207m results/p207m/outputs 21 ${P207_FOLD:+"$P207_FOLD"}
+      - id: t22
+        name: "Group 22: is there one, and is there time"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          spent=$(( $(date +%s) - P207_BEGAN ))
+          go=no
+          if [ 22 -le "$P207_MADE" ] && [ "$spent" -lt 12000 ]; then go=yes; fi
+          printf '22\t%s\t%s\n' "$go" "$spent" | tee -a results/p207m/provenance/groups.tsv
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - id: g22
+        name: "Group 22: MATLAB"
+        if: ${{ !cancelled() && steps.t22.outputs.go == 'yes' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207mf(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207m', 'results/p207m/outputs', 'results/p207m/provenance', 22)
+      - id: f22
+        name: "Group 22: digests"
+        if: ${{ !cancelled() && (steps.g22.outcome == 'success' || steps.g22.outcome == 'failure') }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean g22 || rc=$?
+          test "$rc" -le 1
+          python3 -I -B tools/fold_p207mf.py cases/p207m results/p207m/outputs 22 ${P207_FOLD:+"$P207_FOLD"}
+      - id: t23
+        name: "Group 23: is there one, and is there time"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          spent=$(( $(date +%s) - P207_BEGAN ))
+          go=no
+          if [ 23 -le "$P207_MADE" ] && [ "$spent" -lt 12000 ]; then go=yes; fi
+          printf '23\t%s\t%s\n' "$go" "$spent" | tee -a results/p207m/provenance/groups.tsv
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - id: g23
+        name: "Group 23: MATLAB"
+        if: ${{ !cancelled() && steps.t23.outputs.go == 'yes' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207mf(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207m', 'results/p207m/outputs', 'results/p207m/provenance', 23)
+      - id: f23
+        name: "Group 23: digests"
+        if: ${{ !cancelled() && (steps.g23.outcome == 'success' || steps.g23.outcome == 'failure') }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean g23 || rc=$?
+          test "$rc" -le 1
+          python3 -I -B tools/fold_p207mf.py cases/p207m results/p207m/outputs 23 ${P207_FOLD:+"$P207_FOLD"}
+      - id: t24
+        name: "Group 24: is there one, and is there time"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          spent=$(( $(date +%s) - P207_BEGAN ))
+          go=no
+          if [ 24 -le "$P207_MADE" ] && [ "$spent" -lt 12000 ]; then go=yes; fi
+          printf '24\t%s\t%s\n' "$go" "$spent" | tee -a results/p207m/provenance/groups.tsv
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - id: g24
+        name: "Group 24: MATLAB"
+        if: ${{ !cancelled() && steps.t24.outputs.go == 'yes' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p207mf(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p207dmex'), 'cases/p207m', 'results/p207m/outputs', 'results/p207m/provenance', 24)
+      - id: f24
+        name: "Group 24: digests"
+        if: ${{ !cancelled() && (steps.g24.outcome == 'success' || steps.g24.outcome == 'failure') }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean g24 || rc=$?
+          test "$rc" -le 1
+          python3 -I -B tools/fold_p207mf.py cases/p207m results/p207m/outputs 24 ${P207_FOLD:+"$P207_FOLD"}
+      - name: No MATLAB process left after the groups (one that outlived a step's limit is ended and recorded; that step is red already)
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/p207m/provenance/matlab_orphans.tsv clean last || [ $? -eq 1 ]
+      - name: Genuine MATLAB R2026b, gated (closing effective-MKL probe)
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        uses: ./gate/close
+        with:
+          out: results/p207m/provenance/gate
+      - name: Every block has its counts
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
+        run: |
+          set -euo pipefail
+          while read -r b; do test -f "results/p207m/outputs/$b/fold.json" || { echo "block $b has none" >&2; exit 1; }; done < cases/p207m/blocks.txt
+      - name: Put the gate's two verdicts beside the other records and hash every output
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
+        run: |
+          set -euo pipefail
+          for f in gate_open.txt gate_close.txt; do
+            if [ -f "results/p207m/provenance/gate/$f" ]; then cp "results/p207m/provenance/gate/$f" "results/p207m/provenance/$f"; fi
+          done
+          mkdir -p results/p207m/outputs
+          (cd results/p207m/outputs && find . -type f -printf '%P\n' | LC_ALL=C sort | xargs -r -d '\n' sha256sum) > results/p207m/provenance/outputs_sha256.txt
+          wc -l results/p207m/provenance/outputs_sha256.txt
+      - name: Upload (also after a failed group, and for a refused CPU)
+        if: ${{ always() && steps.cpu.outputs.approved != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ref-p207m-${{ matrix.os }}-draw${{ matrix.draw }}
+          path: results/p207m

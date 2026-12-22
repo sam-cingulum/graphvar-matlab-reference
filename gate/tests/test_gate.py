@@ -53,7 +53,7 @@ WRAPPERS = {"libmwblas.so": ["dgemm_", "ddot_"], "libmwlapack.so": ["dgeqrf_", "
 # Workflows that future runs use: they must call gate/open and gate/close.
 GATED = {"ref-g1-gated.yml", "probe-p213-n4.yml", "ref-g1-paired.yml", "ref-phase1-gated.yml", "ref-p103-gated.yml", "ref-nm.yml", "ref-nm2.yml", "ref-nm3.yml", "ref-nm4.yml", "ref-nm5.yml", "ref-nm6.yml", "ref-nm6b.yml", "ref-nm6c.yml",
          "ref-nm-rank.yml", "ref-p2.yml", "ref-p2b.yml", "ref-p2c.yml", "ref-p2d.yml", "ref-g2-timing.yml",
-         "ref-g2-firstblind.yml", "ref-g3-timing.yml", "ref-g3-firstblind.yml", "ref-p207a.yml", "ref-p207b.yml", "ref-p207c.yml", "ref-p207e.yml", "ref-p209.yml", "ref-p210.yml", "ref-p210b.yml", "ref-negzero.yml", "ref-negzero2.yml", "ref-negzero3.yml", "ref-p208.yml", "ref-p208-r4.yml", "ref-p208-run5.yml", "ref-p208-run6.yml", "ref-p208-run7.yml", "ref-g4body.yml", "ref-p213.yml", "ref-p207d.yml",
+         "ref-g2-firstblind.yml", "ref-g3-timing.yml", "ref-g3-firstblind.yml", "ref-p207a.yml", "ref-p207b.yml", "ref-p207c.yml", "ref-p207e.yml", "ref-p209.yml", "ref-p210.yml", "ref-p210b.yml", "ref-negzero.yml", "ref-negzero2.yml", "ref-negzero3.yml", "ref-p208.yml", "ref-p208-r4.yml", "ref-p208-run5.yml", "ref-p208-run6.yml", "ref-p208-run7.yml", "ref-g4body.yml", "ref-p213.yml", "ref-p207d.yml", "ref-p207m.yml", "ref-p207f.yml", "words-p207mf.yml",
          "ref-g4-firstblind.yml"}
 # Jobs inside gated workflows that are deliberately not on R2026b (evidence on old releases, no CPU gate).
 UNGATED_JOBS = {("ref-nm2.yml", "old")}
@@ -63,7 +63,7 @@ VERDICT_JOBS = {("ref-g1-gated.yml", "verdict"), ("ref-g1-paired.yml", "verdict"
                 ("trial-p208.yml", "verdict"), ("trial-p208-r4.yml", "verdict"), ("trial-p208-run5.yml", "verdict"),
                 ("trial-p208-run6.yml", "verdict"), ("trial-p208-run7.yml", "verdict"),
                 ("trial-g4body.yml", "verdict"), ("trial-p213.yml", "verdict"),
-                ("trial-p207d.yml", "verdict"),
+                ("trial-p207d.yml", "verdict"), ("trial-p207mf.yml", "verdict"),
                 ("ref-g2-firstblind.yml", "verdict"), ("ref-g2-firstblind.yml", "plan"),
                 ("ref-g3-timing.yml", "verdict"), ("ref-g3-firstblind.yml", "verdict"), ("ref-g3-firstblind.yml", "plan"),
                 ("ref-g4-firstblind.yml", "verdict"), ("ref-g4-firstblind.yml", "plan")}
@@ -87,13 +87,13 @@ HISTORICAL_TOOLS = {"tools/cpu_gate.sh": "53b27ad940328c832350d8192fce3afe33e366
 SELFTEST = {"gate-selftest.yml"}
 # Trial lanes (gate/README.md, "Trial runs"): a copy of a battery's workflow on a tiny made-up kit, run before the battery's one registered run.
 # They get every gated-file check GATED gets, and they never touch a registered kit or result (WorkflowTest.test_trial_workflows_...).
-TRIAL = {"trial-p208.yml", "trial-p208-r4.yml", "trial-p208-run5.yml", "trial-p208-run6.yml", "trial-p208-run7.yml", "trial-g4body.yml", "trial-p213.yml", "trial-p207d.yml"}
+TRIAL = {"trial-p208.yml", "trial-p208-r4.yml", "trial-p208-run5.yml", "trial-p208-run6.yml", "trial-p208-run7.yml", "trial-g4body.yml", "trial-p213.yml", "trial-p207d.yml", "trial-p207mf.yml"}
 # The only MATLAB steps that may stand after gate/close, by workflow and exact step name (P2-13 battery): recorded, never scored, and uploaded
 # apart from the results that the gate covers. late_step_problems() says what they must be; every other workflow has none.
 LATE_STEPS = {name: tuple(f"{word} p213, part {part} (recorded after the gate, may fail)" for part in ("overflow", "unread", "side"))
               for name, word in (("ref-p213.yml", "Battery"), ("trial-p213.yml", "Trial"))}
 # The P2-07d workflows keep the CPU record and the gate's folder in provenance/ below the results folder, beside outputs/, and upload the whole folder.
-PROVENANCE = {"ref-p207d.yml", "trial-p207d.yml"}
+PROVENANCE = {"ref-p207d.yml", "trial-p207d.yml", "ref-p207m.yml", "ref-p207f.yml", "words-p207mf.yml", "trial-p207mf.yml"}
 LATE_KEEPS_OUT_OF = "results/p213-a"                             # the folder of the first upload, in the trial with -trial behind it
 RELEASE_CHECK = "addpath('gate'); graph_release_check(); rmpath('gate'); "
 
@@ -606,9 +606,10 @@ class AbiPreflightTest(ProbeTestBase):
 
 # A registered kit's generator that a trial workflow may name in one place only: as an argument of the sha256sum line that records the scripts in use
 # (the trial's own generator imports it). It is hashed there, never run.
-HASHED_ONLY = {"trial-p213.yml": "tools/gen_p213.py", "trial-p207d.yml": "tools/gen_p207d.py"}
+HASHED_ONLY = {"trial-p213.yml": "tools/gen_p213.py", "trial-p207d.yml": "tools/gen_p207d.py", "trial-p207mf.yml": "tools/gen_p207mf.py"}
 HASHED_INTO = {"trial-p213.yml": r"tee -a results/[a-z0-9-]+-trial/inputs_sha256\.txt",       # the end of that line
-               "trial-p207d.yml": r"tee results/p207d-trial/provenance/generators_sha256\.txt"}
+               "trial-p207d.yml": r"tee results/p207d-trial/provenance/generators_sha256\.txt",
+               "trial-p207mf.yml": r"tee results/p207mf-trial/provenance/generators_sha256\.txt"}
 
 
 def without_hashed_only(name, text):
@@ -852,7 +853,8 @@ class HashedOnlyTest(unittest.TestCase):
     FORBIDDEN_P207D = r"tools/gen_p207d\.py"
 
     def test_only_the_hash_line_of_this_trial(self):
-        self.assertEqual(HASHED_ONLY, {"trial-p213.yml": "tools/gen_p213.py", "trial-p207d.yml": "tools/gen_p207d.py"})
+        self.assertEqual(HASHED_ONLY, {"trial-p213.yml": "tools/gen_p213.py", "trial-p207d.yml": "tools/gen_p207d.py",
+                                       "trial-p207mf.yml": "tools/gen_p207mf.py"})
         self.assertEqual(set(HASHED_INTO), set(HASHED_ONLY))
         text = (WORKFLOWS / "trial-p213.yml").read_text()
         self.assertEqual(text.count("tools/gen_p213.py"), 1)

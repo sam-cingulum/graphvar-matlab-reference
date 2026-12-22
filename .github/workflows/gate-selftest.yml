@@ -2,7 +2,7 @@ name: Gate self-test (no MATLAB)
 # Checks the gate itself on every pull request and push to main: the pins file, the vendored CPM gate files,
 # the CPU guard, the binary-pin enforcement, the MATLAB reaper (gate/matlab_reaper.py), the probe and wrapper-target verdicts on fake libraries, the CPM
 # wrapper-target suite, the shape of every workflow, the G2 input generator and the G2 firstblind tools
-# (firstblind/g2), the G3 firstblind and timing-smoke tools (firstblind/g3, firstblind/g3-timing), the G3 record rule E2 (tools/check_g3_static.py with its mutation tests), the G4 bodies' static check (tools/check_g4_static.py with its mutation tests), the G4-1 firstblind's tools and workflow (firstblind/g4, tools/check_g4_firstblind.py), the P2-13 battery's static, workflow and kit checks (tools/check_p213_static.py, tools/check_p213.py and their tests), the P2-07d battery's static, workflow, kit and trial checks (tools/check_p207d_static.py, tools/check_p207d.py and their tests, tools/test_gen_p207d.py, tools/test_trial_p207d.py), the fetch scripts' retry, and the MEX symbol check that battery B runs before any part (tools/mex_symcheck.py). It never installs or runs MATLAB.
+# (firstblind/g2), the G3 firstblind and timing-smoke tools (firstblind/g3, firstblind/g3-timing), the G3 record rule E2 (tools/check_g3_static.py with its mutation tests), the G4 bodies' static check (tools/check_g4_static.py with its mutation tests), the G4-1 firstblind's tools and workflow (firstblind/g4, tools/check_g4_firstblind.py), the P2-13 battery's static, workflow and kit checks (tools/check_p213_static.py, tools/check_p213.py and their tests), the P2-07d battery's static, workflow, kit and trial checks (tools/check_p207d_static.py, tools/check_p207d.py and their tests, tools/test_gen_p207d.py, tools/test_trial_p207d.py), the checks of the second P2-07d batteries ref-p207m and ref-p207f (tools/check_p207mf_static.py, tools/check_p207mf.py and their tests, the tests of their generator, digest tool, trial verdict and check of the trial's records, a kit of full size), the fetch scripts' retry, and the MEX symbol check that battery B runs before any part (tools/mex_symcheck.py). It never installs or runs MATLAB.
 on:
   pull_request:
   push:
@@ -80,6 +80,28 @@ jobs:
         run: python3 -I -B tools/test_gen_p207d.py -v
       - name: P2-07d trial check self-test (made-up results folders, every changed copy is refused for its own reason)
         run: python3 -I -B tools/test_trial_p207d.py -v
+      - name: P2-07d second batteries, driver and generator static check (drivers/ref_p207mf.m, tools/gen_p207mf.py, no MATLAB, nothing executed)
+        run: python3 -I -B tools/check_p207mf_static.py
+      - name: P2-07d second batteries, workflows check (ref-p207m.yml, ref-p207f.yml, trial-p207mf.yml and words-p207mf.yml, nothing executed)
+        run: python3 -I -B tools/check_p207mf.py
+      - name: P2-07d second batteries, self-test of both checks (every broken copy fails by the rule that it breaks)
+        run: python3 -I -B tools/test_check_p207mf.py -v
+      - name: P2-07d second batteries, input generator self-test
+        run: python3 -I -B tools/test_gen_p207mf.py -v
+      - name: P2-07d second batteries, digest tool self-test (made-up records)
+        run: python3 -I -B tools/test_fold_p207mf.py -v
+      - name: P2-07d second batteries, trial verdict self-test (made-up artifacts)
+        run: python3 -I -B tools/test_trial_check_p207mf.py -v
+      - name: P2-07d second batteries, self-test of the check of the trial's records (made-up records)
+        run: python3 -I -B tools/test_trial_records_p207mf.py -v
+      - name: P2-07d second batteries, kit of full size (its digest is that of the kit made elsewhere)
+        env:
+          KIT: "3055d1acef3544c55c5b15a845f15e79120d80badf2947e9fb4489747584e7bd"
+        run: |
+          set -euo pipefail
+          python3 -I -B tools/gen_p207mf.py m kitcheck tools/draws_p207k.json "$RUNNER_TEMP/p207mf-kit" | tee "$RUNNER_TEMP/p207mf-kit.txt"
+          grep -Fqx "kit $KIT" "$RUNNER_TEMP/p207mf-kit.txt"
+          rm -rf "${RUNNER_TEMP:?}/p207mf-kit"
       - name: Fetch scripts (a failed transfer is tried 3 times, 5 s and 20 s apart, a wrong hash never, stub curl and no network)
         run: python3 -I -B tools/test_fetch_scripts.py -v
       - name: G3 firstblind and timing smoke (words, outcomes, workflow shape; the committed timing manifest is what its seed generates)

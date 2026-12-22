@@ -1,0 +1,138 @@
+{
+ "about": [
+  "What a record of trial-p207mf.yml holds after tools/fold_p207mf.py. It follows from the kinds of the cases (tools/gen_p207mf.py, table t) and from",
+  "drivers/ref_p207d.m; no result of MATLAB is in it. tools/trial_check_p207mf.py reads it.",
+  "words: an array of more than hex words has sha256 in the place of hex; a kept output has sha256 and its words, in a blob if there are more than record.",
+  "outputs: rows, columns, condition. texts: condition. always; text:X - the call X ended without an error; probe:X - the probe X was called; zero:X - the",
+  "info X is 0; with:X - the output X is there; any - may be missing. V_re and V_im may stand in the place of V.",
+  "blocks: the cases of each block. The text of a call is [error, warnings, id of the last warning]; error is none or an id. A probe is called or not",
+  "called. any - MATLAB's own result decides, and the check prints what came."
+ ],
+ "words": {"hex": 2000, "record": 4096},
+ "outputs": {
+  "inv1": {
+   "Z": ["n", "n", "text:call"],
+   "rcond": [1, 1, "text:rcond"],
+   "norm1_A": [1, 1, "always"],
+   "norm1_Z": [1, 1, "text:call"],
+   "lu_L": ["n", "n", "text:lu"],
+   "lu_U": ["n", "n", "text:lu"],
+   "lu_p": ["n", 1, "text:lu"],
+   "probe_getrf_LU": ["n", "n", "probe:probe_inv"],
+   "probe_getrf_ipiv": ["n", 1, "probe:probe_inv"],
+   "probe_getrf_info": [1, 1, "probe:probe_inv"],
+   "probe_getri_A": ["n", "n", "zero:probe_getrf_info"],
+   "probe_getri_info": [1, 1, "zero:probe_getrf_info"]
+  },
+  "mfpt1": {
+   "R": ["n", "n", "text:bct"],
+   "WR": ["n", "n", "text:gv"],
+   "limit": [1, 1, "always"],
+   "eps": [1, 1, "always"],
+   "rowsum": ["n", 1, "always"],
+   "P": ["n", "n", "text:step_P"],
+   "wr": ["n", 1, "text:step_eig"],
+   "wi": ["n", 1, "text:step_eig"],
+   "V": ["n", "n", "text:step_eig"],
+   "v": ["n", 1, "any"],
+   "M": ["n", "n", "with:v"],
+   "Z": ["n", "n", "text:step_Z"],
+   "probe_getrf_LU": ["n", "n", "probe:probe_inv"],
+   "probe_getrf_ipiv": ["n", 1, "probe:probe_inv"],
+   "probe_getrf_info": [1, 1, "probe:probe_inv"],
+   "probe_getri_A": ["n", "n", "zero:probe_getrf_info"],
+   "probe_getri_info": [1, 1, "zero:probe_getrf_info"],
+   "probe_gebal_A": ["n", "n", "probe:probe_eig"],
+   "probe_gebal_scale": ["n", 1, "probe:probe_eig"],
+   "probe_gebal_ilohi": [3, 1, "probe:probe_eig"],
+   "probe_gehrd_A": ["n", "n", "probe:probe_eig"],
+   "probe_gehrd_tau": ["n-1", 1, "probe:probe_eig"],
+   "probe_gehrd_info": [1, 1, "probe:probe_eig"],
+   "probe_orghr_Q": ["n", "n", "probe:probe_eig"],
+   "probe_orghr_info": [1, 1, "probe:probe_eig"],
+   "probe_hseqr_T": ["n", "n", "probe:probe_eig"],
+   "probe_hseqr_Z": ["n", "n", "probe:probe_eig"],
+   "probe_hseqr_wr": ["n", 1, "probe:probe_eig"],
+   "probe_hseqr_wi": ["n", 1, "probe:probe_eig"],
+   "probe_hseqr_info": [1, 1, "probe:probe_eig"],
+   "probe_trevc_V": ["n", "n", "zero:probe_hseqr_info"],
+   "probe_trevc_info": [3, 1, "zero:probe_hseqr_info"],
+   "probe_gebak_V": ["n", "n", "zero:probe_hseqr_info"],
+   "probe_gebak_info": [1, 1, "zero:probe_hseqr_info"]
+  }
+ },
+ "texts": {
+  "inv1": {"call": "always", "rcond": "always", "lu": "always", "probe_inv": "always"},
+  "mfpt1": {"bct": "always", "gv": "always", "step_P": "always", "step_eig": "text:step_P", "probe_eig": "text:step_P", "step_Z": "with:v", "probe_inv": "with:v"}
+ },
+ "blocks": {
+  "b01": {
+   "t0001": {"sort": "inv1", "kind": "scaled", "n": 52, "keep": [],
+             "texts": {"call": ["none", "any", "any"], "rcond": ["none", 0, ""], "lu": ["none", 0, ""], "probe_inv": "called"}},
+   "t0003": {"sort": "inv1", "kind": "gap", "n": 7, "keep": [],
+             "texts": {"call": ["none", 1, "MATLAB:singularMatrix"], "rcond": ["none", 0, ""], "lu": ["none", 0, ""], "probe_inv": "called"}},
+   "t0006": {"sort": "inv1", "kind": "holes", "n": 31, "keep": [],
+             "texts": {"call": ["none", "any", "any"], "rcond": ["none", 0, ""], "lu": ["none", 0, ""], "probe_inv": "called"}},
+   "t0011": {"sort": "inv1", "kind": "bell", "n": 44, "keep": [],
+             "texts": {"call": ["none", "any", "any"], "rcond": ["none", 0, ""], "lu": ["none", 0, ""], "probe_inv": "called"}},
+   "t0014": {"sort": "inv1", "kind": "near", "n": 20, "keep": [],
+             "texts": {"call": ["none", "any", "any"], "rcond": ["none", 0, ""], "lu": ["none", 0, ""], "probe_inv": "called"}}
+  },
+  "b02": {
+   "t0016": {"sort": "inv1", "kind": "bell", "n": 65, "keep": ["Z"],
+             "texts": {"call": ["none", "any", "any"], "rcond": ["none", 0, ""], "lu": ["none", 0, ""], "probe_inv": "called"}},
+   "t0017": {"sort": "inv1", "kind": "one_nan", "n": 9, "keep": [],
+             "texts": {"call": ["none", 1, "MATLAB:illConditionedMatrix"], "rcond": ["none", 0, ""], "lu": ["none", 0, ""], "probe_inv": "not called"}},
+   "t0026": {"sort": "inv1", "kind": "bell", "n": 45, "keep": [],
+             "texts": {"call": ["none", "any", "any"], "rcond": ["none", 0, ""], "lu": ["none", 0, ""], "probe_inv": "called"}},
+   "t0028": {"sort": "inv1", "kind": "bell", "n": 64, "keep": [],
+             "texts": {"call": ["none", "any", "any"], "rcond": ["none", 0, ""], "lu": ["none", 0, ""], "probe_inv": "called"}}
+  },
+  "b03": {
+   "t0002": {"sort": "mfpt1", "kind": "signed", "n": 14, "keep": [],
+             "texts": {"bct": ["any", "any", "any"], "gv": ["any", "any", "any"], "step_P": ["none", "any", "any"], "step_eig": ["any", "any", "any"], "probe_eig": "any", "step_Z": ["none", "any", "any"], "probe_inv": "any"}},
+   "t0004": {"sort": "mfpt1", "kind": "sparse", "n": 64, "keep": [],
+             "texts": {"bct": ["any", "any", "any"], "gv": ["any", "any", "any"], "step_P": ["none", 0, ""], "step_eig": ["none", 0, ""], "probe_eig": "called", "step_Z": ["none", "any", "any"], "probe_inv": "any"}},
+   "t0005": {"sort": "mfpt1", "kind": "directed", "n": 130, "keep": [],
+             "texts": {"bct": ["any", "any", "any"], "gv": ["any", "any", "any"], "step_P": ["none", 0, ""], "step_eig": ["none", 0, ""], "probe_eig": "called", "step_Z": ["none", "any", "any"], "probe_inv": "any"}},
+   "t0007": {"sort": "mfpt1", "kind": "listed", "n": 4, "keep": [],
+             "texts": {"bct": ["any", "any", "any"], "gv": ["any", "any", "any"], "step_P": ["none", 1, "MATLAB:singularMatrix"], "step_eig": ["any", "any", "any"], "probe_eig": "any", "step_Z": ["none", "any", "any"], "probe_inv": "any"}},
+   "t0008": {"sort": "mfpt1", "kind": "binary", "n": 44, "keep": [],
+             "texts": {"bct": ["none", "any", "any"], "gv": ["none", "any", "any"], "step_P": ["none", 0, ""], "step_eig": ["none", 0, ""], "probe_eig": "called", "step_Z": ["none", "any", "any"], "probe_inv": "any"}}
+  },
+  "b04": {
+   "t0009": {"sort": "mfpt1", "kind": "lattice", "n": 30, "keep": [],
+             "texts": {"bct": ["any", "any", "any"], "gv": ["any", "any", "any"], "step_P": ["none", 0, ""], "step_eig": ["none", 0, ""], "probe_eig": "called", "step_Z": ["none", "any", "any"], "probe_inv": "any"}},
+   "t0010": {"sort": "mfpt1", "kind": "spread", "n": 16, "keep": [],
+             "texts": {"bct": ["any", "any", "any"], "gv": ["any", "any", "any"], "step_P": ["none", "any", "any"], "step_eig": ["none", 0, ""], "probe_eig": "called", "step_Z": ["none", "any", "any"], "probe_inv": "any"}},
+   "t0012": {"sort": "mfpt1", "kind": "weighted", "n": 200, "keep": [],
+             "texts": {"bct": ["none", "any", "any"], "gv": ["none", "any", "any"], "step_P": ["none", 0, ""], "step_eig": ["none", 0, ""], "probe_eig": "called", "step_Z": ["none", "any", "any"], "probe_inv": "any"}},
+   "t0013": {"sort": "mfpt1", "kind": "balance", "n": 4, "keep": [],
+             "texts": {"bct": ["any", "any", "any"], "gv": ["any", "any", "any"], "step_P": ["none", "any", "any"], "step_eig": ["any", "any", "any"], "probe_eig": "any", "step_Z": ["none", "any", "any"], "probe_inv": "any"}},
+   "t0015": {"sort": "mfpt1", "kind": "directed", "n": 37, "keep": [],
+             "texts": {"bct": ["any", "any", "any"], "gv": ["any", "any", "any"], "step_P": ["none", 0, ""], "step_eig": ["none", 0, ""], "probe_eig": "called", "step_Z": ["none", "any", "any"], "probe_inv": "any"}}
+  },
+  "b05": {
+   "t0018": {"sort": "mfpt1", "kind": "sources_sink", "n": 9, "keep": [],
+             "texts": {"bct": ["any", "any", "any"], "gv": ["any", "any", "any"], "step_P": ["none", 0, ""], "step_eig": ["none", 0, ""], "probe_eig": "called", "step_Z": ["none", "any", "any"], "probe_inv": "any"}},
+   "t0019": {"sort": "mfpt1", "kind": "listed", "n": 7, "keep": [],
+             "texts": {"bct": ["any", "any", "any"], "gv": ["any", "any", "any"], "step_P": ["none", 1, "MATLAB:singularMatrix"], "step_eig": ["any", "any", "any"], "probe_eig": "any", "step_Z": ["none", "any", "any"], "probe_inv": "any"}},
+   "t0020": {"sort": "mfpt1", "kind": "one", "n": 1, "keep": [],
+             "texts": {"bct": ["any", "any", "any"], "gv": ["any", "any", "any"], "step_P": ["none", 0, ""], "step_eig": ["none", 0, ""], "probe_eig": "not called", "step_Z": ["none", "any", "any"], "probe_inv": "not called"}},
+   "t0021": {"sort": "mfpt1", "kind": "core", "n": 70, "keep": ["probe_gehrd_A"],
+             "texts": {"bct": ["any", "any", "any"], "gv": ["any", "any", "any"], "step_P": ["none", 0, ""], "step_eig": ["none", 0, ""], "probe_eig": "called", "step_Z": ["none", "any", "any"], "probe_inv": "any"}},
+   "t0022": {"sort": "mfpt1", "kind": "weighted", "n": 45, "keep": [],
+             "texts": {"bct": ["none", "any", "any"], "gv": ["none", "any", "any"], "step_P": ["none", 0, ""], "step_eig": ["none", 0, ""], "probe_eig": "called", "step_Z": ["none", "any", "any"], "probe_inv": "any"}}
+  },
+  "b06": {
+   "t0023": {"sort": "mfpt1", "kind": "listed", "n": 4, "keep": [],
+             "texts": {"bct": ["any", "any", "any"], "gv": ["any", "any", "any"], "step_P": ["none", 1, "MATLAB:singularMatrix"], "step_eig": ["any", "any", "any"], "probe_eig": "any", "step_Z": ["none", "any", "any"], "probe_inv": "any"}},
+   "t0024": {"sort": "mfpt1", "kind": "stripped", "n": 23, "keep": [],
+             "texts": {"bct": ["any", "any", "any"], "gv": ["any", "any", "any"], "step_P": ["none", 1, "MATLAB:singularMatrix"], "step_eig": ["any", "any", "any"], "probe_eig": "any", "step_Z": ["none", "any", "any"], "probe_inv": "any"}},
+   "t0025": {"sort": "mfpt1", "kind": "balance", "n": 7, "keep": [],
+             "texts": {"bct": ["any", "any", "any"], "gv": ["any", "any", "any"], "step_P": ["none", "any", "any"], "step_eig": ["any", "any", "any"], "probe_eig": "any", "step_Z": ["none", "any", "any"], "probe_inv": "any"}},
+   "t0027": {"sort": "mfpt1", "kind": "sources", "n": 65, "keep": [],
+             "texts": {"bct": ["any", "any", "any"], "gv": ["any", "any", "any"], "step_P": ["none", 0, ""], "step_eig": ["none", 0, ""], "probe_eig": "called", "step_Z": ["none", "any", "any"], "probe_inv": "any"}}
+  }
+ }
+}
