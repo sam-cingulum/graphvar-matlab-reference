@@ -19,13 +19,14 @@ import hashlib
 import json
 import math
 import pathlib
+import random
 import re
 import struct
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 TABLE = HERE / 'g4' / 'p212_calls.tsv'
-TABLE_SHA256 = '7d49d85cf3c64641a5320e8af83afe623f2208b902609126bf933c6e16794522'
+TABLE_SHA256 = 'b75969edccf91a0c87b32dfeff9baafa52723c5128087fd4cfc51a1c27286c74'
 INF = float('inf')
 NAN = struct.unpack('>d', bytes.fromhex('fff8000000000000'))[0]
 EMPTY = 'none_0x0'
@@ -42,7 +43,7 @@ def unword(h):
 def table():
     raw = TABLE.read_bytes()
     if hashlib.sha256(raw).hexdigest() != TABLE_SHA256:
-        raise SystemExit(f'{TABLE} is not the call table of P2-12 v0.2.6')
+        raise SystemExit(f'{TABLE} is not the call table of P2-12 v0.2.8')
     lines = [ln.split('\t') for ln in raw.decode('utf-8').splitlines() if not ln.startswith('#')]
     return [dict(zip(lines[0], ln), row=k) for k, ln in enumerate(lines[1:], 1)]
 
@@ -199,6 +200,18 @@ def plant(W, r, count, zero_only, mirror=True):
     return W
 
 
+def python_gauss(n, seed, want):
+    """symmetric: random.Random(seed).gauss(0, 1) once per entry of the upper triangle with its diagonal, column by column. gauss uses the C library's
+    log, sin and cos, so the sha256 of the words (big-endian, column by column) is pinned; on another library the generator stops"""
+    r, W = random.Random(seed), zeros(n)
+    for j in range(n):
+        for i in range(j + 1):
+            W[i][j] = W[j][i] = r.gauss(0.0, 1.0)
+    if hashlib.sha256(b''.join(struct.pack(f'>{n}d', *row) for row in W)).hexdigest() != want:          # symmetric: rows are columns
+        raise SystemExit(f'the matrix of seed {seed} for n = {n} has other words here')
+    return W
+
+
 def twin(W):
     return scaled(W, lambda x: x + 0.0)
 
@@ -224,6 +237,7 @@ class Kit:
         self.rows, self.seed, self.prefix, self.sizes = table(), seed, prefix, sizes
         self.mats, self.parts, self.index, self.pairs, self.used, self.seeds = {}, {}, {}, [], set(), []
         self.old_mats, self.old_construct, self.old_measures = {}, [], []
+        self.added = set()                                          # the parts that tables v0.2.7 and v0.2.8 added
         self.own, self.busy, self.group = [], [], {}                # parts whose step may fail, those that may hang; part -> job group
         self.mat(EMPTY, [], 0, 0)
 
@@ -378,7 +392,11 @@ R9 = ['-0.001', '-5e-324', '1.5', '1.0000000000000002', '1e309']
 MODES = [('binary', ''), ('weighted', 'keep'), ('weighted', 'absolute'), ('weighted', 'zero')]
 LABEL = {'M76': 'Path transitivity - UND/DIR', 'M77': 'Path transitivity - UND/DIR', 'M78': 'Eigenvector centrality - UND', 'M79': 'Eigenvector centrality - UND',
          'M80': 'Subgraph centrality - UND', 'M88': 'Efficiency route global - UND/DIR', 'M89': 'Efficiency route pairwise - UND/DIR',
-         'M90': 'Efficiency route local - UND/DIR', 'SWP-W': 'Small world propensity', 'ZMEAN': 'Topological overlap - UND'}
+         'M90': 'Efficiency route local - UND/DIR', 'SWP-W': 'Small world propensity', 'ZMEAN': 'Topological overlap - UND',
+         'M38': 'Strength - DIR', 'M54': 'Assortativity out-degree/in-degree correlation - DIR', 'M81': 'Topological overlap - UND',
+         'M82': 'Flow coefficient global - DIR', 'M83': 'Flow coefficient local - DIR', 'M84': 'Flow coefficient total paths - DIR',
+         'M120': 'Search Information - UND/DIR', 'C1': 'Community structure Newman - affiliation Vector - UND',
+         'C17': 'Participation out-neighbor coefficient - DIR'}
 
 
 def number(text):
@@ -575,6 +593,27 @@ class Sets:
             return D if name == 'CONS-COUNT' else scaled(D, lambda x: x / 100)
         if name == 'LABELS':                                        # a partition with the labels 1, 2, 3
             return [[float(1 + i % 3)] for i in range(n)]
+        if name in ('BIN-OK-1', 'NET-ASY'):                         # NET-ASY: a dense directed graph, for the sizes from 1,000 on
+            return sym(n, dens, one, r) if name[0] == 'B' else directed(n, 0.3, one, r)
+        if name in ('BIN-OK-2', 'BIN-BAD-1', 'BIN-BAD-2', 'BIN-BAD-4', 'BIN-ASY'):         # BIN-OK-1 with one change at its last edge
+            W = self.get('BIN-OK-1')
+            i, j = next((i, j) for i, j in reversed(pairs_of(n)) if W[i][j] != 0)
+            return put(W, i, j, *{'BIN-OK-2': (0.5,), 'BIN-BAD-1': (1.0000000000000002,), 'BIN-BAD-2': (-1.0,), 'BIN-BAD-4': (2.0, 1.0), 'BIN-ASY': (1.0, 0.0)}[name])
+        if name in ('BIN-BAD-3', 'NET-NONE'):
+            return zeros(n)
+        if name in ('PD-BAD-X', 'PD-BAD-Y'):                        # the second partition is one label longer
+            return [[float(1 + r.below(4))] for _ in range(n + (name[-1] == 'Y'))]
+        if name == 'PD-OK-Y':
+            return self.get('PD-BAD-Y')[:-1]
+        if name == 'NET-SUM':
+            return directed(n, 0.3, positive, r)
+        if name == 'NET-PAIR':                                      # one pair as the only edge
+            i, j = sorted(r.pick(range(n), 2))
+            return put(zeros(n), i, j, positive(r))
+        if name == 'NET-ULP':                                       # K-OVER with one pair one ulp apart
+            W = self.get('K-OVER')
+            i, j = next((i, j) for i, j in pairs_of(n) if W[i][j] != 0)
+            return put(W, i, j, 1.0, 1.0000000000000002)
         raise ValueError(name)
 
     def masked(self):
@@ -593,6 +632,7 @@ def battery(kit, opt):
         bodies(kit, s, k + 1)
     texts(kit)
     big(kit, opt)
+    added(kit, opt)
 
 
 PATH_ITEMS = ('M76', 'M77', 'M120')
@@ -613,7 +653,7 @@ def compared(kit, s, k):
     keep = kit.mat(f'keep_{n}', [[0.0 if i in s.masked() else 1.0 for i in range(n)]])
     for row in kit.rows:
         st, item, fn = row['set'], row['item'], row['fn']
-        if row['use'] != 'compared' or st in ('TEXT', 'K-BIG-B', 'K-BIG-W') or st.startswith('K-SUM') and n != sums:
+        if row['use'] != 'compared' or is_added(row) or st in ('TEXT', 'K-BIG-B', 'K-BIG-W') or st.startswith('K-SUM') and n != sums:
             continue
         family = 'rnd' if row['lane'] == '1R' else FAMILY.get(st) or ('zer' if st.startswith('KZ') else 'dir' if st.startswith('KA') else 'pri' if st.startswith('PRIM') else 'spc')
         part = kit.step(f'{family}{k}', 'a')
@@ -731,8 +771,8 @@ def big(kit, opt):
         row = 'M78;M79' if item == 'M78' else item
         kit.call(part, f'R15-a1-{item}-run', kit.find('neighbour', 'R15', row), W=s.name('K-BIG-B'))
         kit.call(kit.step(f'own-r15-{item.lower()}', 'c', True), f'R15-r1-{item}-G', kit.find('recorded', 'R15', row), 'any', W=over)
-    for m in opt['eig']:
-        kit.call(kit.step('own-eig', 'c', True), f'EIG-Q-{m}', kit.find('recorded', 'EIG-Q', 'eig'), 'any', A=Sets(kit, m, 0, opt).name('EIG'))
+    for m, (seed, want) in opt['eig'].items():
+        kit.call(kit.step('own-eig', 'c', True), f'EIG-Q-{m}', kit.find('recorded', 'EIG-Q', 'eig'), 'any', A=kit.mat(f'EIG_{m}', python_gauss(m, seed, want)))
 
 
 # ------------------------------------------------------------------------------------------------ the refusals and their neighbours (P2-12 section 5)
@@ -1020,11 +1060,159 @@ def refusals(kit, s, k):
     return refuse
 
 
+# ------------------------------------------------------------------------------------------------ what tables v0.2.7 and v0.2.8 added
+OWN_ERRORS = {'K-RANK': 'MATLAB:badsubscript', 'ROW-BAD': 'MATLAB:sizeDimensionsMustMatch', 'PD-BAD': 'MATLAB:assertion:failed',
+              'FEW-BAD': 'MATLAB:randperm:inputKTooLarge', 'BIN-BAD': '', 'BIN-ASY': ''}                  # randomizer_bin_und gives no identifier
+V027 = {'ROW-BAD', 'ROW-OK', 'PD-BAD', 'PD-OK', 'FEW-BAD', 'FEW-OK', 'FEW-POS', 'BIN-BAD', 'BIN-ASY', 'BIN-OK'}
+
+
+def is_added(row):
+    """the compared lines R154, which have steps of their own, so that the files of the older parts stay as they were"""
+    return row['set'] in V027 or (row['set'], row['item']) == ('K-RANK', 'c_null_model_und_sign')
+
+
+def added(kit, opt):
+    before = set(kit.parts)
+    small(kit)
+    for k, n in enumerate(kit.sizes):
+        s = Sets(kit, n, k, opt)
+        own_errors(kit, s, k + 1)
+        refusals_2(kit, s, k + 1)
+    big_2(kit, opt)
+    products(kit, opt)
+    kit.added = set(kit.parts) - before
+
+
+def few(kit, st, z, is_directed):
+    """2 to 4 regions, every pair linked. The signs allow a swap at 4 regions: 1-2 and 3-4 are negative, 1-4 and 2-3 positive"""
+    r = kit.rng(f"{st}/{z}/{'d' if is_directed else 'u'}")
+    W = zeros(z)
+    for i, j in pairs_of(z):
+        sign = -1 if st != 'FEW-POS' and (i, j) in ((0, 1), (1, 3), (2, 3)) else 1
+        W[i][j] = W[j][i] = sign * positive(r)
+        if is_directed:
+            W[j][i] = sign * positive(r)
+    return W
+
+
+def small(kit):
+    """MATLAB's own errors on 1 to 4 regions, and their neighbours"""
+    part = kit.step('few', 'a')
+    for row in kit.rows:
+        st, item = row['set'], row['item']
+        if row['use'] != 'compared' or st[:4] not in ('FEW-', 'ROW-'):
+            continue
+        expect = 'error:' + OWN_ERRORS[st] if row['note'] == 'the call raises the error' else 'ok'
+        if st[:3] == 'ROW':
+            for p in (1002, 1999) if st == 'ROW-BAD' else (1001, 2000):
+                r = kit.rng(f'{st}/{p}')
+                kit.call(part, f'{st}-{p}', row, expect, ci=kit.mat(f"{st.replace('-', '_')}_{p}", [[float(1 + r.below(5)) for _ in range(p)]]))
+            continue
+        d = '_dir_' in item
+        for z in (4,) if st == 'FEW-OK' else (2, 3):
+            m = kit.mat(f"{st.replace('-', '_')}_{'d' if d else 'u'}_{z}", few(kit, st, z, d))
+            kit.call(part, f"{st}-{z}-{item}-{re.sub(r'[^A-Za-z0-9]', '', row['form'])}", row, expect, W=m, swaps=5, ITER=5)
+
+
+def own_errors(kit, s, k):
+    """the other lines R154, at the sizes of the kit"""
+    part, n = kit.step(f'err{k}', 'a'), s.n
+    for row in kit.rows:
+        st, item = row['set'], row['item']
+        if row['use'] != 'compared' or not is_added(row) or st[:4] in ('FEW-', 'ROW-'):
+            continue
+        expect = 'error:' + OWN_ERRORS[st] if row['note'] == 'the call raises the error' else 'ok'
+        if st == 'K-RANK':
+            kit.call(part, f'{st}-{n}-{item}', row, 'either:' + OWN_ERRORS[st], W=s.name(st), swaps=5)
+        elif st[:2] == 'PD':
+            kit.call(part, f'{st}-{n}', row, expect, cx=s.name('PD-BAD-X'), cy=s.name(st + '-Y'))
+        else:
+            for g in {'BIN-BAD': [f'BIN-BAD-{q}' for q in (1, 2, 3, 4)], 'BIN-OK': ['BIN-OK-1', 'BIN-OK-2']}.get(st, [st]):
+                kit.call(part, f'{g}-{n}', row, expect, W=s.name(g), alpha=0.2)
+
+
+def refusals_2(kit, s, k):
+    """R23, R26 and R27"""
+    n = s.n
+    check, near = kit.step(f'rfn{k}', 'a'), kit.step(f'nnw{k}', 'a')
+
+    def m(name, W):
+        return kit.mat(f'{name}_{n}', W)
+
+    def calm(rule, tag):
+        return kit.step(f'own-{rule}-{tag}'.lower().replace(' ', ''), 'c', True)
+
+    line = kit.find('refusal', 'R23', 'SWP-B;SWP-W')
+    nothing, less = m('swp_none', zeros(n)), m('swp_less', scaled(s.get('STD-S'), lambda x: -x if x else x))
+    pair = m('swp_pair', put(zeros(n), 1, 3, 5e-324))
+    for item, word_ in (('SWP-B', 'binary'), ('SWP-W', 'weighted')):
+        more = dict(label=LABEL['SWP-W'], network=f'the {word_} network of subject s{k} (window 1, threshold 0.10)', weighted=item == 'SWP-W')
+        for case, W in (('r1', nothing),) + ((('r2', less),) if item == 'SWP-W' else ()):
+            kit.call(check, f'R23-{case}-{n}-{item}', line, 'GV:measure:swpNoWeight', W=W, **more)
+            kit.call(calm('R23', item), f'R23-{case}-{n}-{item}-run', kit.find('recorded', 'R23', item), 'any', W=W)
+        kit.call(check, f'R23-a1-{n}-{item}', line, W=pair, **more)
+        kit.call(near, f'R23-a1-{n}-{item}-run', kit.find('neighbour', 'R23', item), W=pair)
+
+    B, items = s.get('STD-B'), ('M81', 'M82', 'M83', 'M84', 'M120')
+    i, j = next((i, j) for i, j in pairs_of(n) if B[i][j] != 0 and i > 0 and j > i + 1)
+    loop, both = copy(B), put(B, i, j, 0.5, 1.0)
+    loop[2][2], both[0][0] = 1.0, 1.0
+    plain, half, zero = s.name('STD-B'), m('bin2_half', put(B, i, j, 0.5, 1.0)), m('bin2_neg0', put(B, i, j, -0.0))
+    loop, both = m('bin2_loop', loop), m('bin2_both', both)
+    no, yes = 'GV:measure:notBinary', 'GV:measure:selfLoop'
+    for rule, cases in (('R26', (('r1', half, no), ('r2', both, no), ('a1', plain, None), ('a2', zero, None))), ('R27', (('r1', loop, yes), ('a1', plain, None)))):
+        line = kit.find('refusal', rule, ';'.join(items))
+        for item in items:
+            for case, W, ident in cases:
+                kit.call(check, f'{rule}-{case}-{n}-{item}', line, ident or 'ok', W=W, label=LABEL[item])
+                if ident:
+                    kit.call(calm(rule, item), f'{rule}-{case}-{n}-{item}-run', kit.find('recorded', rule, item), 'any', W=W)
+                else:
+                    kit.call(near, f'{rule}-{case}-{n}-{item}-run', kit.find('neighbour', rule, item),
+                             'either:MATLAB:badsubscript' if (item, case) == ('M120', 'a2') else 'ok', W=W)
+
+
+def big_2(kit, opt):
+    """R24 at 1,000 and 1,001 nodes and R25 at 1,200 and 1,201. K-BIG-W and K-OVER are the matrices of big()"""
+    part, n = kit.step('bg2', 'a'), opt['big']
+    s, t = Sets(kit, n, 0, opt), Sets(kit, n + 1, 0, opt)
+    none = Sets(kit, opt['edgeless'], 0, opt).name('NET-NONE')
+    line, over = kit.find('refusal', 'R24', 'C1;C17'), 'GV:measure:tooLarge'
+    for case, item, W, ident in (('r1', 'C1', t.name('K-OVER'), over), ('r1', 'C17', t.name('NET-ASY'), over), ('r2', 'C1', t.name('NET-PAIR'), over),
+                                 ('a1', 'C1', s.name('K-BIG-W'), None), ('a1', 'C17', s.name('NET-ASY'), None), ('a2', 'C1', none, None)):
+        kit.call(part, f'R24-{case}-{item}', line, ident or 'ok', W=W, label=LABEL[item], directed=item == 'C17')
+        if ident:
+            kit.call(kit.step(f'own-r24-{item.lower()}', 'c', True), f'R24-{case}-{item}-run', kit.find('recorded', 'R24', item), 'any', W=W)
+        elif case == 'a2':
+            kit.call(kit.step('own-r24-none', 'c', True), f'R24-{case}-{item}-run', kit.find('neighbour', 'R24', item, 'n = 1,001 without an edge'), W=W)
+        else:
+            kit.call(part, f'R24-{case}-{item}-run', kit.find('neighbour', 'R24', item, 'n = 1,000'), W=W)
+    kit.call(part, 'R17-r3-C1', line, 'GV:measure:asymmetric', W=t.name('NET-ULP'), label=LABEL['C1'], directed=False)
+    line = kit.find('refusal', 'R25', 'M38;M54')
+    for case, size, ident in (('r1', 1201, 'CPM:engine:uncoveredReduction'), ('a1', 1200, None)):
+        W = Sets(kit, size, 0, opt).name('NET-SUM')
+        for item in ('M38', 'M54'):
+            kit.call(part, f'R25-{case}-{item}', line, ident or 'ok', W=W, label=LABEL[item])
+            if ident:
+                kit.call(kit.step(f'own-r25-{item.lower()}', 'c', True), f'R25-{case}-{item}-run', kit.find('recorded', 'R25', item), 'any', W=W)
+            else:
+                kit.call(part, f'R25-{case}-{item}-run', kit.find('neighbour', 'R25', item), W=W)
+
+
+def products(kit, opt):
+    """X.' * X on one full signed matrix with 10 rows for each number of columns in opt['gram'], which also has the number of its draw"""
+    part = kit.step('gram', 'a')
+    for w, draw in opt['gram'].items():
+        r = kit.rng(f'GRAM-Q/{w}/{draw}')
+        X = kit.mat(f'gram_10x{w}', [[r.between(-1, 1) for _ in range(w)] for _ in range(10)])
+        kit.call(part, f'GRAM-Q-10x{w}', kit.find('recorded', 'GRAM-Q', 'gram'), X=X)
+
+
 # ------------------------------------------------------------------------------------------------ recorded beside an arm E line (P2-12 section 7)
 def beside(kit, s, k):
     for row in kit.rows:
         st, item = row['set'], row['item']
-        if row['use'] != 'recorded' or row['lane'] == '2J' or re.match(r'R\d', st) or st in ('TEXT', 'EIG-Q', 'K-BIG-B', 'K-BIG-W'):
+        if row['use'] != 'recorded' or row['lane'] == '2J' or re.match(r'R\d', st) or st in ('TEXT', 'EIG-Q', 'GRAM-Q', 'K-BIG-B', 'K-BIG-W'):
             continue
         busy = row['limit'] == 'own step'
         for g in graphs(st):

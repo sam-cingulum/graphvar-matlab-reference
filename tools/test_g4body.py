@@ -72,7 +72,77 @@ class Kits(unittest.TestCase):
     def test_every_line_of_the_table_has_a_call_in_both_kits(self):
         for kit in (self.real, self.trial):
             self.assertEqual({r['row'] for r in kit.rows}, kit.used & {r['row'] for r in kit.rows})
-            self.assertEqual(len(kit.rows), 431)
+            self.assertEqual(len(kit.rows), 493)
+
+    def test_the_older_calls_are_unchanged(self):
+        """every call of the kits for table v0.2.6 is still there: id, order, part, arguments, seed, expected outcome and the bytes of its matrices.
+        `needs` is not part of it: it only says which further functions a call reaches, and the table now names seven more of them. NAMED lists them
+        with the functions whose calls they stand in, and the number of older calls that name them in the disclosed run and in the trial.
+        The matrices of part own_eig have new seeds, so their bytes are left out; test_the_seeds_of_own_eig looks at them."""
+        directed = [d + 'In' for d in ('In', 'Out')] + [d + 'Out' for d in ('In', 'Out')]
+        NAMED = {'gtom': (['gtom2'], (2, 2)),
+                 'assortativity_bin': (['assortativity_' + x for x in ['bin2'] + directed], (28, 28)),
+                 'assortativity_wei': (['assortativity_wei' + x for x in ['2'] + directed], (36, 36)),
+                 'betweenness_wei': (['betweenness_wei_length'], (12, 12)),
+                 'edge_betweenness_wei': (['edge_betweenness_wei_length'], (12, 12)),
+                 'path_transitivity': (['path_transitivity2'], (70, 59)),
+                 'strengths_und_sign': (['strengths_und_sign_' + x for x in ('Spos', 'Sneg', 'vpos', 'vneg')], (16, 16))}
+        for at, (kit, want) in enumerate(((self.real, (1938, '9c6519ccbf3b4e71f588b6ee435c288eb2cafd6419d328a726975497ac6584cd')),
+                                          (self.trial, (1989, '2f7cb51b1d034855f64b9ec4e270baccd57d02b4f13245545b30a039f7d7b74a')))):
+            h, count, named = hashlib.sha256(), 0, dict.fromkeys(NAMED, 0)
+            for part, calls in kit.parts.items():
+                for c in calls if part not in kit.added else ():
+                    x, needs = kit.index[part][c['id']], {n['fn'] for n in c['needs']}
+                    for fn, (callers, _) in NAMED.items():
+                        self.assertEqual(fn in needs, c['fn'] in callers, c['id'])
+                        named[fn] += fn in needs
+                    h.update(json.dumps([{f: v for f, v in c.items() if f != 'needs'}, x['expect'], kit.group[part], part in kit.own, part in kit.busy]).encode())
+                    for a in c['args']:
+                        if a['kind'] in ('mat', 'columns', 'distances') and part != 'own_eig':
+                            r, k, flat = kit.mats[a['value']]
+                            h.update(repr((r, k)).encode() + hashlib.sha256(flat.tobytes()).digest())
+                    count += 1
+            self.assertEqual((count, h.hexdigest()), want)
+            self.assertEqual(named, {fn: numbers[at] for fn, (_, numbers) in NAMED.items()})
+
+    def test_the_added_calls_break_one_rule_and_no_other(self):
+        for kit in (self.real, self.trial):
+            calls = {c['id'][len(kit.prefix):]: c for p in kit.added for c in kit.parts[p]}
+            self.assertEqual(len(calls), 220 if kit is self.real else 211)
+
+            def W(cid):
+                r, k, flat = kit.mats[next(a['value'] for a in calls[cid]['args'] if a['kind'] == 'mat')]
+                return r, k, flat, [flat[i * r:(i + 1) * r] for i in range(k)]                 # the last one: columns
+            for case, n, edge, same in (('R24-r1-C1', 1001, True, True), ('R24-r1-C17', 1001, True, False), ('R24-r2-C1', 1001, True, True), ('R17-r3-C1', 1001, True, False),
+                                        ('R24-a1-C1', 1000, True, True), ('R24-a1-C17', 1000, True, False), ('R24-a2-C1', 1001 if kit is self.real else 1002, False, True),
+                                        ('R25-r1-M38', 1201, True, False), ('R25-a1-M54', 1200, True, False)):
+                r, k, flat, cols = W(case)
+                self.assertEqual((r, k, any(flat), all(cols[i][j] == cols[j][i] for i in range(n) for j in range(i))), (n, n, edge, same), case)
+            for n in kit.sizes:
+                self.assertFalse(any(W(f'R23-r1-{n}-SWP-B')[2]))
+                self.assertLess(sum(W(f'R23-r2-{n}-SWP-W')[2]), 0)
+                self.assertEqual(sorted(W(f'R23-a1-{n}-SWP-W')[2])[-3:], [0.0, 5e-324, 5e-324])
+                for case, values, diagonal in (('R26-r1', {0.0, 0.5, 1.0}, 0), ('R26-r2', {0.0, 0.5, 1.0}, 1), ('R26-a1', {0.0, 1.0}, 0), ('R26-a2', {0.0, 1.0}, 0), ('R27-r1', {0.0, 1.0}, 1)):
+                    _, _, flat, cols = W(f'{case}-{n}-M81')
+                    self.assertEqual((set(flat), sum(cols[i][i] for i in range(n))), (values, diagonal), case)
+                self.assertEqual(sum(struct.pack('>d', x).hex() == '8' + '0' * 15 for x in W(f'R26-a2-{n}-M81')[2]), 2)
+
+    def test_the_seeds_of_own_eig(self):
+        """the generator pins the words of these matrices, so a kit that was made has them; a wrong pin stops it"""
+        self.assertFalse({s for s, _ in REAL.EIG.values()} & {s for s, _ in TRIAL.EIG.values()})
+        for gen, kit in ((REAL, self.real), (TRIAL, self.trial)):
+            got = [kit.mats[c['args'][0]['value']] for c in kit.parts['own_eig']]
+            self.assertEqual([m[:2] for m in got], [(n, n) for n in gen.EIG])
+            for (n, (_, want)), (_, _, flat) in zip(gen.EIG.items(), got):
+                self.assertEqual(hashlib.sha256(struct.pack(f'>{n * n}d', *flat)).hexdigest(), want)
+        with self.assertRaises(SystemExit):
+            K.python_gauss(40, TRIAL.EIG[40][0] + 1, TRIAL.EIG[40][1])
+
+    def test_the_products_with_10_rows(self):
+        for kit, widths in ((self.real, list(range(2, 12))), (self.trial, [5])):
+            calls = kit.parts['gram']
+            self.assertEqual([kit.mats[c['args'][0]['value']][:2] for c in calls], [(10, w) for w in widths])
+            self.assertTrue(all((c['op'], c['fn'], c['outs'], c['seed']) == ('prim', 'gram', ['G'], None) and kit.index['gram'][c['id']]['use'] == 'recorded' for c in calls))
 
     def test_nothing_is_shared_between_the_kits(self):
         a, b = self.trial, self.real
@@ -92,7 +162,7 @@ class Kits(unittest.TestCase):
         for kit in (self.real, self.trial):
             for part in kit.own:
                 for c, x in kit.index[part].items():
-                    self.assertTrue(x['use'] == 'recorded' or part == 'own_tune', c)
+                    self.assertTrue(x['use'] == 'recorded' or part in ('own_tune', 'own_r24_none'), c)
             self.assertTrue(set(kit.busy) <= set(kit.own))
 
     def test_the_workflow_steps_are_the_parts_of_the_kit(self):
@@ -184,6 +254,11 @@ class Check(unittest.TestCase):
     def test_good_records_pass(self):
         faults, differ, notes = self.look()
         self.assertEqual((faults, differ), ([], []))
+
+    def test_a_file_without_a_line_is_listed_with_all_its_parts(self):
+        lines = C.examine(self.tmp / 'good/results', self.tmp / 'kit', 'a', self.tmp / 'good/reached', self.expect)[3]
+        parts = self.expect['groups']['a']
+        self.assertIn(f"- <GV>/helper.m ({len(parts)} part(s): {', '.join(parts)})", lines)
 
     def test_each_fault_is_named(self):
         def anyone(r):
