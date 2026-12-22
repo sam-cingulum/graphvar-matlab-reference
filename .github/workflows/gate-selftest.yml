@@ -2,7 +2,7 @@ name: Gate self-test (no MATLAB)
 # Checks the gate itself on every pull request and push to main: the pins file, the vendored CPM gate files,
 # the CPU guard, the binary-pin enforcement, the MATLAB reaper (gate/matlab_reaper.py), the probe and wrapper-target verdicts on fake libraries, the CPM
 # wrapper-target suite, the shape of every workflow, the G2 input generator and the G2 firstblind tools
-# (firstblind/g2), the G3 firstblind and timing-smoke tools (firstblind/g3, firstblind/g3-timing), the G3 record rule E2 (tools/check_g3_static.py with its mutation tests), the G4 bodies' static check (tools/check_g4_static.py with its mutation tests), the P2-13 battery's static, workflow and kit checks (tools/check_p213_static.py, tools/check_p213.py and their tests), the P2-07d battery's static, workflow, kit and trial checks (tools/check_p207d_static.py, tools/check_p207d.py and their tests, tools/test_gen_p207d.py, tools/test_trial_p207d.py), the fetch scripts' retry, and the MEX symbol check that battery B runs before any part (tools/mex_symcheck.py). It never installs or runs MATLAB.
+# (firstblind/g2), the G3 firstblind and timing-smoke tools (firstblind/g3, firstblind/g3-timing), the G3 record rule E2 (tools/check_g3_static.py with its mutation tests), the G4 bodies' static check (tools/check_g4_static.py with its mutation tests), the G4-1 firstblind's tools and workflow (firstblind/g4, tools/check_g4_firstblind.py), the P2-13 battery's static, workflow and kit checks (tools/check_p213_static.py, tools/check_p213.py and their tests), the P2-07d battery's static, workflow, kit and trial checks (tools/check_p207d_static.py, tools/check_p207d.py and their tests, tools/test_gen_p207d.py, tools/test_trial_p207d.py), the fetch scripts' retry, and the MEX symbol check that battery B runs before any part (tools/mex_symcheck.py). It never installs or runs MATLAB.
 on:
   pull_request:
   push:
@@ -94,6 +94,16 @@ jobs:
           cmp firstblind/g3-timing/MANIFEST.txt "$kit/MANIFEST.txt"
           python3 -I -B firstblind/g3/words.py check-parts "$kit" timing
           rm -rf "${RUNNER_TEMP:?}/g3-timing-kit"
+      - name: G4-1 firstblind (kit file, limits, clock and words; the kit check on made-up archives, each refusal once; the workflow's shell steps)
+        run: |
+          set -euo pipefail
+          python3 -I -B firstblind/g4/test_words.py -v
+          python3 -I -B firstblind/g4/test_kit.py -v
+          python3 -I -B firstblind/g4/test_workflow.py -v
+      - name: G4-1 firstblind workflow check (ref-g4-firstblind.yml, its steps and its limits, nothing executed)
+        run: python3 -I -B tools/check_g4_firstblind.py
+      - name: G4-1 firstblind workflow check self-test (every broken copy is refused by the rule that it breaks)
+        run: python3 -I -B tools/test_check_g4_firstblind.py -v
       - name: G2 timing smoke kit (committed manifest = what the committed seed generates; workflow steps = g2_step.m)
         run: python3 -I -B firstblind/g2-timing/test_timing_kit.py -v
       - name: G2 firstblind (words, outcomes, workflow shape; the committed SMOKE digest is what its seed generates)

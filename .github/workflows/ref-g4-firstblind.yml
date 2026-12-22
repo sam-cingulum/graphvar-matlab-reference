@@ -1,0 +1,1949 @@
+name: "G4-1 FIRSTBLIND (kit smoke or holdout, lane 1M or 1R): paired clean/probed sessions on genuine MATLAB, gated; words for private scoring"
+# The blind test G4-1 of single calls, and its smoke. Dispatched by hand with two inputs, on main only, attempt 1 only: a rerun stops in the
+# first step of every job. One run is one lane of one kit. Every draw is one gated MATLAB job that runs every step of its lane twice on one
+# machine, as ref-g3-firstblind.yml does: gate/open, the clean run, the probed run, gate/close, gate/pair_gate.py (every output byte equal).
+# Then the clean run's files, unchanged, are uploaded for the private scorer, in archives of at most 1.5 GB, with a manifest of every file in
+# the draw record. Nothing here computes or judges a result, and no log and no summary shows one.
+#
+#   kit = smoke    firstblind/g4/SMOKE: disclosed, not a certification. It is also the timing run.
+#   kit = holdout  firstblind/g4/HOLDOUT, committed only after the private forecast is frozen. Without that file the run stops.
+#   lane           1M or 1R: the step folders of firstblind/g4/words.py LANES
+#
+# The kit is a finished archive, g4-1-<kit>.tar.gz, in the release g4-1-<kit> of this repository. Before MATLAB starts, every draw checks it
+# whole (firstblind/g4/kit.py): the archive's sha256, the manifest's sha256, every file against the manifest, that the two private file names
+# are missing, and that nothing else is there. MATLAB then gets the lane's folders only. A value PENDING in the kit file or in the limits
+# stops the run in the job plan.
+#
+# The driver is drivers/ref_g4fn.m, one MATLAB process per step folder; its part env runs first, in the lane's first folder. An error of a
+# called function is a result and never fails a step. A clean step that fails or times out doesn't stop the later clean steps; the probed run
+# then does not start and the draw fails.
+#
+# Time. Every limit stands in firstblind/g4/LIMITS.tsv, for both kits, and the job plan hands them to the steps. The limits of both runs and
+# 45 minutes for everything else stay below the job's 350. A step of the probed run starts only if its whole limit still ends before minute
+# 350 of the job; otherwise it is skipped with a warning and the draw fails its pair check. The seconds of every step, clean and probed, are
+# written as the step ends, with the CPU model, to timing/step_seconds.tsv in the draw record, which is uploaded also when the job is cut.
+#
+# No MATLAB process outlives its step (gate/matlab_reaper.py), as in ref-g3-firstblind.yml: before every MATLAB step a step asserts that none
+# is running, after it a step ends and records any that is left. A step that left one behind counts as failed in timing/steps.tsv.
+on:
+  workflow_dispatch:
+    inputs:
+      kit:
+        description: "smoke (firstblind/g4/SMOKE) or holdout (firstblind/g4/HOLDOUT)"
+        required: true
+        type: choice
+        options: [smoke, holdout]
+      lane:
+        description: "the lane of this run"
+        required: true
+        type: choice
+        options: [1M, 1R]
+permissions:
+  contents: read
+env:
+  MKL_CBWR: COMPATIBLE
+  MKL_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      kind: ${{ steps.plan.outputs.kind }}
+      lane: ${{ steps.plan.outputs.lane }}
+      first: ${{ steps.plan.outputs.first }}
+      seed: ${{ steps.plan.outputs.seed }}
+      manifest: ${{ steps.plan.outputs.manifest }}
+      archive: ${{ steps.plan.outputs.archive }}
+      tag: ${{ steps.plan.outputs.tag }}
+      title: ${{ steps.plan.outputs.title }}
+      limits: ${{ steps.plan.outputs.limits }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: Attempt 1 only (never a rerun)
+        run: test "$GITHUB_RUN_ATTEMPT" = 1
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - id: plan
+        name: The committed kit file and the limits (main only; PENDING stops here)
+        env:
+          KIT_INPUT: ${{ inputs.kit }}
+          LANE_INPUT: ${{ inputs.lane }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          [ "$REF" = refs/heads/main ] || { echo "G4-1 runs only on main (the scorer accepts nothing else); this is $REF" >&2; exit 1; }
+          case "$KIT_INPUT" in
+            smoke) file=firstblind/g4/SMOKE ;;
+            holdout) file=firstblind/g4/HOLDOUT ;;
+            *) echo "kit must be smoke or holdout" >&2; exit 1 ;;
+          esac
+          [ -f "$file" ] || { echo "$file is not committed: no $KIT_INPUT run" >&2; exit 1; }
+          python3 -I -B firstblind/g4/test_words.py
+          python3 -I -B firstblind/g4/test_kit.py
+          python3 -I -B tools/check_g4_firstblind.py
+          python3 -I -B firstblind/g4/words.py plan "$KIT_INPUT" "$LANE_INPUT" "$file" firstblind/g4/LIMITS.tsv | tee -a "$GITHUB_OUTPUT"
+  reference:
+    needs: plan
+    name: reference (${{ matrix.os }}, ${{ matrix.draw }})
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 350
+    env:
+      KIT_KIND: ${{ needs.plan.outputs.kind }}
+      LANE: ${{ needs.plan.outputs.lane }}
+      G4_FIRST: ${{ needs.plan.outputs.first }}
+      G4_LIMITS: ${{ needs.plan.outputs.limits }}
+    steps:
+      - name: Attempt 1 only (never a rerun)
+        run: test "$GITHUB_RUN_ATTEMPT" = 1
+      # GitHub counts the job's minutes from its set-up, before the first step: a minute is taken off for that.
+      - name: The job's clock (for the last start of a probed step)
+        run: echo "G4_JOB_START=$(( $(date +%s) - 60 ))" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      # A refused CPU (cpu_guard.sh exit 86) ends the draw early: the refusal is recorded (cpu.txt + refused.txt, uploaded as the
+      # draw record), every later step is skipped, and the job ends success.
+      - id: cpu
+        name: Approved CPU only
+        env:
+          DRAW: ${{ matrix.os }} draw ${{ matrix.draw }}
+        run: |
+          set -uo pipefail
+          mkdir -p results/session
+          rc=0
+          gate/cpu_guard.sh results/session/cpu.txt 2> "$RUNNER_TEMP/cpu_guard_stderr.txt" || rc=$?
+          cat "$RUNNER_TEMP/cpu_guard_stderr.txt" >&2
+          if [ "$rc" = 0 ]; then
+            echo "approved=true" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" = 86 ]; then
+            printf 'REFUSED\t%s\t%s\trun=%s attempt=%s sha=%s\n' "$DRAW" "$(head -n 1 "$RUNNER_TEMP/cpu_guard_stderr.txt")" \
+              "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" | tee results/session/refused.txt
+            echo "approved=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=CPU refused::$DRAW: $(head -n 1 "$RUNNER_TEMP/cpu_guard_stderr.txt"); draw recorded and skipped"
+          else
+            echo "cpu_guard.sh failed with exit $rc, which is not a refusal" >&2
+            exit "$rc"
+          fi
+      - name: Disk free (recorded)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: df -k --output=target,size,avail . "$RUNNER_TEMP" /mnt 2>/dev/null | tee results/session/disk.txt
+      - name: Time sum of this job (recorded)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: |
+          set -euo pipefail
+          python3 -I -B firstblind/g4/words.py budget "$KIT_KIND" "$LANE" firstblind/g4/LIMITS.tsv | tee results/session/budget.txt
+      - name: Fetch the kit from its release; the archive, its manifest and every file must be the committed ones
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "$KIT_KIND" = holdout ]; then file=firstblind/g4/HOLDOUT; else file=firstblind/g4/SMOKE; fi
+          archive="$RUNNER_TEMP/$TAG.tar.gz"
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --retry-delay 10 --retry-all-errors -o "$archive" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$TAG.tar.gz"
+          python3 -I -B firstblind/g4/kit.py take "$archive" "$file" "$LANE" "$RUNNER_TEMP/g4"
+          rm -f "$archive"
+          python3 -I -B firstblind/g4/words.py kit-txt "$file" "$LANE" results/session/kit.txt
+          cat results/session/kit.txt
+          echo "G4_KIT=$RUNNER_TEMP/g4/lane" >> "$GITHUB_ENV"
+          git ls-files -z drivers firstblind/g4 tools/fetch_graphvar.sh tools/fetch_bct.sh | xargs -0 sha256sum > results/session/inputs_sha256.txt
+      - name: Fetch and verify GraphVar 2.03a (this repository's mirror, then NITRC; pinned sha256; never committed)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: tools/fetch_graphvar.sh "$RUNNER_TEMP/gv"
+      - name: Fetch and verify BCT 2019-03-03 (never committed)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: tools/fetch_bct.sh "$RUNNER_TEMP/bct"
+      - id: setup
+        name: Genuine MATLAB R2026b, gated (exact CPU, pinned binaries, ABI preflight, effective-MKL probe)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        uses: ./gate/open
+        with:
+          products: Statistics_and_Machine_Learning_Toolbox
+          record: results/session/cpu.txt
+          out: results/session/gate
+      - id: gate_open
+        name: "No MATLAB process left after: gate/open (the gate's probes; any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
+        run: python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv gate open || [ $? -eq 1 ]
+      - id: begin_clean
+        name: "Pair: start record of the clean run (machine, job, pinned MATLAB, watched inputs)"
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: >-
+          python3 -I gate/pair_gate.py begin-clean results/session/pair results/g4 results/session/gate
+          "${{ matrix.os }}" "${{ matrix.draw }}" "$G4_KIT" drivers gate tools firstblind "$RUNNER_TEMP/bct" "$RUNNER_TEMP/gv"
+      - id: pre_c_env
+        name: "Before Clean run: env (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean env
+          python3 -I -B firstblind/g4/words.py start clean env
+      - id: c_env
+        name: "Clean run: env"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && steps.pre_c_env.outcome == 'success' && steps.pre_c_env.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).env }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'env', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),getenv('G4_FIRST')), fullfile('results','g4',getenv('G4_FIRST')), 'env', 'clean'))
+      - id: post_c_env
+        name: "After Clean run: env (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean env "${{ steps.c_env.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean env
+          exit "$rc"
+      - id: pre_c_text
+        name: "Before Clean run: text (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean text
+          python3 -I -B firstblind/g4/words.py start clean text
+      - id: c_text
+        name: "Clean run: text"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_text.outcome == 'success' && steps.pre_c_text.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).text }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'text', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'text'), fullfile('results','g4','text'), 'text', 'clean'))
+      - id: post_c_text
+        name: "After Clean run: text (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean text "${{ steps.c_text.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean text
+          exit "$rc"
+      - id: pre_c_row
+        name: "Before Clean run: row (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean row
+          python3 -I -B firstblind/g4/words.py start clean row
+      - id: c_row
+        name: "Clean run: row"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_row.outcome == 'success' && steps.pre_c_row.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).row }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'row', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'row'), fullfile('results','g4','row'), 'row', 'clean'))
+      - id: post_c_row
+        name: "After Clean run: row (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean row "${{ steps.c_row.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean row
+          exit "$rc"
+      - id: pre_c_big
+        name: "Before Clean run: big (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean big
+          python3 -I -B firstblind/g4/words.py start clean big
+      - id: c_big
+        name: "Clean run: big"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_big.outcome == 'success' && steps.pre_c_big.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).big }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'big', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'big'), fullfile('results','g4','big'), 'big', 'clean'))
+      - id: post_c_big
+        name: "After Clean run: big (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean big "${{ steps.c_big.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean big
+          exit "$rc"
+      - id: pre_c_bare
+        name: "Before Clean run: bare (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean bare
+          python3 -I -B firstblind/g4/words.py start clean bare
+      - id: c_bare
+        name: "Clean run: bare"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_bare.outcome == 'success' && steps.pre_c_bare.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).bare }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'bare', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'bare'), fullfile('results','g4','bare'), 'bare', 'clean'))
+      - id: post_c_bare
+        name: "After Clean run: bare (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean bare "${{ steps.c_bare.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean bare
+          exit "$rc"
+      - id: pre_c_n268_c
+        name: "Before Clean run: n268-c (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n268_c
+          python3 -I -B firstblind/g4/words.py start clean n268_c
+      - id: c_n268_c
+        name: "Clean run: n268-c"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_n268_c.outcome == 'success' && steps.pre_c_n268_c.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_c }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n268_c', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/c'), fullfile('results','g4','n268/c'), 'c', 'clean'))
+      - id: post_c_n268_c
+        name: "After Clean run: n268-c (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n268_c "${{ steps.c_n268_c.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n268_c
+          exit "$rc"
+      - id: pre_c_n268_ma
+        name: "Before Clean run: n268-ma (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n268_ma
+          python3 -I -B firstblind/g4/words.py start clean n268_ma
+      - id: c_n268_ma
+        name: "Clean run: n268-ma"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_n268_ma.outcome == 'success' && steps.pre_c_n268_ma.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_ma }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n268_ma', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/ma'), fullfile('results','g4','n268/ma'), 'ma', 'clean'))
+      - id: post_c_n268_ma
+        name: "After Clean run: n268-ma (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n268_ma "${{ steps.c_n268_ma.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n268_ma
+          exit "$rc"
+      - id: pre_c_n268_p
+        name: "Before Clean run: n268-p (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n268_p
+          python3 -I -B firstblind/g4/words.py start clean n268_p
+      - id: c_n268_p
+        name: "Clean run: n268-p"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_n268_p.outcome == 'success' && steps.pre_c_n268_p.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_p }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n268_p', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/p'), fullfile('results','g4','n268/p'), 'p', 'clean'))
+      - id: post_c_n268_p
+        name: "After Clean run: n268-p (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n268_p "${{ steps.c_n268_p.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n268_p
+          exit "$rc"
+      - id: pre_c_n268_s
+        name: "Before Clean run: n268-s (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n268_s
+          python3 -I -B firstblind/g4/words.py start clean n268_s
+      - id: c_n268_s
+        name: "Clean run: n268-s"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_n268_s.outcome == 'success' && steps.pre_c_n268_s.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_s }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n268_s', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/s'), fullfile('results','g4','n268/s'), 's', 'clean'))
+      - id: post_c_n268_s
+        name: "After Clean run: n268-s (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n268_s "${{ steps.c_n268_s.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n268_s
+          exit "$rc"
+      - id: pre_c_n268_ms
+        name: "Before Clean run: n268-ms (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n268_ms
+          python3 -I -B firstblind/g4/words.py start clean n268_ms
+      - id: c_n268_ms
+        name: "Clean run: n268-ms"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_n268_ms.outcome == 'success' && steps.pre_c_n268_ms.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_ms }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n268_ms', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/ms'), fullfile('results','g4','n268/ms'), 'ms', 'clean'))
+      - id: post_c_n268_ms
+        name: "After Clean run: n268-ms (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n268_ms "${{ steps.c_n268_ms.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n268_ms
+          exit "$rc"
+      - id: pre_c_n268_mz
+        name: "Before Clean run: n268-mz (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n268_mz
+          python3 -I -B firstblind/g4/words.py start clean n268_mz
+      - id: c_n268_mz
+        name: "Clean run: n268-mz"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_n268_mz.outcome == 'success' && steps.pre_c_n268_mz.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_mz }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n268_mz', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/mz'), fullfile('results','g4','n268/mz'), 'mz', 'clean'))
+      - id: post_c_n268_mz
+        name: "After Clean run: n268-mz (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n268_mz "${{ steps.c_n268_mz.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n268_mz
+          exit "$rc"
+      - id: pre_c_n268_dr
+        name: "Before Clean run: n268-dr (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n268_dr
+          python3 -I -B firstblind/g4/words.py start clean n268_dr
+      - id: c_n268_dr
+        name: "Clean run: n268-dr"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_n268_dr.outcome == 'success' && steps.pre_c_n268_dr.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_dr }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n268_dr', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/dr'), fullfile('results','g4','n268/dr'), 'dr', 'clean'))
+      - id: post_c_n268_dr
+        name: "After Clean run: n268-dr (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n268_dr "${{ steps.c_n268_dr.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n268_dr
+          exit "$rc"
+      - id: pre_c_n268_cm
+        name: "Before Clean run: n268-cm (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n268_cm
+          python3 -I -B firstblind/g4/words.py start clean n268_cm
+      - id: c_n268_cm
+        name: "Clean run: n268-cm"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_n268_cm.outcome == 'success' && steps.pre_c_n268_cm.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_cm }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n268_cm', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/cm'), fullfile('results','g4','n268/cm'), 'cm', 'clean'))
+      - id: post_c_n268_cm
+        name: "After Clean run: n268-cm (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n268_cm "${{ steps.c_n268_cm.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n268_cm
+          exit "$rc"
+      - id: pre_c_n268_cn
+        name: "Before Clean run: n268-cn (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n268_cn
+          python3 -I -B firstblind/g4/words.py start clean n268_cn
+      - id: c_n268_cn
+        name: "Clean run: n268-cn"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_n268_cn.outcome == 'success' && steps.pre_c_n268_cn.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_cn }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n268_cn', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/cn'), fullfile('results','g4','n268/cn'), 'cn', 'clean'))
+      - id: post_c_n268_cn
+        name: "After Clean run: n268-cn (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n268_cn "${{ steps.c_n268_cn.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n268_cn
+          exit "$rc"
+      - id: pre_c_n268_ca
+        name: "Before Clean run: n268-ca (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n268_ca
+          python3 -I -B firstblind/g4/words.py start clean n268_ca
+      - id: c_n268_ca
+        name: "Clean run: n268-ca"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_n268_ca.outcome == 'success' && steps.pre_c_n268_ca.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_ca }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n268_ca', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/ca'), fullfile('results','g4','n268/ca'), 'ca', 'clean'))
+      - id: post_c_n268_ca
+        name: "After Clean run: n268-ca (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n268_ca "${{ steps.c_n268_ca.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n268_ca
+          exit "$rc"
+      - id: pre_c_n268_cz
+        name: "Before Clean run: n268-cz (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n268_cz
+          python3 -I -B firstblind/g4/words.py start clean n268_cz
+      - id: c_n268_cz
+        name: "Clean run: n268-cz"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_n268_cz.outcome == 'success' && steps.pre_c_n268_cz.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_cz }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n268_cz', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/cz'), fullfile('results','g4','n268/cz'), 'cz', 'clean'))
+      - id: post_c_n268_cz
+        name: "After Clean run: n268-cz (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n268_cz "${{ steps.c_n268_cz.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n268_cz
+          exit "$rc"
+      - id: pre_c_n379_c
+        name: "Before Clean run: n379-c (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n379_c
+          python3 -I -B firstblind/g4/words.py start clean n379_c
+      - id: c_n379_c
+        name: "Clean run: n379-c"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_n379_c.outcome == 'success' && steps.pre_c_n379_c.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_c }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n379_c', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/c'), fullfile('results','g4','n379/c'), 'c', 'clean'))
+      - id: post_c_n379_c
+        name: "After Clean run: n379-c (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n379_c "${{ steps.c_n379_c.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n379_c
+          exit "$rc"
+      - id: pre_c_n379_ma
+        name: "Before Clean run: n379-ma (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n379_ma
+          python3 -I -B firstblind/g4/words.py start clean n379_ma
+      - id: c_n379_ma
+        name: "Clean run: n379-ma"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_n379_ma.outcome == 'success' && steps.pre_c_n379_ma.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_ma }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n379_ma', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/ma'), fullfile('results','g4','n379/ma'), 'ma', 'clean'))
+      - id: post_c_n379_ma
+        name: "After Clean run: n379-ma (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n379_ma "${{ steps.c_n379_ma.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n379_ma
+          exit "$rc"
+      - id: pre_c_n379_p
+        name: "Before Clean run: n379-p (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n379_p
+          python3 -I -B firstblind/g4/words.py start clean n379_p
+      - id: c_n379_p
+        name: "Clean run: n379-p"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_n379_p.outcome == 'success' && steps.pre_c_n379_p.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_p }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n379_p', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/p'), fullfile('results','g4','n379/p'), 'p', 'clean'))
+      - id: post_c_n379_p
+        name: "After Clean run: n379-p (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n379_p "${{ steps.c_n379_p.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n379_p
+          exit "$rc"
+      - id: pre_c_n379_s
+        name: "Before Clean run: n379-s (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n379_s
+          python3 -I -B firstblind/g4/words.py start clean n379_s
+      - id: c_n379_s
+        name: "Clean run: n379-s"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_n379_s.outcome == 'success' && steps.pre_c_n379_s.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_s }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n379_s', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/s'), fullfile('results','g4','n379/s'), 's', 'clean'))
+      - id: post_c_n379_s
+        name: "After Clean run: n379-s (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n379_s "${{ steps.c_n379_s.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n379_s
+          exit "$rc"
+      - id: pre_c_n379_ms
+        name: "Before Clean run: n379-ms (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n379_ms
+          python3 -I -B firstblind/g4/words.py start clean n379_ms
+      - id: c_n379_ms
+        name: "Clean run: n379-ms"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_n379_ms.outcome == 'success' && steps.pre_c_n379_ms.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_ms }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n379_ms', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/ms'), fullfile('results','g4','n379/ms'), 'ms', 'clean'))
+      - id: post_c_n379_ms
+        name: "After Clean run: n379-ms (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n379_ms "${{ steps.c_n379_ms.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n379_ms
+          exit "$rc"
+      - id: pre_c_n379_mz
+        name: "Before Clean run: n379-mz (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n379_mz
+          python3 -I -B firstblind/g4/words.py start clean n379_mz
+      - id: c_n379_mz
+        name: "Clean run: n379-mz"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_n379_mz.outcome == 'success' && steps.pre_c_n379_mz.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_mz }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n379_mz', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/mz'), fullfile('results','g4','n379/mz'), 'mz', 'clean'))
+      - id: post_c_n379_mz
+        name: "After Clean run: n379-mz (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n379_mz "${{ steps.c_n379_mz.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n379_mz
+          exit "$rc"
+      - id: pre_c_n379_dr
+        name: "Before Clean run: n379-dr (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n379_dr
+          python3 -I -B firstblind/g4/words.py start clean n379_dr
+      - id: c_n379_dr
+        name: "Clean run: n379-dr"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_n379_dr.outcome == 'success' && steps.pre_c_n379_dr.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_dr }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n379_dr', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/dr'), fullfile('results','g4','n379/dr'), 'dr', 'clean'))
+      - id: post_c_n379_dr
+        name: "After Clean run: n379-dr (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n379_dr "${{ steps.c_n379_dr.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n379_dr
+          exit "$rc"
+      - id: pre_c_n379_cm
+        name: "Before Clean run: n379-cm (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n379_cm
+          python3 -I -B firstblind/g4/words.py start clean n379_cm
+      - id: c_n379_cm
+        name: "Clean run: n379-cm"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_n379_cm.outcome == 'success' && steps.pre_c_n379_cm.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_cm }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n379_cm', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/cm'), fullfile('results','g4','n379/cm'), 'cm', 'clean'))
+      - id: post_c_n379_cm
+        name: "After Clean run: n379-cm (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n379_cm "${{ steps.c_n379_cm.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n379_cm
+          exit "$rc"
+      - id: pre_c_n379_cn
+        name: "Before Clean run: n379-cn (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n379_cn
+          python3 -I -B firstblind/g4/words.py start clean n379_cn
+      - id: c_n379_cn
+        name: "Clean run: n379-cn"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_n379_cn.outcome == 'success' && steps.pre_c_n379_cn.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_cn }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n379_cn', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/cn'), fullfile('results','g4','n379/cn'), 'cn', 'clean'))
+      - id: post_c_n379_cn
+        name: "After Clean run: n379-cn (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n379_cn "${{ steps.c_n379_cn.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n379_cn
+          exit "$rc"
+      - id: pre_c_n379_ca
+        name: "Before Clean run: n379-ca (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n379_ca
+          python3 -I -B firstblind/g4/words.py start clean n379_ca
+      - id: c_n379_ca
+        name: "Clean run: n379-ca"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_n379_ca.outcome == 'success' && steps.pre_c_n379_ca.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_ca }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n379_ca', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/ca'), fullfile('results','g4','n379/ca'), 'ca', 'clean'))
+      - id: post_c_n379_ca
+        name: "After Clean run: n379-ca (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n379_ca "${{ steps.c_n379_ca.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n379_ca
+          exit "$rc"
+      - id: pre_c_n379_cz
+        name: "Before Clean run: n379-cz (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n379_cz
+          python3 -I -B firstblind/g4/words.py start clean n379_cz
+      - id: c_n379_cz
+        name: "Clean run: n379-cz"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' && steps.pre_c_n379_cz.outcome == 'success' && steps.pre_c_n379_cz.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_cz }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n379_cz', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/cz'), fullfile('results','g4','n379/cz'), 'cz', 'clean'))
+      - id: post_c_n379_cz
+        name: "After Clean run: n379-cz (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n379_cz "${{ steps.c_n379_cz.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n379_cz
+          exit "$rc"
+      - id: pre_c_few
+        name: "Before Clean run: few (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean few
+          python3 -I -B firstblind/g4/words.py start clean few
+      - id: c_few
+        name: "Clean run: few"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' && steps.pre_c_few.outcome == 'success' && steps.pre_c_few.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).few }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'few', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'few'), fullfile('results','g4','few'), 'few', 'clean'))
+      - id: post_c_few
+        name: "After Clean run: few (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean few "${{ steps.c_few.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean few
+          exit "$rc"
+      - id: pre_c_n268_nu
+        name: "Before Clean run: n268-nu (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n268_nu
+          python3 -I -B firstblind/g4/words.py start clean n268_nu
+      - id: c_n268_nu
+        name: "Clean run: n268-nu"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' && steps.pre_c_n268_nu.outcome == 'success' && steps.pre_c_n268_nu.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_nu }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n268_nu', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/nu'), fullfile('results','g4','n268/nu'), 'nu', 'clean'))
+      - id: post_c_n268_nu
+        name: "After Clean run: n268-nu (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n268_nu "${{ steps.c_n268_nu.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n268_nu
+          exit "$rc"
+      - id: pre_c_n268_nd
+        name: "Before Clean run: n268-nd (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n268_nd
+          python3 -I -B firstblind/g4/words.py start clean n268_nd
+      - id: c_n268_nd
+        name: "Clean run: n268-nd"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' && steps.pre_c_n268_nd.outcome == 'success' && steps.pre_c_n268_nd.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_nd }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n268_nd', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/nd'), fullfile('results','g4','n268/nd'), 'nd', 'clean'))
+      - id: post_c_n268_nd
+        name: "After Clean run: n268-nd (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n268_nd "${{ steps.c_n268_nd.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n268_nd
+          exit "$rc"
+      - id: pre_c_n268_nr
+        name: "Before Clean run: n268-nr (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n268_nr
+          python3 -I -B firstblind/g4/words.py start clean n268_nr
+      - id: c_n268_nr
+        name: "Clean run: n268-nr"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' && steps.pre_c_n268_nr.outcome == 'success' && steps.pre_c_n268_nr.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_nr }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n268_nr', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/nr'), fullfile('results','g4','n268/nr'), 'nr', 'clean'))
+      - id: post_c_n268_nr
+        name: "After Clean run: n268-nr (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n268_nr "${{ steps.c_n268_nr.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n268_nr
+          exit "$rc"
+      - id: pre_c_n268_nm2
+        name: "Before Clean run: n268-nm2 (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n268_nm2
+          python3 -I -B firstblind/g4/words.py start clean n268_nm2
+      - id: c_n268_nm2
+        name: "Clean run: n268-nm2"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' && steps.pre_c_n268_nm2.outcome == 'success' && steps.pre_c_n268_nm2.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_nm2 }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n268_nm2', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/nm2'), fullfile('results','g4','n268/nm2'), 'nm2', 'clean'))
+      - id: post_c_n268_nm2
+        name: "After Clean run: n268-nm2 (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n268_nm2 "${{ steps.c_n268_nm2.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n268_nm2
+          exit "$rc"
+      - id: pre_c_n379_nu
+        name: "Before Clean run: n379-nu (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n379_nu
+          python3 -I -B firstblind/g4/words.py start clean n379_nu
+      - id: c_n379_nu
+        name: "Clean run: n379-nu"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' && steps.pre_c_n379_nu.outcome == 'success' && steps.pre_c_n379_nu.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_nu }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n379_nu', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/nu'), fullfile('results','g4','n379/nu'), 'nu', 'clean'))
+      - id: post_c_n379_nu
+        name: "After Clean run: n379-nu (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n379_nu "${{ steps.c_n379_nu.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n379_nu
+          exit "$rc"
+      - id: pre_c_n379_nd
+        name: "Before Clean run: n379-nd (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n379_nd
+          python3 -I -B firstblind/g4/words.py start clean n379_nd
+      - id: c_n379_nd
+        name: "Clean run: n379-nd"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' && steps.pre_c_n379_nd.outcome == 'success' && steps.pre_c_n379_nd.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_nd }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n379_nd', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/nd'), fullfile('results','g4','n379/nd'), 'nd', 'clean'))
+      - id: post_c_n379_nd
+        name: "After Clean run: n379-nd (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n379_nd "${{ steps.c_n379_nd.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n379_nd
+          exit "$rc"
+      - id: pre_c_n379_nr
+        name: "Before Clean run: n379-nr (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n379_nr
+          python3 -I -B firstblind/g4/words.py start clean n379_nr
+      - id: c_n379_nr
+        name: "Clean run: n379-nr"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' && steps.pre_c_n379_nr.outcome == 'success' && steps.pre_c_n379_nr.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_nr }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n379_nr', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/nr'), fullfile('results','g4','n379/nr'), 'nr', 'clean'))
+      - id: post_c_n379_nr
+        name: "After Clean run: n379-nr (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n379_nr "${{ steps.c_n379_nr.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n379_nr
+          exit "$rc"
+      - id: pre_c_n379_nm2
+        name: "Before Clean run: n379-nm2 (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv clean n379_nm2
+          python3 -I -B firstblind/g4/words.py start clean n379_nm2
+      - id: c_n379_nm2
+        name: "Clean run: n379-nm2"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' && steps.pre_c_n379_nm2.outcome == 'success' && steps.pre_c_n379_nm2.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_nm2 }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_clean('results/session/pair/clean', 'n379_nm2', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/nm2'), fullfile('results','g4','n379/nm2'), 'nm2', 'clean'))
+      - id: post_c_n379_nm2
+        name: "After Clean run: n379-nm2 (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop clean n379_nm2 "${{ steps.c_n379_nm2.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv clean n379_nm2
+          exit "$rc"
+      # Anything in the results folder that the driver doesn't write stops the draw before the probed run.
+      - id: tree
+        name: "Clean run: results/g4 holds only the lane's record files and their blobs"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_clean.outcome == 'success' }}
+        run: python3 -I -B firstblind/g4/words.py check-tree results/g4 "$LANE"
+      - id: begin_probed
+        name: "Pair: seal the clean run outside the checkout (mode 000), start record of the probed run"
+        if: ${{ steps.cpu.outputs.approved == 'true' && steps.tree.outcome == 'success' }}
+        run: python3 -I gate/pair_gate.py begin-probed results/session/pair results/g4 results/session/gate "$RUNNER_TEMP/clean_run_sealed"
+      - id: pre_p_env
+        name: "Before Probed run: env (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed env
+          python3 -I -B firstblind/g4/words.py start probed env
+      - id: p_env
+        name: "Probed run: env"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && steps.pre_p_env.outcome == 'success' && steps.pre_p_env.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).env }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'env', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),getenv('G4_FIRST')), fullfile('results','g4',getenv('G4_FIRST')), 'env', 'probed'))
+      - id: post_p_env
+        name: "After Probed run: env (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed env "${{ steps.p_env.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed env
+          exit "$rc"
+      - id: pre_p_text
+        name: "Before Probed run: text (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed text
+          python3 -I -B firstblind/g4/words.py start probed text
+      - id: p_text
+        name: "Probed run: text"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_text.outcome == 'success' && steps.pre_p_text.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).text }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'text', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'text'), fullfile('results','g4','text'), 'text', 'probed'))
+      - id: post_p_text
+        name: "After Probed run: text (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed text "${{ steps.p_text.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed text
+          exit "$rc"
+      - id: pre_p_row
+        name: "Before Probed run: row (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed row
+          python3 -I -B firstblind/g4/words.py start probed row
+      - id: p_row
+        name: "Probed run: row"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_row.outcome == 'success' && steps.pre_p_row.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).row }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'row', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'row'), fullfile('results','g4','row'), 'row', 'probed'))
+      - id: post_p_row
+        name: "After Probed run: row (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed row "${{ steps.p_row.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed row
+          exit "$rc"
+      - id: pre_p_big
+        name: "Before Probed run: big (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed big
+          python3 -I -B firstblind/g4/words.py start probed big
+      - id: p_big
+        name: "Probed run: big"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_big.outcome == 'success' && steps.pre_p_big.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).big }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'big', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'big'), fullfile('results','g4','big'), 'big', 'probed'))
+      - id: post_p_big
+        name: "After Probed run: big (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed big "${{ steps.p_big.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed big
+          exit "$rc"
+      - id: pre_p_bare
+        name: "Before Probed run: bare (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed bare
+          python3 -I -B firstblind/g4/words.py start probed bare
+      - id: p_bare
+        name: "Probed run: bare"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_bare.outcome == 'success' && steps.pre_p_bare.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).bare }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'bare', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'bare'), fullfile('results','g4','bare'), 'bare', 'probed'))
+      - id: post_p_bare
+        name: "After Probed run: bare (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed bare "${{ steps.p_bare.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed bare
+          exit "$rc"
+      - id: pre_p_n268_c
+        name: "Before Probed run: n268-c (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n268_c
+          python3 -I -B firstblind/g4/words.py start probed n268_c
+      - id: p_n268_c
+        name: "Probed run: n268-c"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_n268_c.outcome == 'success' && steps.pre_p_n268_c.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_c }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n268_c', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/c'), fullfile('results','g4','n268/c'), 'c', 'probed'))
+      - id: post_p_n268_c
+        name: "After Probed run: n268-c (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n268_c "${{ steps.p_n268_c.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n268_c
+          exit "$rc"
+      - id: pre_p_n268_ma
+        name: "Before Probed run: n268-ma (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n268_ma
+          python3 -I -B firstblind/g4/words.py start probed n268_ma
+      - id: p_n268_ma
+        name: "Probed run: n268-ma"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_n268_ma.outcome == 'success' && steps.pre_p_n268_ma.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_ma }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n268_ma', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/ma'), fullfile('results','g4','n268/ma'), 'ma', 'probed'))
+      - id: post_p_n268_ma
+        name: "After Probed run: n268-ma (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n268_ma "${{ steps.p_n268_ma.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n268_ma
+          exit "$rc"
+      - id: pre_p_n268_p
+        name: "Before Probed run: n268-p (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n268_p
+          python3 -I -B firstblind/g4/words.py start probed n268_p
+      - id: p_n268_p
+        name: "Probed run: n268-p"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_n268_p.outcome == 'success' && steps.pre_p_n268_p.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_p }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n268_p', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/p'), fullfile('results','g4','n268/p'), 'p', 'probed'))
+      - id: post_p_n268_p
+        name: "After Probed run: n268-p (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n268_p "${{ steps.p_n268_p.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n268_p
+          exit "$rc"
+      - id: pre_p_n268_s
+        name: "Before Probed run: n268-s (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n268_s
+          python3 -I -B firstblind/g4/words.py start probed n268_s
+      - id: p_n268_s
+        name: "Probed run: n268-s"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_n268_s.outcome == 'success' && steps.pre_p_n268_s.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_s }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n268_s', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/s'), fullfile('results','g4','n268/s'), 's', 'probed'))
+      - id: post_p_n268_s
+        name: "After Probed run: n268-s (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n268_s "${{ steps.p_n268_s.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n268_s
+          exit "$rc"
+      - id: pre_p_n268_ms
+        name: "Before Probed run: n268-ms (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n268_ms
+          python3 -I -B firstblind/g4/words.py start probed n268_ms
+      - id: p_n268_ms
+        name: "Probed run: n268-ms"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_n268_ms.outcome == 'success' && steps.pre_p_n268_ms.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_ms }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n268_ms', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/ms'), fullfile('results','g4','n268/ms'), 'ms', 'probed'))
+      - id: post_p_n268_ms
+        name: "After Probed run: n268-ms (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n268_ms "${{ steps.p_n268_ms.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n268_ms
+          exit "$rc"
+      - id: pre_p_n268_mz
+        name: "Before Probed run: n268-mz (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n268_mz
+          python3 -I -B firstblind/g4/words.py start probed n268_mz
+      - id: p_n268_mz
+        name: "Probed run: n268-mz"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_n268_mz.outcome == 'success' && steps.pre_p_n268_mz.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_mz }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n268_mz', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/mz'), fullfile('results','g4','n268/mz'), 'mz', 'probed'))
+      - id: post_p_n268_mz
+        name: "After Probed run: n268-mz (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n268_mz "${{ steps.p_n268_mz.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n268_mz
+          exit "$rc"
+      - id: pre_p_n268_dr
+        name: "Before Probed run: n268-dr (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n268_dr
+          python3 -I -B firstblind/g4/words.py start probed n268_dr
+      - id: p_n268_dr
+        name: "Probed run: n268-dr"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_n268_dr.outcome == 'success' && steps.pre_p_n268_dr.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_dr }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n268_dr', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/dr'), fullfile('results','g4','n268/dr'), 'dr', 'probed'))
+      - id: post_p_n268_dr
+        name: "After Probed run: n268-dr (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n268_dr "${{ steps.p_n268_dr.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n268_dr
+          exit "$rc"
+      - id: pre_p_n268_cm
+        name: "Before Probed run: n268-cm (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n268_cm
+          python3 -I -B firstblind/g4/words.py start probed n268_cm
+      - id: p_n268_cm
+        name: "Probed run: n268-cm"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_n268_cm.outcome == 'success' && steps.pre_p_n268_cm.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_cm }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n268_cm', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/cm'), fullfile('results','g4','n268/cm'), 'cm', 'probed'))
+      - id: post_p_n268_cm
+        name: "After Probed run: n268-cm (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n268_cm "${{ steps.p_n268_cm.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n268_cm
+          exit "$rc"
+      - id: pre_p_n268_cn
+        name: "Before Probed run: n268-cn (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n268_cn
+          python3 -I -B firstblind/g4/words.py start probed n268_cn
+      - id: p_n268_cn
+        name: "Probed run: n268-cn"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_n268_cn.outcome == 'success' && steps.pre_p_n268_cn.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_cn }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n268_cn', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/cn'), fullfile('results','g4','n268/cn'), 'cn', 'probed'))
+      - id: post_p_n268_cn
+        name: "After Probed run: n268-cn (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n268_cn "${{ steps.p_n268_cn.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n268_cn
+          exit "$rc"
+      - id: pre_p_n268_ca
+        name: "Before Probed run: n268-ca (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n268_ca
+          python3 -I -B firstblind/g4/words.py start probed n268_ca
+      - id: p_n268_ca
+        name: "Probed run: n268-ca"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_n268_ca.outcome == 'success' && steps.pre_p_n268_ca.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_ca }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n268_ca', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/ca'), fullfile('results','g4','n268/ca'), 'ca', 'probed'))
+      - id: post_p_n268_ca
+        name: "After Probed run: n268-ca (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n268_ca "${{ steps.p_n268_ca.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n268_ca
+          exit "$rc"
+      - id: pre_p_n268_cz
+        name: "Before Probed run: n268-cz (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n268_cz
+          python3 -I -B firstblind/g4/words.py start probed n268_cz
+      - id: p_n268_cz
+        name: "Probed run: n268-cz"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_n268_cz.outcome == 'success' && steps.pre_p_n268_cz.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_cz }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n268_cz', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/cz'), fullfile('results','g4','n268/cz'), 'cz', 'probed'))
+      - id: post_p_n268_cz
+        name: "After Probed run: n268-cz (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n268_cz "${{ steps.p_n268_cz.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n268_cz
+          exit "$rc"
+      - id: pre_p_n379_c
+        name: "Before Probed run: n379-c (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n379_c
+          python3 -I -B firstblind/g4/words.py start probed n379_c
+      - id: p_n379_c
+        name: "Probed run: n379-c"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_n379_c.outcome == 'success' && steps.pre_p_n379_c.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_c }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n379_c', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/c'), fullfile('results','g4','n379/c'), 'c', 'probed'))
+      - id: post_p_n379_c
+        name: "After Probed run: n379-c (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n379_c "${{ steps.p_n379_c.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n379_c
+          exit "$rc"
+      - id: pre_p_n379_ma
+        name: "Before Probed run: n379-ma (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n379_ma
+          python3 -I -B firstblind/g4/words.py start probed n379_ma
+      - id: p_n379_ma
+        name: "Probed run: n379-ma"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_n379_ma.outcome == 'success' && steps.pre_p_n379_ma.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_ma }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n379_ma', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/ma'), fullfile('results','g4','n379/ma'), 'ma', 'probed'))
+      - id: post_p_n379_ma
+        name: "After Probed run: n379-ma (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n379_ma "${{ steps.p_n379_ma.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n379_ma
+          exit "$rc"
+      - id: pre_p_n379_p
+        name: "Before Probed run: n379-p (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n379_p
+          python3 -I -B firstblind/g4/words.py start probed n379_p
+      - id: p_n379_p
+        name: "Probed run: n379-p"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_n379_p.outcome == 'success' && steps.pre_p_n379_p.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_p }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n379_p', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/p'), fullfile('results','g4','n379/p'), 'p', 'probed'))
+      - id: post_p_n379_p
+        name: "After Probed run: n379-p (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n379_p "${{ steps.p_n379_p.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n379_p
+          exit "$rc"
+      - id: pre_p_n379_s
+        name: "Before Probed run: n379-s (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n379_s
+          python3 -I -B firstblind/g4/words.py start probed n379_s
+      - id: p_n379_s
+        name: "Probed run: n379-s"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_n379_s.outcome == 'success' && steps.pre_p_n379_s.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_s }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n379_s', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/s'), fullfile('results','g4','n379/s'), 's', 'probed'))
+      - id: post_p_n379_s
+        name: "After Probed run: n379-s (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n379_s "${{ steps.p_n379_s.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n379_s
+          exit "$rc"
+      - id: pre_p_n379_ms
+        name: "Before Probed run: n379-ms (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n379_ms
+          python3 -I -B firstblind/g4/words.py start probed n379_ms
+      - id: p_n379_ms
+        name: "Probed run: n379-ms"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_n379_ms.outcome == 'success' && steps.pre_p_n379_ms.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_ms }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n379_ms', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/ms'), fullfile('results','g4','n379/ms'), 'ms', 'probed'))
+      - id: post_p_n379_ms
+        name: "After Probed run: n379-ms (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n379_ms "${{ steps.p_n379_ms.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n379_ms
+          exit "$rc"
+      - id: pre_p_n379_mz
+        name: "Before Probed run: n379-mz (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n379_mz
+          python3 -I -B firstblind/g4/words.py start probed n379_mz
+      - id: p_n379_mz
+        name: "Probed run: n379-mz"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_n379_mz.outcome == 'success' && steps.pre_p_n379_mz.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_mz }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n379_mz', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/mz'), fullfile('results','g4','n379/mz'), 'mz', 'probed'))
+      - id: post_p_n379_mz
+        name: "After Probed run: n379-mz (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n379_mz "${{ steps.p_n379_mz.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n379_mz
+          exit "$rc"
+      - id: pre_p_n379_dr
+        name: "Before Probed run: n379-dr (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n379_dr
+          python3 -I -B firstblind/g4/words.py start probed n379_dr
+      - id: p_n379_dr
+        name: "Probed run: n379-dr"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_n379_dr.outcome == 'success' && steps.pre_p_n379_dr.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_dr }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n379_dr', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/dr'), fullfile('results','g4','n379/dr'), 'dr', 'probed'))
+      - id: post_p_n379_dr
+        name: "After Probed run: n379-dr (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n379_dr "${{ steps.p_n379_dr.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n379_dr
+          exit "$rc"
+      - id: pre_p_n379_cm
+        name: "Before Probed run: n379-cm (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n379_cm
+          python3 -I -B firstblind/g4/words.py start probed n379_cm
+      - id: p_n379_cm
+        name: "Probed run: n379-cm"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_n379_cm.outcome == 'success' && steps.pre_p_n379_cm.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_cm }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n379_cm', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/cm'), fullfile('results','g4','n379/cm'), 'cm', 'probed'))
+      - id: post_p_n379_cm
+        name: "After Probed run: n379-cm (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n379_cm "${{ steps.p_n379_cm.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n379_cm
+          exit "$rc"
+      - id: pre_p_n379_cn
+        name: "Before Probed run: n379-cn (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n379_cn
+          python3 -I -B firstblind/g4/words.py start probed n379_cn
+      - id: p_n379_cn
+        name: "Probed run: n379-cn"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_n379_cn.outcome == 'success' && steps.pre_p_n379_cn.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_cn }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n379_cn', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/cn'), fullfile('results','g4','n379/cn'), 'cn', 'probed'))
+      - id: post_p_n379_cn
+        name: "After Probed run: n379-cn (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n379_cn "${{ steps.p_n379_cn.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n379_cn
+          exit "$rc"
+      - id: pre_p_n379_ca
+        name: "Before Probed run: n379-ca (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n379_ca
+          python3 -I -B firstblind/g4/words.py start probed n379_ca
+      - id: p_n379_ca
+        name: "Probed run: n379-ca"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_n379_ca.outcome == 'success' && steps.pre_p_n379_ca.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_ca }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n379_ca', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/ca'), fullfile('results','g4','n379/ca'), 'ca', 'probed'))
+      - id: post_p_n379_ca
+        name: "After Probed run: n379-ca (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n379_ca "${{ steps.p_n379_ca.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n379_ca
+          exit "$rc"
+      - id: pre_p_n379_cz
+        name: "Before Probed run: n379-cz (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n379_cz
+          python3 -I -B firstblind/g4/words.py start probed n379_cz
+      - id: p_n379_cz
+        name: "Probed run: n379-cz"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' && steps.pre_p_n379_cz.outcome == 'success' && steps.pre_p_n379_cz.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_cz }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n379_cz', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/cz'), fullfile('results','g4','n379/cz'), 'cz', 'probed'))
+      - id: post_p_n379_cz
+        name: "After Probed run: n379-cz (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1M' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n379_cz "${{ steps.p_n379_cz.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n379_cz
+          exit "$rc"
+      - id: pre_p_few
+        name: "Before Probed run: few (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed few
+          python3 -I -B firstblind/g4/words.py start probed few
+      - id: p_few
+        name: "Probed run: few"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' && steps.pre_p_few.outcome == 'success' && steps.pre_p_few.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).few }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'few', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'few'), fullfile('results','g4','few'), 'few', 'probed'))
+      - id: post_p_few
+        name: "After Probed run: few (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed few "${{ steps.p_few.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed few
+          exit "$rc"
+      - id: pre_p_n268_nu
+        name: "Before Probed run: n268-nu (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n268_nu
+          python3 -I -B firstblind/g4/words.py start probed n268_nu
+      - id: p_n268_nu
+        name: "Probed run: n268-nu"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' && steps.pre_p_n268_nu.outcome == 'success' && steps.pre_p_n268_nu.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_nu }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n268_nu', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/nu'), fullfile('results','g4','n268/nu'), 'nu', 'probed'))
+      - id: post_p_n268_nu
+        name: "After Probed run: n268-nu (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n268_nu "${{ steps.p_n268_nu.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n268_nu
+          exit "$rc"
+      - id: pre_p_n268_nd
+        name: "Before Probed run: n268-nd (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n268_nd
+          python3 -I -B firstblind/g4/words.py start probed n268_nd
+      - id: p_n268_nd
+        name: "Probed run: n268-nd"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' && steps.pre_p_n268_nd.outcome == 'success' && steps.pre_p_n268_nd.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_nd }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n268_nd', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/nd'), fullfile('results','g4','n268/nd'), 'nd', 'probed'))
+      - id: post_p_n268_nd
+        name: "After Probed run: n268-nd (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n268_nd "${{ steps.p_n268_nd.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n268_nd
+          exit "$rc"
+      - id: pre_p_n268_nr
+        name: "Before Probed run: n268-nr (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n268_nr
+          python3 -I -B firstblind/g4/words.py start probed n268_nr
+      - id: p_n268_nr
+        name: "Probed run: n268-nr"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' && steps.pre_p_n268_nr.outcome == 'success' && steps.pre_p_n268_nr.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_nr }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n268_nr', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/nr'), fullfile('results','g4','n268/nr'), 'nr', 'probed'))
+      - id: post_p_n268_nr
+        name: "After Probed run: n268-nr (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n268_nr "${{ steps.p_n268_nr.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n268_nr
+          exit "$rc"
+      - id: pre_p_n268_nm2
+        name: "Before Probed run: n268-nm2 (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n268_nm2
+          python3 -I -B firstblind/g4/words.py start probed n268_nm2
+      - id: p_n268_nm2
+        name: "Probed run: n268-nm2"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' && steps.pre_p_n268_nm2.outcome == 'success' && steps.pre_p_n268_nm2.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n268_nm2 }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n268_nm2', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n268/nm2'), fullfile('results','g4','n268/nm2'), 'nm2', 'probed'))
+      - id: post_p_n268_nm2
+        name: "After Probed run: n268-nm2 (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n268_nm2 "${{ steps.p_n268_nm2.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n268_nm2
+          exit "$rc"
+      - id: pre_p_n379_nu
+        name: "Before Probed run: n379-nu (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n379_nu
+          python3 -I -B firstblind/g4/words.py start probed n379_nu
+      - id: p_n379_nu
+        name: "Probed run: n379-nu"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' && steps.pre_p_n379_nu.outcome == 'success' && steps.pre_p_n379_nu.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_nu }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n379_nu', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/nu'), fullfile('results','g4','n379/nu'), 'nu', 'probed'))
+      - id: post_p_n379_nu
+        name: "After Probed run: n379-nu (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n379_nu "${{ steps.p_n379_nu.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n379_nu
+          exit "$rc"
+      - id: pre_p_n379_nd
+        name: "Before Probed run: n379-nd (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n379_nd
+          python3 -I -B firstblind/g4/words.py start probed n379_nd
+      - id: p_n379_nd
+        name: "Probed run: n379-nd"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' && steps.pre_p_n379_nd.outcome == 'success' && steps.pre_p_n379_nd.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_nd }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n379_nd', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/nd'), fullfile('results','g4','n379/nd'), 'nd', 'probed'))
+      - id: post_p_n379_nd
+        name: "After Probed run: n379-nd (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n379_nd "${{ steps.p_n379_nd.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n379_nd
+          exit "$rc"
+      - id: pre_p_n379_nr
+        name: "Before Probed run: n379-nr (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n379_nr
+          python3 -I -B firstblind/g4/words.py start probed n379_nr
+      - id: p_n379_nr
+        name: "Probed run: n379-nr"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' && steps.pre_p_n379_nr.outcome == 'success' && steps.pre_p_n379_nr.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_nr }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n379_nr', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/nr'), fullfile('results','g4','n379/nr'), 'nr', 'probed'))
+      - id: post_p_n379_nr
+        name: "After Probed run: n379-nr (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n379_nr "${{ steps.p_n379_nr.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n379_nr
+          exit "$rc"
+      - id: pre_p_n379_nm2
+        name: "Before Probed run: n379-nm2 (no MATLAB process is running; the clock starts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          python3 -I -B gate/matlab_reaper.py check results/session/timing/matlab_orphans.tsv probed n379_nm2
+          python3 -I -B firstblind/g4/words.py start probed n379_nm2
+      - id: p_n379_nm2
+        name: "Probed run: n379-nm2"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' && steps.pre_p_n379_nm2.outcome == 'success' && steps.pre_p_n379_nm2.outputs.go == 'true' }}
+        timeout-minutes: ${{ fromJSON(needs.plan.outputs.limits).n379_nm2 }}
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('gate/session'); addpath('drivers'); graph_session_probed('results/session/pair/probed', 'n379_nm2', @() ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('G4_KIT'),'n379/nm2'), fullfile('results','g4','n379/nm2'), 'nm2', 'probed'))
+      - id: post_p_n379_nm2
+        name: "After Probed run: n379-nm2 (its seconds; no MATLAB process left, any is killed and recorded)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.begin_probed.outcome == 'success' && inputs.lane == '1R' }}
+        run: |
+          rc=0
+          python3 -I -B firstblind/g4/words.py stop probed n379_nm2 "${{ steps.p_n379_nm2.outcome }}" || rc=$?
+          python3 -I -B gate/matlab_reaper.py reap results/session/timing/matlab_orphans.tsv probed n379_nm2
+          exit "$rc"
+      - name: "Pair: reopen the sealed clean run (records whether the seal held)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && (steps.begin_probed.outcome == 'success' || steps.begin_probed.outcome == 'failure') }}
+        run: python3 -I gate/pair_gate.py reopen results/session/pair results/g4 "$RUNNER_TEMP/clean_run_sealed"
+      - name: Genuine MATLAB R2026b, gated (closing effective-MKL probe)
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        uses: ./gate/close
+        with:
+          out: results/session/gate
+      - id: finish
+        name: "Pair: verdict (every output byte equal, seal held, probes judged as gate/close judges them)"
+        # Runs only if every earlier step passed; side_effects.txt is the last thing it writes.
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: python3 -I gate/pair_gate.py finish results/session/pair results/g4 results/session/gate
+      # The words: the clean run's tree, which the pair gate has just held equal to the probed run's, byte for byte.
+      - id: pack
+        name: "Words: manifest of every clean-run file, and its parts"
+        if: ${{ steps.cpu.outputs.approved == 'true' && steps.finish.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          parts="$(python3 -I -B firstblind/g4/words.py pack results/session/pair/clean_run "$RUNNER_TEMP/words" results/session/words/manifest.tsv "$LANE")"
+          echo "parts=$parts" >> "$GITHUB_OUTPUT"
+      - name: "Step outcomes of the clean run, lane 1M (timing/steps.tsv)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && inputs.lane == '1M' }}
+        run: python3 -I -B firstblind/g4/words.py steps results/session/timing/steps.tsv 1M text=${{ steps.c_text.outcome }} row=${{ steps.c_row.outcome }} big=${{ steps.c_big.outcome }} bare=${{ steps.c_bare.outcome }} n268-c=${{ steps.c_n268_c.outcome }} n268-ma=${{ steps.c_n268_ma.outcome }} n268-p=${{ steps.c_n268_p.outcome }} n268-s=${{ steps.c_n268_s.outcome }} n268-ms=${{ steps.c_n268_ms.outcome }} n268-mz=${{ steps.c_n268_mz.outcome }} n268-dr=${{ steps.c_n268_dr.outcome }} n268-cm=${{ steps.c_n268_cm.outcome }} n268-cn=${{ steps.c_n268_cn.outcome }} n268-ca=${{ steps.c_n268_ca.outcome }} n268-cz=${{ steps.c_n268_cz.outcome }} n379-c=${{ steps.c_n379_c.outcome }} n379-ma=${{ steps.c_n379_ma.outcome }} n379-p=${{ steps.c_n379_p.outcome }} n379-s=${{ steps.c_n379_s.outcome }} n379-ms=${{ steps.c_n379_ms.outcome }} n379-mz=${{ steps.c_n379_mz.outcome }} n379-dr=${{ steps.c_n379_dr.outcome }} n379-cm=${{ steps.c_n379_cm.outcome }} n379-cn=${{ steps.c_n379_cn.outcome }} n379-ca=${{ steps.c_n379_ca.outcome }} n379-cz=${{ steps.c_n379_cz.outcome }} --orphans results/session/timing/matlab_orphans.tsv
+      - name: "Step outcomes of the clean run, lane 1R (timing/steps.tsv)"
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && inputs.lane == '1R' }}
+        run: python3 -I -B firstblind/g4/words.py steps results/session/timing/steps.tsv 1R few=${{ steps.c_few.outcome }} n268-nu=${{ steps.c_n268_nu.outcome }} n268-nd=${{ steps.c_n268_nd.outcome }} n268-nr=${{ steps.c_n268_nr.outcome }} n268-nm2=${{ steps.c_n268_nm2.outcome }} n379-nu=${{ steps.c_n379_nu.outcome }} n379-nd=${{ steps.c_n379_nd.outcome }} n379-nr=${{ steps.c_n379_nr.outcome }} n379-nm2=${{ steps.c_n379_nm2.outcome }} --orphans results/session/timing/matlab_orphans.tsv
+      - name: Sizes of the results files (timing/outputs.tsv)
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
+        run: |
+          mkdir -p results/session/timing
+          touch results/session/timing/clean.tsv results/session/timing/probed.tsv
+          tree=results/session/pair/clean_run
+          [ -d "$tree" ] || tree=results/g4
+          (cd "$tree" 2>/dev/null && find . -type f -printf '%s\t%P\n' | LC_ALL=C sort -k2) > results/session/timing/outputs.tsv || true
+      # The record goes up first: after the job's limit only a few minutes are left.
+      - name: Draw record (the CPU refusal, or the gate's and the pair gate's verdicts, kit.txt, the words manifest and the times)
+        if: ${{ always() && steps.cpu.outputs.approved != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: draw-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}
+          path: |
+            results/session/cpu.txt
+            results/session/refused.txt
+            results/session/kit.txt
+            results/session/disk.txt
+            results/session/inputs_sha256.txt
+            results/session/gate/gate_open.txt
+            results/session/gate/gate_close.txt
+            results/session/pair/pair_verdict.txt
+            results/session/pair/side_effects.txt
+            results/session/words/manifest.tsv
+            results/session/timing/clean.tsv
+            results/session/timing/probed.tsv
+            results/session/timing/outputs.tsv
+            results/session/timing/steps.tsv
+            results/session/timing/step_seconds.tsv
+            results/session/timing/matlab_orphans.tsv
+          if-no-files-found: error
+          retention-days: 90
+      - name: Upload (gate, pair and timing records; not the battery outputs)
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: g4session-${{ matrix.os }}-${{ matrix.draw }}
+          path: |
+            results/session/*.txt
+            results/session/gate/
+            results/session/pair/
+            results/session/timing/
+            results/session/reached/
+            !results/session/pair/clean_run/
+      - name: "Words archive 1 (the clean run's words, part 1 of the pack)"
+        if: ${{ always() && steps.pack.outcome == 'success' && fromJSON(steps.pack.outputs.parts) >= 1 }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: words-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}-1
+          path: ${{ runner.temp }}/words/part-1/
+          if-no-files-found: error
+          retention-days: 90
+      - name: "Words archive 2 (the clean run's words, part 2 of the pack)"
+        if: ${{ always() && steps.pack.outcome == 'success' && fromJSON(steps.pack.outputs.parts) >= 2 }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: words-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}-2
+          path: ${{ runner.temp }}/words/part-2/
+          if-no-files-found: error
+          retention-days: 90
+      - name: "Words archive 3 (the clean run's words, part 3 of the pack)"
+        if: ${{ always() && steps.pack.outcome == 'success' && fromJSON(steps.pack.outputs.parts) >= 3 }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: words-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}-3
+          path: ${{ runner.temp }}/words/part-3/
+          if-no-files-found: error
+          retention-days: 90
+      - name: "Words archive 4 (the clean run's words, part 4 of the pack)"
+        if: ${{ always() && steps.pack.outcome == 'success' && fromJSON(steps.pack.outputs.parts) >= 4 }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: words-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}-4
+          path: ${{ runner.temp }}/words/part-4/
+          if-no-files-found: error
+          retention-days: 90
+      - name: "Words archive 5 (the clean run's words, part 5 of the pack)"
+        if: ${{ always() && steps.pack.outcome == 'success' && fromJSON(steps.pack.outputs.parts) >= 5 }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: words-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}-5
+          path: ${{ runner.temp }}/words/part-5/
+          if-no-files-found: error
+          retention-days: 90
+      - name: "Words archive 6 (the clean run's words, part 6 of the pack)"
+        if: ${{ always() && steps.pack.outcome == 'success' && fromJSON(steps.pack.outputs.parts) >= 6 }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: words-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}-6
+          path: ${{ runner.temp }}/words/part-6/
+          if-no-files-found: error
+          retention-days: 90
+      - name: "Words archive 7 (the clean run's words, part 7 of the pack)"
+        if: ${{ always() && steps.pack.outcome == 'success' && fromJSON(steps.pack.outputs.parts) >= 7 }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: words-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}-7
+          path: ${{ runner.temp }}/words/part-7/
+          if-no-files-found: error
+          retention-days: 90
+      - name: "Words archive 8 (the clean run's words, part 8 of the pack)"
+        if: ${{ always() && steps.pack.outcome == 'success' && fromJSON(steps.pack.outputs.parts) >= 8 }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: words-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}-8
+          path: ${{ runner.temp }}/words/part-8/
+          if-no-files-found: error
+          retention-days: 90
+      - name: "Words archive 9 (the clean run's words, part 9 of the pack)"
+        if: ${{ always() && steps.pack.outcome == 'success' && fromJSON(steps.pack.outputs.parts) >= 9 }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: words-${{ matrix.os }}-${{ matrix.draw }}-a${{ github.run_attempt }}-9
+          path: ${{ runner.temp }}/words/part-9/
+          if-no-files-found: error
+          retention-days: 90
+  # The run's verdict here (gate/run_verdict.py): every approved draw must close the gate GRAPH_GATE_PASS and pass the pair gate, and every
+  # words archive must be within the bound. Archives are checked against the provider's SHA-256 digest before any record is read. It knows
+  # nothing about outcomes: whether the words are the expected ones is the private scorer's verdict.
+  verdict:
+    needs: [plan, reference]
+    if: ${{ always() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Attempt 1 only (never a rerun)
+        run: test "$GITHUB_RUN_ATTEMPT" = 1
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch this attempt's jobs, artifact listing and draw-record archives (this repository's own run API)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          v="$RUNNER_TEMP/verdict"
+          mkdir -p "$v/zips"
+          # Every API call is tried 3 times, 10 s and then 30 s apart (a 504 killed this step in run 50442457964). A try writes to
+          # "$dest.part" and the file moves to its name only if gh succeeded, so a failed try never leaves partial content. The call is
+          # the same on every try: a retry never changes what is judged.
+          fetch_retry() {
+            local dest="$1" delay
+            shift
+            for delay in 10 30 0; do
+              if "$@" > "$dest.part" < /dev/null; then
+                mv -f "$dest.part" "$dest"
+                return 0
+              fi
+              rm -f "$dest.part"
+              if [ "$delay" -gt 0 ]; then
+                echo "fetch_retry: $* failed; trying again in ${delay} s" >&2
+                sleep "$delay"
+              fi
+            done
+            echo "fetch_retry: $* failed 3 times" >&2
+            return 1
+          }
+          fetch_retry "$v/jobs.jsonl" gh api --paginate "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | {name, conclusion} | tojson'
+          fetch_retry "$v/artifacts.jsonl" gh api --paginate "repos/$REPO/actions/runs/$RUN/artifacts?per_page=100" --jq '.artifacts[] | tojson'
+          python3 -I gate/run_verdict.py fetch-list "$v/artifacts.jsonl" "$RUN" "$ATTEMPT" > "$v/fetch.txt"
+          while read -r id name; do
+            fetch_retry "$v/zips/$name.zip" gh api "repos/$REPO/actions/artifacts/$id/zip"
+          done < "$v/fetch.txt"
+          cat "$v/jobs.jsonl" "$v/fetch.txt"
+      - id: sizes
+        name: Every words archive at most 1.5 GB, parts 1..K with no gap (firstblind/g4/words.py check-sizes)
+        run: |
+          set -euo pipefail
+          python3 -I -B firstblind/g4/words.py check-sizes "$RUNNER_TEMP/verdict/artifacts.jsonl" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" | tee "$RUNNER_TEMP/verdict/sizes.txt"
+      - id: judge
+        name: Verdict (each archive's bytes checked against the provider's digest before its record is read)
+        if: ${{ always() }}
+        env:
+          REFERENCE_RESULT: ${{ needs.reference.result }}
+          TITLE: ${{ needs.plan.outputs.title }}
+        run: >-
+          python3 -I gate/run_verdict.py judge "$RUNNER_TEMP/verdict/jobs.jsonl" "$RUNNER_TEMP/verdict/artifacts.jsonl"
+          "$RUNNER_TEMP/verdict/zips" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$REFERENCE_RESULT"
+          "$TITLE" --require gate/gate_close.txt=GRAPH_GATE_PASS
+          --require pair/side_effects.txt=NO_OBSERVED_WORD_EFFECT --member pair/pair_verdict.txt
+          --member kit.txt --member disk.txt --member inputs_sha256.txt --member words/manifest.tsv
+          --member timing/clean.tsv --member timing/probed.tsv --member timing/outputs.tsv --member timing/steps.tsv
+          --member timing/step_seconds.tsv --member timing/matlab_orphans.tsv
+      # Evidence-vault hook: a small run summary only (the vault is evidence-vault's; it pulls the archives itself).
+      - name: Run summary for the evidence vault (kit, lane, run, verdicts; no words)
+        if: ${{ always() }}
+        env:
+          KIND: ${{ needs.plan.outputs.kind }}
+          LANE: ${{ needs.plan.outputs.lane }}
+          SEED: ${{ needs.plan.outputs.seed }}
+          MANIFEST: ${{ needs.plan.outputs.manifest }}
+          SIZES: ${{ steps.sizes.outcome }}
+          JUDGE: ${{ steps.judge.outcome }}
+        run: |
+          set -euo pipefail
+          v="$RUNNER_TEMP/verdict"
+          printf 'g4-firstblind-run\nkit\t%s\nlane\t%s\nseed\t%s\nmanifest\t%s\nrun\t%s\nattempt\t%s\nsha\t%s\nrun_verdict\t%s\nword_sizes\t%s\n' \
+            "$KIND" "$LANE" "$SEED" "$MANIFEST" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$JUDGE" "$SIZES" > "$v/summary.txt"
+          cat "$v/summary.txt"
+          mkdir -p "$v/hook"
+          cp "$v/summary.txt" "$v/sizes.txt" "$v/fetch.txt" "$v/hook/" 2>/dev/null || cp "$v/summary.txt" "$v/hook/"
+      - name: Upload the run summary (run-summary-a<attempt>)
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: run-summary-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verdict/hook/
+          if-no-files-found: error
+      - name: Both checks passed
+        if: ${{ always() }}
+        env:
+          SIZES: ${{ steps.sizes.outcome }}
+          JUDGE: ${{ steps.judge.outcome }}
+        run: '[ "$SIZES" = success ] && [ "$JUDGE" = success ]'
