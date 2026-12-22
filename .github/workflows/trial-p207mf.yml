@@ -67,7 +67,7 @@ jobs:
           python3 -I -B tools/gen_p207mf_trial.py cases/p207mf-trial | tee results/p207mf-trial/provenance/kit.txt
           (cd cases/p207mf-trial && find . -type f -printf '%P\n' | LC_ALL=C sort | xargs -r -d '\n' sha256sum) | tee results/p207mf-trial/provenance/inputs_sha256.txt
           sha256sum drivers/ref_p207d.m drivers/ref_p207mf.m probes/p207d/kp207d.c tools/fold_p207mf.py .github/workflows/trial-p207mf.yml | tee results/p207mf-trial/provenance/drivers_sha256.txt
-          sha256sum tools/gen_p207mf_trial.py tools/gen_p207mf.py tools/draws_p207t.json tools/check_p207mf.py tools/check_p207mf_static.py tools/trial_check_p207mf.py | tee results/p207mf-trial/provenance/generators_sha256.txt
+          sha256sum tools/gen_p207mf_trial.py tools/gen_p207mf.py tools/draws_p207t.json tools/check_p207mf.py tools/check_p207mf_static.py tools/trial_check_p207mf.py tools/TRIAL_EXPECT_P207MF.json | tee results/p207mf-trial/provenance/generators_sha256.txt
           test "$(sha256sum < results/p207mf-trial/provenance/inputs_sha256.txt)" = "$P207_KIT  -"
           groups="$(sed -n 's/^groups //p' results/p207mf-trial/provenance/kit.txt)"
           test "$groups" -ge 1
@@ -761,6 +761,11 @@ jobs:
         run: |
           set -euo pipefail
           while read -r b; do test -f "results/p207mf-trial/outputs/$b/fold.json" || { echo "block $b has none" >&2; exit 1; }; done < cases/p207mf-trial/blocks.txt
+      - name: Every record is as tools/TRIAL_EXPECT_P207MF.json says
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
+        run: |
+          set -euo pipefail
+          python3 -I -B tools/trial_check_p207mf.py results/p207mf-trial | tee results/p207mf-trial/provenance/trial_check.txt
       - name: Put the gate's two verdicts beside the other records and hash every output
         if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
         run: |

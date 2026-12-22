@@ -10,7 +10,7 @@ start    a dispatch and nothing else starts it, it may only read, and MATLAB's e
 env      the P207_ values: run, seed, draws, number of groups; words-p207mf.yml has the seeds of the other three
 folders  every path in cases/ and results/ is in the file's own folder; in the rules below that folder and the file's name are written X
 draws    the number of draws on each of two images, a failed draw doesn't stop the others, and the job's limit
-order    the steps are those of ORDER, each once; MATLAB runs in no other step
+order    the steps are those of ORDER, each once, and in the trial the step records after counts; MATLAB runs in no other step
 steps    each step holds the lines of LINES, and has the condition and the limit that stand there
 groups   every group has its three steps, the same text but for its number: is there one and is there time (200 minutes), MATLAB, digests; a group that
          wasn't started isn't folded
@@ -40,7 +40,7 @@ INPUTS = ('on:\n  workflow_dispatch:\n    inputs:\n      run:\n        descripti
 KINDS = [('First attempt only', 'attempt'), ('uses: actions/checkout@', 'checkout'), ('Approved CPU only', 'cpu'), ('Static check of the four', 'flows'),
          ('Make the inputs', 'kit'), ('Fetch and verify GraphVar', 'gv'), ('Fetch and verify BCT', 'bct'), ('Genuine MATLAB R2026b, gated (exact', 'open'),
          ('MEX symbol check', 'symcheck'), ("Build the probe's MEX", 'mex'), ('No MATLAB process left', 'reap'),
-         ('Genuine MATLAB R2026b, gated (closing', 'close'), ('Every block has its counts', 'counts'), ("Put the gate's two verdicts", 'hash'), ('Upload (', 'upload')]
+         ('Genuine MATLAB R2026b, gated (closing', 'close'), ('Every block has its counts', 'counts'), ('Every record is as', 'records'), ("Put the gate's two verdicts", 'hash'), ('Upload (', 'upload')]
 BEFORE = ['attempt', 'checkout', 'cpu', 'flows', 'kit', 'gv', 'bct', 'open', 'symcheck', 'mex']
 AFTER = ['reap', 'close', 'counts', 'hash', 'upload']
 PROV = 'results/X/provenance'
@@ -79,6 +79,7 @@ LINES = {
     'close': (OPENED, None, ['        uses: ./gate/close\n        with:\n          out: results/X/provenance/gate\n']),
     'counts': (ALWAYS, None, [STRICT, '          while read -r b; do test -f "results/X/outputs/$b/fold.json" || { echo "block $b has none" >&2; exit 1; }; done '
                               '< cases/X/blocks.txt\n']),
+    'records': (ALWAYS, None, [STRICT + '          python3 -I -B tools/trial_check_p207mf.py results/X | tee ' + PROV + '/trial_check.txt\n']),
     'hash': (ALWAYS, None, [STRICT + '          for f in gate_open.txt gate_close.txt; do\n            if [ -f "' + PROV + '/gate/$f" ]; then cp "' + PROV + '/gate/$f" "' + PROV
                             + '/$f"; fi\n          done\n          mkdir -p results/X/outputs\n          (cd results/X/outputs && ' + LISTED + ' > ' + PROV
                             + '/outputs_sha256.txt\n']),
@@ -92,7 +93,7 @@ NAMES = ('          printf \'%s\\n\' "$P207_NAMES" | tr -s \' ,\' \'\\n\\n\' > "
          '          LC_ALL=C sort -u "$RUNNER_TEMP/names.txt" | sed \'/^$/d\' > ' + PROV + '/names.txt\n')
 CHECKS = ' tools/check_p207mf.py tools/check_p207mf_static.py'
 MAKER = {True: 'tools/gen_p207mf_trial.py', False: 'tools/gen_p207mf.py "$P207_RUN" "$P207_SEED" "$P207_DRAWS"'}      # by: is it the trial
-SCRIPTS = {True: 'tools/gen_p207mf_trial.py tools/gen_p207mf.py tools/draws_p207t.json' + CHECKS + ' tools/trial_check_p207mf.py',
+SCRIPTS = {True: 'tools/gen_p207mf_trial.py tools/gen_p207mf.py tools/draws_p207t.json' + CHECKS + ' tools/trial_check_p207mf.py tools/TRIAL_EXPECT_P207MF.json',
            False: 'tools/gen_p207mf.py "$P207_DRAWS"' + CHECKS}
 SELFTEST = '''\
         run: |
@@ -231,12 +232,13 @@ def check_one(flow, text, seeds, bad):
         bad('words', 'the text holds: %s' % m)
     if others != ({'verdict': VERDICT} if flow == TRIAL else {}):
         bad('verdict', 'the other jobs are %s, or the text of the verdict is another one' % sorted(others))
-    order = BEFORE + ['%s%02d' % (x, k + 1) for k in range(groups) for x in 'tgf'] + AFTER
+    after = [y for x in AFTER for y in ([x, 'records'] if x == 'counts' and flow == TRIAL else [x])]
+    order = BEFORE + ['%s%02d' % (x, k + 1) for k in range(groups) for x in 'tgf'] + after
     if [kind(s) for s in steps] != order:
         bad('order', 'the steps are %s' % [kind(s) or title(s) for s in steps])
         return {}
     S = dict(zip(order, steps))
-    for k in BEFORE + AFTER:
+    for k in BEFORE + after:
         cond, limit, lines = LINES[k]
         lines = [x.replace('MAKER', MAKER[flow == TRIAL]).replace('SCRIPTS', SCRIPTS[flow == TRIAL]) for x in lines]
         check_step(S[k], (cond, limit, lines), bad, 'steps, ' + k)
@@ -269,7 +271,7 @@ def check(root):
     first = steps['ref-p207m']
     for n, S in steps.items():
         for k, s in S.items():
-            if first and s != first[k] and not (n in (WORDS, TRIAL) and k == 'kit'):
+            if first and s != first.get(k) and not (n in (WORDS, TRIAL) and k == 'kit' or n == TRIAL and k == 'records'):
                 found.append((n + '.yml', 'same', "the step %s isn't that of ref-p207m.yml" % k))
     if len(set(seeds)) != 3:
         found.append(('all', 'env', 'two runs have the same seed'))
