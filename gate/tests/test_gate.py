@@ -3765,7 +3765,9 @@ RUN5_DRAW = "trial-draw-p208-run5-"
 
 
 class TrialKitRun5Base(TrialKitR4Base):
-    """The run-5 trial kit (tools/gen_p208_run5_trial.py) generated once, besides the run-3 and run-4 trial kits of the bases."""
+    """The run-5 trial kit (tools/gen_p208_run5_trial.py) generated once, besides the run-3 and run-4 trial kits of the bases.
+    table5: the expectations as committed (the outcome table trial 1 set). expect5: the same kit with an empty outcome table, as before
+    trial 1, for the tests of any_error itself: every open outcome is any_error there."""
 
     @classmethod
     def setUpClass(cls):
@@ -3773,8 +3775,11 @@ class TrialKitRun5Base(TrialKitR4Base):
         cls.kit5 = pathlib.Path(cls._tmp.name) / "trial5"
         run = run_py(GEN_RUN5_TRIAL, cls.kit5)
         assert run.returncode == 0, run.stderr
-        cls.expect5 = json.loads((cls.kit5 / "TRIAL_EXPECT_RUN5.json").read_text())
+        cls.table5 = json.loads((cls.kit5 / "TRIAL_EXPECT_RUN5.json").read_text())
         cls.q5 = json.loads((cls.kit5 / "p208_run5_in.json").read_text())
+        gen = load_module("gen_p208_run5_trial_open_table", GEN_RUN5_TRIAL)
+        gen.EXPECT_ERROR_RUN5, gen.EXPECT_STOP_RUN5, gen.EXPECT_NESTED_RUN5 = {}, set(), {}
+        cls.expect5 = json.loads(json.dumps(gen.expected(cls.q5)))
 
 
 class TrialCheckRun5Test(TrialKitRun5Base):
@@ -3815,6 +3820,28 @@ class TrialCheckRun5Test(TrialKitRun5Base):
         code, out = self.check(good_records(self.expect5, "a"), "a", step="outcome=success seconds=41")
         self.assertIn("\nENV5_OK (outcome=success seconds=41)\n", out)
         self.assertIn(f"- env5: {self.ENV}: none\n", out)
+
+    def test_the_table_of_trial_1_leaves_only_env5_open(self):
+        """run 50951324076: 22 of the 23 open outcomes are exact in the committed table; the real run needs any_error on env5 only"""
+        specs = {c: s for p in self.table5["parts"].values() for c, s in p.items()}
+        self.assertEqual([c for c, s in specs.items() if s.get("any_error")], [self.ENV])
+        hz = {"identifier": "MATLAB:load:couldNotReadFile", "top": "GraphVar_GroupCommunity_Plot_HZ:62"}
+        want = {T5 + f"lab-{x}-G-hz": hz for x in ("0-m0-4", "2-2p0000003", "3em6-5", "m2p5-6", "12-4", "400-5", "inf-4")}
+        want[T5 + "rz-b1-L-n8-v1-G-np1"] = {"identifier": "MATLAB:unassignedOutputs", "top": "p208_call:25"}
+        want[T5 + "rz-b1-L-g1000-n3-v0-G"] = {"identifier": "MATLAB:unassignedOutputs", "top": "p208_call:61"}
+        self.assertEqual({c: s["error"] for c, s in specs.items() if s["error"] is not None}, want)
+        self.assertFalse([c for c, s in specs.items() if "nested" in s])
+        self.assertEqual(set(specs), {c for p in self.expect5["parts"].values() for c in p})          # no case comes or goes with the table
+        for group, n in (("a", 1), ("b", 0)):
+            code, out = self.check(good_records(self.table5, group), group, self.table5, step="outcome=success seconds=7")
+            self.assertEqual(code, 0, out)
+            self.assertIn(f"\nANY_ERROR_SPECS {n}\n", out)
+        rec = good_records(self.table5, "b")                          # an outcome the table names is binding
+        del self.find(rec, self.LAB + "-hz")["error"]
+        self.assertEqual(self.check(rec, "b", self.table5)[0], 1)
+        rec = good_records(self.table5, "b")
+        self.find(rec, T5 + "lab-nan-4-G-hz")["error"] = dict(self.GV_ERROR)
+        self.assertEqual(self.check(rec, "b", self.table5)[0], 1)
 
     def test_any_error_is_only_on_the_as_read_records_the_ruling_names(self):
         marked = {c for p in self.expect5["parts"].values() for c, s in p.items() if s.get("any_error")}
@@ -3996,6 +4023,9 @@ class TrialVerdictRun5Test(TrialKitRun5Base):
         self.assertTrue(out.rstrip().endswith("TRIAL_VERDICT_PASS"), out)
         self.assertIn("## P2-08 trial verdict (p208-run5)", out)
         self.assertIn("ANY_ERROR_SPECS 23 ", out)
+        code, out = self.verdict(self.table5)
+        self.assertEqual(code, 0, out)
+        self.assertIn("ANY_ERROR_SPECS 1 ", out)
         self.assertEqual(out.count(": ENV5_OK (outcome=success seconds=41)"), 2)
 
     def test_env5_that_differs_or_is_absent_does_not_decide_but_any_other_part_does(self):

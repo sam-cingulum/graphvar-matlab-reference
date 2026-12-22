@@ -56,7 +56,33 @@ B1_ZERO = 3                        # the 1-based position of the one edge-less s
 # ------------------------------------------------------------------------------------------------ the outcome table (the only part that may change)
 # case -> {'identifier': ..., 'top': ...}: the record carries exactly this error; case -> None: the record carries no error (known, exact).
 # A case that is not here has no error, except the any_error cases (see any_error_cases), whose outcome trial 1 will show.
-EXPECT_ERROR_RUN5 = {}
+# Trial 1 (run 50951324076, on 650982b): the same outcome in every approved draw. The numeric-label -hz records end in GraphVar's own plot
+# step, which looks for a group file it did not write under that name (as run 4's B9 records); NaN and the mixed column load theirs.
+HZ_FILE = {'identifier': 'MATLAB:load:couldNotReadFile', 'top': 'GraphVar_GroupCommunity_Plot_HZ:62'}
+EXPECT_ERROR_RUN5 = {
+    ID + 'rz-b1-L-n8-v1-G': None,
+    ID + 'rz-b1-L-n8-v1-G-np1': {'identifier': 'MATLAB:unassignedOutputs', 'top': 'p208_call:25'},
+    ID + 'rz-b1-L-g1000-n3-v0-G': {'identifier': 'MATLAB:unassignedOutputs', 'top': 'p208_call:61'},
+    ID + 'rz-b1-L-g1000-n3-v0-G-np1': None,      # absent: its job ends in the error above
+    ID + 'lab-0-m0-4-G': None,
+    ID + 'lab-0-m0-4-G-hz': HZ_FILE,
+    ID + 'lab-2-2p0000003-G': None,
+    ID + 'lab-2-2p0000003-G-hz': HZ_FILE,
+    ID + 'lab-3em6-5-G': None,
+    ID + 'lab-3em6-5-G-hz': HZ_FILE,
+    ID + 'lab-m2p5-6-G': None,
+    ID + 'lab-m2p5-6-G-hz': HZ_FILE,
+    ID + 'lab-12-4-G': None,
+    ID + 'lab-12-4-G-hz': HZ_FILE,
+    ID + 'lab-400-5-G': None,
+    ID + 'lab-400-5-G-hz': HZ_FILE,
+    ID + 'lab-nan-4-G': None,
+    ID + 'lab-nan-4-G-hz': None,
+    ID + 'lab-inf-4-G': None,
+    ID + 'lab-inf-4-G-hz': HZ_FILE,
+    ID + 'lab-mix-b-4-G': None,
+    ID + 'lab-mix-b-4-G-hz': None,
+}
 # jobs that end without an error and without success (res 0), so that the driver writes no record after the job's own
 EXPECT_STOP_RUN5 = set()
 # case -> [{'field': 'files_group', 'name': ..., 'identifier': ...}]: saved files of the record that MATLAB cannot load back (trial_check `nested`)
