@@ -1,0 +1,247 @@
+name: "P2-13 TRIAL (small made-up kit) of drivers/ref_p213.m on genuine MATLAB, gated: run this before the one run of ref-p213.yml"
+# What this is: ref-p213.yml's battery on a small made-up kit (tools/gen_p213_trial.py), so that a plain harness bug is found here and not in the one
+# real run. Never scored. It may be dispatched again as a new run until it passes; it never reads or writes the real kit.
+# Every group and every step of the real run is here, in the same order, with the same limits and the same driver call. Different are only: the kit
+# and its folders, the number of draws, the names, the scripts hashed beside the kit (the trial's generator uses the real one's rules, and the trial
+# check belongs to the trial), and what the verdict needs (the trial check, the draw record, the verdict job).
+# The job group is always a: tools/trial_check.py reads it in the job's name.
+# Verdict: PASS only if at least 2 draws had an approved CPU, all of them passed, and the outputs_sha256.txt of both uploads are identical; fewer
+# approved draws is COVERAGE: dispatch it again. tools/check_p213.py holds this file and ref-p213.yml to the same steps.
+on: workflow_dispatch
+permissions:
+  contents: read
+env:
+  MKL_CBWR: COMPATIBLE
+  MKL_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+jobs:
+  battery:
+    name: battery (${{ matrix.os }}, ${{ matrix.draw }}, a)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+        draw: [1, 2, 3, 4, 5, 6]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    steps:
+      - name: First attempt only (a failed run gets a new run, never a re-run)
+        run: test "$GITHUB_RUN_ATTEMPT" = 1
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - id: cpu
+        name: Approved CPU only
+        env:
+          DRAW: ${{ matrix.os }} draw ${{ matrix.draw }}
+        run: |
+          set -uo pipefail
+          mkdir -p results/p213-a-trial
+          rc=0
+          gate/cpu_guard.sh results/p213-a-trial/cpu.txt 2> "$RUNNER_TEMP/cpu_guard_stderr.txt" || rc=$?
+          cat "$RUNNER_TEMP/cpu_guard_stderr.txt" >&2
+          if [ "$rc" = 0 ]; then
+            echo "approved=true" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" = 86 ]; then
+            printf 'REFUSED\t%s\t%s\trun=%s attempt=%s sha=%s\n' "$DRAW" "$(head -n 1 "$RUNNER_TEMP/cpu_guard_stderr.txt")" \
+              "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" | tee results/p213-a-trial/refused.txt
+            echo "approved=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=CPU refused::$DRAW: $(head -n 1 "$RUNNER_TEMP/cpu_guard_stderr.txt"); draw recorded and skipped"
+          else
+            echo "cpu_guard.sh failed with exit $rc, which is not a refusal" >&2
+            exit "$rc"
+          fi
+      - name: Static checks of the driver, the two stand-ins and the two workflows (no MATLAB)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: |
+          set -euo pipefail
+          python3 -I -B tools/check_p213_static.py
+          python3 -I -B tools/check_p213.py
+      - name: Generate the made-up inputs and compare them with the pinned kit
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        timeout-minutes: 10
+        env:
+          KIT: "3155a8c4a04dfedb56026e5d1f25a5cf47ebc1850c8fa6e505bee447df4edc96"
+        run: |
+          set -euo pipefail
+          python3 -I -B tools/gen_p213_trial.py cases/p213-trial
+          cat cases/p213-trial/p213_manifest.txt > results/p213-a-trial/inputs_sha256.txt
+          sha256sum tools/gen_p213_trial.py tools/gen_p213.py tools/trial_check.py gate/run_verdict.py drivers/ref_p213.m drivers/p213/record/group_handler.m drivers/p213/script/group_handler.m | tee -a results/p213-a-trial/inputs_sha256.txt
+          test "$(sha256sum < cases/p213-trial/p213_manifest.txt)" = "$KIT  -"
+      - name: Fetch and verify GraphVar 2.03a from NITRC (never committed)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: tools/fetch_graphvar.sh "$RUNNER_TEMP/gv"
+      - name: Copy GraphVar's compiled file under another name (in RUNNER_TEMP only) and record the hashes of the files used
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/gv/GraphVar_2.03a/src"
+          mkdir -p "$RUNNER_TEMP/p213copy"
+          cp "$src/ext/GenLouvain2.0/privat/group_handler.mexa64" "$RUNNER_TEMP/p213copy/p213_group_handler.mexa64"
+          (cd "$src" && sha256sum ext/GenLouvain2.0/genlouvain.m gui/helper/genlouvain_multislice.m ext/GenLouvain2.0/privat/group_handler.mexa64) | tee results/p213-a-trial/graphvar_before.txt
+          (cd "$RUNNER_TEMP/p213copy" && sha256sum p213_group_handler.mexa64) | tee -a results/p213-a-trial/graphvar_before.txt
+          cat > "$RUNNER_TEMP/graphvar_pins.txt" <<'PINS'
+          b655e3f4a7ed080988b3a8c945eba11bc8b42068a56eec0a63fb4fae68928913  ext/GenLouvain2.0/genlouvain.m
+          86bad2c5bb253991ed801c56ac2b6cf897d18375eabd069c1961981684ba5622  gui/helper/genlouvain_multislice.m
+          61cc31764bb40dac5e3bf6eb94f3ee82323561e78dc0aa8e6c083c387ae903fa  ext/GenLouvain2.0/privat/group_handler.mexa64
+          61cc31764bb40dac5e3bf6eb94f3ee82323561e78dc0aa8e6c083c387ae903fa  p213_group_handler.mexa64
+          PINS
+          cmp "$RUNNER_TEMP/graphvar_pins.txt" results/p213-a-trial/graphvar_before.txt
+      # No MEX file is built: the only compiled file is GraphVar's own, so there is no native build step and no symbol check.
+      - id: setup
+        name: Genuine MATLAB R2026b, gated (exact CPU, pinned binaries, ABI preflight, effective-MKL probe)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        uses: ./gate/open
+        with:
+          record: results/p213-a-trial/cpu.txt
+          out: results/p213-a-trial/gate
+      - name: "Trial p213, part gh (call sequences for the compiled part)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p213(fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p213copy'), 'cases/p213-trial', 'results/p213-a-trial', fullfile(getenv('RUNNER_TEMP'),'p213work-a'), 'gh')
+      - name: "Trial p213, part sp (the matrices of every level)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        timeout-minutes: 15
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p213(fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p213copy'), 'cases/p213-trial', 'results/p213-a-trial', fullfile(getenv('RUNNER_TEMP'),'p213work-a'), 'sp')
+      - name: "Trial p213, part ms (whole calls)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p213(fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p213copy'), 'cases/p213-trial', 'results/p213-a-trial', fullfile(getenv('RUNNER_TEMP'),'p213work-a'), 'ms')
+      - name: "Trial p213, part big (whole calls, large)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p213(fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p213copy'), 'cases/p213-trial', 'results/p213-a-trial', fullfile(getenv('RUNNER_TEMP'),'p213work-a'), 'big')
+      - name: "Trial p213, part bad (recorded beside the rules, an error is a result)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p213(fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p213copy'), 'cases/p213-trial', 'results/p213-a-trial', fullfile(getenv('RUNNER_TEMP'),'p213work-a'), 'bad')
+      - name: Genuine MATLAB R2026b, gated (closing effective-MKL probe)
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        uses: ./gate/close
+        with:
+          out: results/p213-a-trial/gate
+      - name: Hash GraphVar's files again, the words kept as a hash, and the outputs of the first upload (timing.tsv is not compared)
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/gv/GraphVar_2.03a/src" && sha256sum ext/GenLouvain2.0/genlouvain.m gui/helper/genlouvain_multislice.m ext/GenLouvain2.0/privat/group_handler.mexa64) > results/p213-a-trial/graphvar_after.txt
+          (cd "$RUNNER_TEMP/p213copy" && sha256sum p213_group_handler.mexa64) >> results/p213-a-trial/graphvar_after.txt
+          mkdir -p "$RUNNER_TEMP/p213work-a" results/p213-a-trial/blobs
+          (cd "$RUNNER_TEMP/p213work-a" && find . -type f -name '*.bin' | LC_ALL=C sort | xargs -r sha256sum) | tee results/p213-a-trial/hash_only_sha256.txt
+          (cd results/p213-a-trial && find . -type f \( -name 'p213_*.jsonl' -o -name hash_only_sha256.txt -o -path './blobs/*' \) | LC_ALL=C sort | xargs -r sha256sum) | tee results/p213-a-trial/outputs_sha256.txt
+          cat results/p213-a-trial/timing.tsv || true
+          cmp results/p213-a-trial/graphvar_before.txt results/p213-a-trial/graphvar_after.txt
+      - name: First upload (the scored groups, the ordinary calls of part bad, the gate)
+        if: ${{ always() && steps.cpu.outputs.approved != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: trial-p213-${{ matrix.os }}-${{ matrix.draw }}-a
+          path: results/p213-a-trial
+      - name: "Trial p213, part overflow (recorded after the gate, may fail)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p213(fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p213copy'), 'cases/p213-trial', 'results/p213-b-trial', fullfile(getenv('RUNNER_TEMP'),'p213work-b'), 'overflow')
+      - name: "Trial p213, part unread (recorded after the gate, may fail)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p213(fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p213copy'), 'cases/p213-trial', 'results/p213-b-trial', fullfile(getenv('RUNNER_TEMP'),'p213work-b'), 'unread')
+      - name: "Trial p213, part side (recorded after the gate, may fail)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 40
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p213(fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p213copy'), 'cases/p213-trial', 'results/p213-b-trial', fullfile(getenv('RUNNER_TEMP'),'p213work-b'), 'side')
+      - name: Hash the outputs of the second upload
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/p213work-b" results/p213-b-trial/blobs
+          cp results/p213-a-trial/cpu.txt results/p213-b-trial/cpu.txt
+          (cd "$RUNNER_TEMP/p213work-b" && find . -type f -name '*.bin' | LC_ALL=C sort | xargs -r sha256sum) | tee results/p213-b-trial/hash_only_sha256.txt
+          (cd results/p213-b-trial && find . -type f \( -name 'p213_*.jsonl' -o -name hash_only_sha256.txt -o -path './blobs/*' \) | LC_ALL=C sort | xargs -r sha256sum) | tee results/p213-b-trial/outputs_sha256.txt
+          cat results/p213-b-trial/timing.tsv || true
+      - name: Second upload (recorded after the gate had closed, never scored)
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: trial-p213-${{ matrix.os }}-${{ matrix.draw }}-b
+          path: results/p213-b-trial
+      - name: Trial check (every expected record of both uploads, and nothing else)
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          if [ -f results/p213-b-trial/outputs_sha256.txt ]; then
+            sed 's|  [.]/|  p213-b-trial/|' results/p213-b-trial/outputs_sha256.txt > results/p213-a-trial/outputs_sha256_p213-b-trial.txt
+          fi
+          python3 -I -B tools/trial_check.py results/p213-a-trial cases/p213-trial/TRIAL_EXPECT_P213.json --group a --late results/p213-b-trial | tee results/p213-a-trial/trial_check.txt
+      - name: Draw record (the CPU refusal, or the gate's verdicts, the check and the output hashes of both uploads)
+        if: ${{ always() && steps.cpu.outputs.approved != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: trial-draw-p213-${{ matrix.os }}-${{ matrix.draw }}-a-a${{ github.run_attempt }}
+          path: |
+            results/p213-a-trial/cpu.txt
+            results/p213-a-trial/refused.txt
+            results/p213-a-trial/gate/gate_open.txt
+            results/p213-a-trial/gate/gate_close.txt
+            results/p213-a-trial/trial_check.txt
+            results/p213-a-trial/outputs_sha256.txt
+            results/p213-a-trial/outputs_sha256_p213-b-trial.txt
+          if-no-files-found: error
+  # The verdict reads only draw records fetched through this repository's own run API, each checked against the provider's SHA-256 digest before any
+  # record is read. It runs even if draws failed, and it needs every draw.
+  verdict:
+    needs: battery
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch this attempt's jobs, artifact listing and trial draw records (this repository's own run API)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          v="$RUNNER_TEMP/verdict"
+          mkdir -p "$v/zips"
+          gh api --paginate "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | {name, conclusion, steps: [.steps[] | {name, started_at, completed_at}]} | tojson' > "$v/jobs.jsonl"
+          gh api --paginate "repos/$REPO/actions/runs/$RUN/artifacts?per_page=100" --jq '.artifacts[] | tojson' > "$v/artifacts.jsonl"
+          python3 -I -B tools/trial_check.py fetch-list "$v/artifacts.jsonl" "$RUN" "$ATTEMPT" p213 > "$v/fetch.txt"
+          while read -r id name; do
+            gh api "repos/$REPO/actions/artifacts/$id/zip" > "$v/zips/$name.zip"
+          done < "$v/fetch.txt"
+          python3 -I -B tools/gen_p213_trial.py "$v/kit"
+          cat "$v/fetch.txt"
+      - name: Verdict (each archive's bytes checked against the provider's digest before its record is read)
+        env:
+          BATTERY_RESULT: ${{ needs.battery.result }}
+        run: >-
+          python3 -I -B tools/trial_check.py verdict "$RUNNER_TEMP/verdict/jobs.jsonl" "$RUNNER_TEMP/verdict/artifacts.jsonl"
+          "$RUNNER_TEMP/verdict/zips" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$BATTERY_RESULT"
+          "$RUNNER_TEMP/verdict/kit/TRIAL_EXPECT_P213.json"

@@ -32,6 +32,14 @@ usage:
           RESULTS_DIR/<part>_step.txt (one line, written by the workflow).
       Prints TRIAL_CHECK_PASS or TRIAL_CHECK_FAIL first, then a per-part table, then every reason, then the seconds of each part and the
       seconds and record bytes of the scale jobs (nperm 100 and 1000). Exit 1 on failure, 2 on bad usage.
+  trial_check.py RESULTS_DIR TRIAL_EXPECT_P213.json --group a --late LATE_DIR
+      The P2-13 trial (battery p213, TRIAL_EXPECT written by tools/gen_p213_trial.py): the two result folders of one job, the second holding
+      the groups that run after the gate has closed. Exit 0 only if every case of all eight groups has started once and has exactly one
+      record in its folder's p213_<part>.jsonl, in the format of drivers/ref_p213.m: its part, the places of the functions, every output with
+      its number of words, every blob file and every line of hash_only_sha256.txt, and nothing else. An error is a result only in part bad,
+      and there only if it is not the harness's own. No value is looked at. The verdict asks for the files in TRIAL_EXPECT's `record_files`
+      in outputs_sha256.txt, and for the late groups' record files in outputs_sha256_p213-b-trial.txt: the second folder's outputs_sha256.txt with
+      the folder's name in every line. Both are compared between the draws; a draw without the second one fails.
   trial_check.py overlap TRIAL_KIT_DIR REAL_KIT_DIR [REAL_KIT_DIR ...]
       The rule for every trial kit: no input of any kind is shared with a registered run's kit. Reads every kit file pair (X.json with X.bin
       beside it, the format of tools/gen_p208.py) in each folder and lists what the trial kit shares with the real ones: matrices, set names,
@@ -82,6 +90,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 DRAW_RECORD = re.compile(r"trial-draw-(ubuntu-[0-9]{2}\.[0-9]{2})-([1-9][0-9]{0,2})-([a-z])-a([1-9][0-9]*)")
 JOB = re.compile(r"battery \((ubuntu-[0-9]{2}\.[0-9]{2}), ([1-9][0-9]{0,2}), ([a-z])\)")
 HEX = re.compile(r"[0-9a-f]{64}")
+P213_LATE_FOLDER = "p213-b-trial/"                                 # the P2-13 trial's second results folder, in every line of the member below
+P213_LATE = "outputs_sha256_p213-b-trial.txt"                      # a member of the P2-13 draw records only
 RECORD_MEMBERS = ("cpu.txt", "refused.txt", "gate/gate_open.txt", "gate/gate_close.txt", "trial_check.txt", "outputs_sha256.txt")
 BATTERY = "p208"                    # the battery of a TRIAL_EXPECT without a `battery` field (the P2-08 run-3 lane): names as above
 
@@ -489,6 +499,144 @@ def render_check(group, problems, rows, extra=()):
     return "\n".join(out) + "\n"
 
 
+# ------------------------------------------------------------------------------------------------ the P2-13 trial (battery p213)
+P213_CALL = ("labels", "after", "forced")
+P213_FIRST = ("m0_rows", "m0_counts", "m0_words", "nzmax", "nnz")
+P213_HASHED = ("m0_rows", "m0_words")                       # kept as hashes where keep_b is 2 (drivers/ref_p213.m)
+P213_HASH_LINE = re.compile(r"[0-9a-f]{64} [ *](?:\./)?([^/]+)")
+
+
+def p213_words(folder, case, name, v, hashed, named):
+    """(number of words or None, problems) of one output in the driver's format: hex, blob or hash_only"""
+    size = v.get("size") if isinstance(v, dict) else None
+    if not (isinstance(size, list) and len(size) >= 2 and all(type(n) is int and n >= 0 for n in size)):
+        return None, [f"{name}: no size"]
+    count, forms = math.prod(size), [k for k in ("hex", "blob", "hash_only") if k in v]
+    if len(forms) != 1:
+        return count, [f"{name}: {len(forms)} forms of its words, not one"]
+    if (forms[0] == "hash_only") != hashed:
+        return count, [f"{name}: kept as {forms[0]}"]
+    if hashed:
+        want = f"{case}_{name}.bin"
+        named["hash_only"].append(v["hash_only"])
+        return count, [] if v["hash_only"] == want else [f"{name}: hash_only names {v['hash_only']!r}, not {want}"]
+    if forms[0] == "hex":
+        good = isinstance(v["hex"], list) and len(v["hex"]) == count <= 4096 and all(
+            isinstance(h, str) and re.fullmatch(r"[0-9a-f]{16}", h) for h in v["hex"])
+        return count, [] if good else [f"{name}: its hex words do not fit size {size}"]
+    want, bad = f"{case}__{name}.bin", []
+    named["blob"].append(v["blob"])
+    if v["blob"] != want:
+        return count, [f"{name}: blob {v['blob']!r}, not {want}"]
+    path = pathlib.Path(folder) / "blobs" / want
+    if count <= 4096:
+        bad.append(f"{name}: a blob of only {count} words")
+    if not path.is_file() or path.stat().st_size != 8 * count:
+        bad.append(f"{name}: blobs/{want} is missing or does not hold {count} words")
+    return count, bad
+
+
+def p213_record(folder, case, spec, r, harness, named):
+    """problems of one record: its part, its error, its places, its outputs and their sizes; never a value"""
+    out, notes = [], r.get("notes") if isinstance(r.get("notes"), dict) else {}
+    call = "standin" in spec
+    if r.get("part") != spec["part"]:
+        out.append(f"part is {r.get('part')!r}, not {spec['part']!r}")
+    where = notes.get("handler_which")
+    front = "<GV>/" if spec.get("standin", "none") == "none" else f"<DRV>/p213/{spec['standin']}/"
+    if not (isinstance(where, list) and where and str(where[0]).startswith(front)):
+        out.append(f"the first group_handler on the path is not in {front}")
+    for key in ("genlouvain_which", "multislice_which") if call else ():
+        if not (isinstance(notes.get(key), list) and notes[key] and str(notes[key][0]).startswith("<GV>/")):
+            out.append(f"notes.{key} does not begin in <GV>/")
+    if call and notes.get("standin") != spec["standin"]:
+        out.append(f"notes.standin is {notes.get('standin')!r}")
+    if has_error(r):
+        text = error_text(r)
+        if spec["part"] != "bad":
+            out.append(f"error {text}")
+        elif text.startswith(("p213:", "MATLAB:UndefinedFunction")) or call and notes.get("error_in") in harness:
+            out.append(f"an error of the harness, not a result: {text}")
+        return out
+    outputs = r.get("outputs") if isinstance(r.get("outputs"), dict) else {}
+    want = {"numbering": spec["nodes"], "gains": spec["visits"]} if not call else dict(zip(P213_CALL, (spec["nodes"], 4, 1)))
+    if call and spec["standin"] != "none":
+        levels = notes.get("level_nodes")
+        levels = levels if isinstance(levels, list) else [levels]
+        if not levels or not all(type(n) is int and n > 0 for n in levels) or levels[0] != spec["nodes"]:
+            return out + [f"notes.level_nodes is {notes.get('level_nodes')!r}"]
+        for k, n in enumerate(levels):
+            want[f"num{k + 1}"] = n
+            if k:
+                want[f"m{k}"] = n * n
+        if spec["keep_b"]:
+            want.update(m0_rows=None, m0_words=None, m0_counts=levels[0], nzmax=levels[0], nnz=levels[0])
+    if set(outputs) != set(want):
+        out.append(f"outputs missing {sorted(set(want) - set(outputs))}, not expected {sorted(set(outputs) - set(want))}")
+    counts = {}
+    for name in sorted(set(outputs) & set(want)):
+        hashed = spec.get("keep_b") == 2 and name in P213_HASHED
+        counts[name], bad = p213_words(folder, case, name, outputs[name], hashed, named)
+        out += bad
+        if want[name] is not None and counts[name] is not None and counts[name] != want[name]:
+            out.append(f"{name}: {counts[name]} words, not {want[name]}")
+    if counts.get("m0_rows") != counts.get("m0_words"):
+        out.append("m0_rows and m0_words differ in length")
+    if spec.get("blobs") and not any(isinstance(v, dict) and "blob" in v for v in outputs.values()):
+        out.append("names no blob file, but its arrays have more than 4,096 words")
+    return out
+
+
+def check_p213(first, late, expect):
+    """(problems, rows) of one P2-13 trial job: the records of all eight groups in the two result folders of drivers/ref_p213.m"""
+    problems, rows = [], []
+    harness = harness_functions({"harness_code": ["drivers/ref_p213.m"]})
+    for label, folder in (("first", pathlib.Path(first)), ("late", pathlib.Path(late))):
+        groups = [g for g, where in expect["folders"].items() if where == label]
+        named = {"blob": [], "hash_only": []}
+        specs = {c: (g, s) for g in groups for c, s in expect["parts"][g].items()}
+        files = {f"p213_{s['part']}.jsonl" for _, s in specs.values()}
+        for name in sorted({p.name for p in folder.glob("p213_*.jsonl")} - files):
+            problems.append(f"{label}: {name} is not expected here")
+        records = {}
+        for name in sorted(files):
+            got, bad = read_part(folder / name)
+            problems += [f"{label}: {b}" for b in bad]
+            for case, r in (got or {}).items():
+                if case not in specs or f"p213_{specs[case][1]['part']}.jsonl" != name:
+                    problems.append(f"{label}: {name}: {case}: not expected here")
+                else:
+                    records[case] = r
+        try:
+            started = [line.split("\t") for line in (folder / "started.tsv").read_text(encoding="utf-8").splitlines()]
+        except (OSError, UnicodeDecodeError):
+            started = []
+        if started != [[s["part"], c] for c, (_, s) in specs.items()]:
+            problems.append(f"{label}: started.tsv does not list every case once, in the order of the groups")
+        for g in groups:
+            mine, found, errors = [], 0, 0
+            for case, spec in expect["parts"][g].items():
+                if case not in records:
+                    mine.append(f"{g}: {case}: no record")
+                    continue
+                found += 1
+                errors += has_error(records[case])
+                mine += [f"{g}: {case}: {w}" for w in p213_record(folder, case, spec, records[case], harness, named)]
+            rows.append((g, len(expect["parts"][g]), found, errors, len(mine)))
+            problems += mine
+        have = sorted(p.name for p in (folder / "blobs").iterdir()) if (folder / "blobs").is_dir() else []
+        if have != sorted(named["blob"]):
+            problems.append(f"{label}: the files in blobs/ are not the ones that the records name")
+        try:
+            lines = (folder / "hash_only_sha256.txt").read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            lines = [""]
+        match = [P213_HASH_LINE.fullmatch(line) for line in lines]
+        if not all(match) or sorted(m[1] for m in match) != sorted(named["hash_only"]):
+            problems.append(f"{label}: hash_only_sha256.txt does not hold one line for each array that is kept as a hash")
+    return problems, rows
+
+
 # ------------------------------------------------------------------------------------------------ the kit rule: nothing shared with a real kit
 OVERLAP_KINDS = ("matrices", "set names", "job ids", "cmp ids", "rs ids", "cmp pairs", "partitions", "rs (c, seed)", "seeds", "job seed J")
 
@@ -624,6 +772,24 @@ def without_parts(outputs, parts):
     return b"".join(line for line in outputs.splitlines(keepends=True) if not line.rstrip().endswith(names))
 
 
+def late_files(expect):
+    """the record files of the groups that run after the gate, in the second results folder of the P2-13 trial; none for any other battery"""
+    if battery_of(expect) != "p213":
+        return []
+    return sorted({f"p213_{s['part']}.jsonl" for g, where in expect["folders"].items() if where == "late" for s in expect["parts"][g].values()})
+
+
+def late_problem(data, files):
+    """what is wrong with the hash lines of the second results folder, or None"""
+    if not data:
+        return f"{P213_LATE} is missing"
+    lines = data.decode("utf-8", errors="replace").splitlines()
+    if not all(re.fullmatch(r"[0-9a-f]{64} [ *]" + re.escape(P213_LATE_FOLDER) + r"\S+", line) for line in lines):
+        return f"{P213_LATE} has a line that is not a hash of a file in {P213_LATE_FOLDER}"
+    missing = sorted({P213_LATE_FOLDER + f for f in files} - {line[66:] for line in lines})
+    return f"{P213_LATE} does not list {', '.join(missing)}" if missing else None
+
+
 def judge(jobs_file, artifacts_file, zips, run, attempt, sha, battery_result, expect):
     """(problems, coverage, summary text): problems are real failures; coverage lists the groups with fewer than MIN_APPROVED approved-CPU
     draws, which is a shortfall of the run (draw again), not a failure of the harness"""
@@ -651,7 +817,8 @@ def judge(jobs_file, artifacts_file, zips, run, attempt, sha, battery_result, ex
     if battery_result != "success":
         problems.append(f"the battery draws ended '{battery_result}', not success")
 
-    allowed = set(RECORD_MEMBERS)
+    late = late_files(expect)
+    allowed = set(RECORD_MEMBERS) | ({P213_LATE} if late else set())
     records = {}
     try:
         listed = this_attempt(rv, jsonl(artifacts_file), run, attempt, sha, draw_record_re(battery))
@@ -692,7 +859,8 @@ def judge(jobs_file, artifacts_file, zips, run, attempt, sha, battery_result, ex
         refused = refusal is not None and refusal.startswith("REFUSED\t")
         gate_close = rv.first_line(record.get("gate/gate_close.txt"))
         check_line = rv.first_line(record.get("trial_check.txt"))
-        evidence = gate_close is not None or check_line is not None or record.get("outputs_sha256.txt") is not None
+        evidence = gate_close is not None or check_line is not None or record.get("outputs_sha256.txt") is not None \
+            or record.get(P213_LATE) is not None
         if refused and not cpu and not evidence:
             fields = refusal.split("\t")
             why = fields[2] if len(fields) > 2 else "?"
@@ -718,8 +886,14 @@ def judge(jobs_file, artifacts_file, zips, run, attempt, sha, battery_result, ex
             for line in (record.get("trial_check.txt") or b"").decode("utf-8", errors="replace").splitlines():
                 if line.startswith(tuple(f"{p.upper()}_" for p in soft if p in expect["groups"].get(g, []))):
                     soft_lines.append(f"- {label}: {line}")
-            if not outputs or b"p208_" not in outputs:
+            if not outputs or not all(name.encode() in outputs for name in expect.get("record_files", ["p208_"])):
                 failed.append("outputs_sha256.txt is missing or lists no record file")
+            if late:
+                why = late_problem(record.get(P213_LATE), late)
+                if why:
+                    failed.append(why)
+                else:
+                    outputs = (outputs or b"") + record[P213_LATE]     # compared as one; the folder's name keeps the two apart
             state = "pass" if not failed else "FAILED"
             for why in failed:
                 problems.append(f"{label}: approved CPU but {why}")
@@ -818,6 +992,13 @@ def main(argv):
             print(f"::error title=P2-08 trial COVERAGE::{c}")
         print("TRIAL_VERDICT_FAIL" if problems else "TRIAL_VERDICT_COVERAGE" if coverage else "TRIAL_VERDICT_PASS")
         return 1 if problems else 3 if coverage else 0
+    if len(argv) == 6 and argv[2] == "--group" and argv[4] == "--late":
+        expect = json.loads(pathlib.Path(argv[1]).read_text())
+        if battery_of(expect) != "p213" or argv[3] not in expect["groups"]:
+            raise ValueError("--late is for group a of the battery p213")
+        problems, rows = check_p213(argv[0], argv[5], expect)
+        sys.stdout.write(render_check(argv[3], problems, rows))
+        return 1 if problems else 0
     args = argv[:]
     group = None
     if len(args) == 4 and args[2] == "--group":
