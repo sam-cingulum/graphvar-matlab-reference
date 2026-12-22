@@ -1,0 +1,130 @@
+name: "P2-13 probe N4 (multislice communities: the merged matrix, read from GraphVar's own function), gated"
+# A probe: it is scored against nothing and may be dispatched again as a new run. All inputs are made up (tools/gen_p213_n4.py).
+# A function named group_handler in front on the path hands on (record) or replaces (script) the search's compiled part and keeps the columns
+# it is given. In the script runs the search was replaced by a script that prescribes the communities; the merge is computed by GraphVar's own
+# unchanged line. GraphVar's three files are hashed before and after the battery. The byte copy of its compiled file is made here, in
+# RUNNER_TEMP, from the fetched GraphVar; it is never committed, uploaded or printed.
+# A draw whose CPU is refused ends as success with a refusal record.
+on: workflow_dispatch
+permissions:
+  contents: read
+env:
+  MKL_CBWR: COMPATIBLE
+  MKL_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+jobs:
+  probe:
+    name: probe (${{ matrix.os }}, ${{ matrix.draw }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+        draw: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - id: cpu
+        name: Approved CPU only
+        env:
+          DRAW: ${{ matrix.os }} draw ${{ matrix.draw }}
+        run: |
+          set -uo pipefail
+          mkdir -p results/p213-n4
+          rc=0
+          gate/cpu_guard.sh results/p213-n4/cpu.txt 2> "$RUNNER_TEMP/cpu_guard_stderr.txt" || rc=$?
+          cat "$RUNNER_TEMP/cpu_guard_stderr.txt" >&2
+          if [ "$rc" = 0 ]; then
+            echo "approved=true" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" = 86 ]; then
+            printf 'REFUSED\t%s\t%s\trun=%s attempt=%s sha=%s\n' "$DRAW" "$(head -n 1 "$RUNNER_TEMP/cpu_guard_stderr.txt")" \
+              "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" | tee results/p213-n4/refused.txt
+            echo "approved=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=CPU refused::$DRAW: $(head -n 1 "$RUNNER_TEMP/cpu_guard_stderr.txt"); draw recorded and skipped"
+          else
+            echo "cpu_guard.sh failed with exit $rc, which is not a refusal" >&2
+            exit "$rc"
+          fi
+      - name: Static check of the driver and the two stand-ins (no MATLAB)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: python3 -I -B tools/check_p213_n4_static.py
+      - name: Generate the made-up inputs and compare them with the pinned kit
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        timeout-minutes: 5
+        env:
+          KIT: "021d0516a443a7824b3be55b8c7b0a0b6b9e7d1355a0af24e9301e94d8e5fdf5"
+        run: |
+          set -euo pipefail
+          python3 -I -B tools/gen_p213_n4.py cases/p213-n4
+          cat cases/p213-n4/p213_n4_manifest.txt | tee results/p213-n4/inputs_sha256.txt
+          sha256sum tools/gen_p213_n4.py drivers/ref_p213_n4.m drivers/p213/record/group_handler.m drivers/p213/script/group_handler.m | tee -a results/p213-n4/inputs_sha256.txt
+          test "$(sha256sum < cases/p213-n4/p213_n4_manifest.txt)" = "$KIT  -"
+      - name: Fetch and verify GraphVar 2.03a from NITRC (never committed)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: tools/fetch_graphvar.sh "$RUNNER_TEMP/gv"
+      - name: Copy GraphVar's compiled file under another name (in RUNNER_TEMP only) and record the hashes of the files used
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/gv/GraphVar_2.03a/src"
+          mkdir -p "$RUNNER_TEMP/p213copy"
+          cp "$src/ext/GenLouvain2.0/privat/group_handler.mexa64" "$RUNNER_TEMP/p213copy/p213_group_handler.mexa64"
+          (cd "$src" && sha256sum ext/GenLouvain2.0/genlouvain.m gui/helper/genlouvain_multislice.m ext/GenLouvain2.0/privat/group_handler.mexa64) | tee results/p213-n4/graphvar_before.txt
+          (cd "$RUNNER_TEMP/p213copy" && sha256sum p213_group_handler.mexa64) | tee -a results/p213-n4/graphvar_before.txt
+          cat > "$RUNNER_TEMP/graphvar_pins.txt" <<'PINS'
+          b655e3f4a7ed080988b3a8c945eba11bc8b42068a56eec0a63fb4fae68928913  ext/GenLouvain2.0/genlouvain.m
+          86bad2c5bb253991ed801c56ac2b6cf897d18375eabd069c1961981684ba5622  gui/helper/genlouvain_multislice.m
+          61cc31764bb40dac5e3bf6eb94f3ee82323561e78dc0aa8e6c083c387ae903fa  ext/GenLouvain2.0/privat/group_handler.mexa64
+          61cc31764bb40dac5e3bf6eb94f3ee82323561e78dc0aa8e6c083c387ae903fa  p213_group_handler.mexa64
+          PINS
+          cmp "$RUNNER_TEMP/graphvar_pins.txt" results/p213-n4/graphvar_before.txt
+      # No MEX file is built: the only compiled file is GraphVar's own, so there is no native build step and no symbol check.
+      - id: setup
+        name: Genuine MATLAB R2026b, gated (exact CPU, pinned binaries, ABI preflight, effective-MKL probe)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        uses: ./gate/open
+        with:
+          record: results/p213-n4/cpu.txt
+          out: results/p213-n4/gate
+      - name: "Probe N4, part script (prescribed communities, 12 runs)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p213_n4(fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p213copy'), 'cases/p213-n4', 'results/p213-n4', fullfile(getenv('RUNNER_TEMP'),'p213work'), 'script')
+      - name: "Probe N4, part rec (merges as they occur, 2 runs, and one run without a stand-in)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p213_n4(fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p213copy'), 'cases/p213-n4', 'results/p213-n4', fullfile(getenv('RUNNER_TEMP'),'p213work'), 'rec')
+      - name: "Probe N4, part big (379 regions, 50 windows, 1 run)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        timeout-minutes: 20
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_p213_n4(fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), fullfile(getenv('RUNNER_TEMP'),'p213copy'), 'cases/p213-n4', 'results/p213-n4', fullfile(getenv('RUNNER_TEMP'),'p213work'), 'big')
+      - name: Genuine MATLAB R2026b, gated (closing effective-MKL probe)
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        uses: ./gate/close
+        with:
+          out: results/p213-n4/gate
+      - name: Hash GraphVar's files again, the one matrix kept as a hash, and the outputs (timing.tsv is not compared)
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/gv/GraphVar_2.03a/src" && sha256sum ext/GenLouvain2.0/genlouvain.m gui/helper/genlouvain_multislice.m ext/GenLouvain2.0/privat/group_handler.mexa64) > results/p213-n4/graphvar_after.txt
+          (cd "$RUNNER_TEMP/p213copy" && sha256sum p213_group_handler.mexa64) >> results/p213-n4/graphvar_after.txt
+          mkdir -p "$RUNNER_TEMP/p213work" results/p213-n4/blobs
+          (cd "$RUNNER_TEMP/p213work" && find . -type f -name '*.bin' | LC_ALL=C sort | xargs -r sha256sum) | tee results/p213-n4/hash_only_sha256.txt
+          (cd results/p213-n4 && find . -type f \( -name 'p213n4_*.jsonl' -o -name hash_only_sha256.txt -o -path './blobs/*' \) | LC_ALL=C sort | xargs -r sha256sum) | tee results/p213-n4/outputs_sha256.txt
+          cat results/p213-n4/timing.tsv || true
+          cmp results/p213-n4/graphvar_before.txt results/p213-n4/graphvar_after.txt
+      - name: Upload
+        if: ${{ always() && steps.cpu.outputs.approved != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: p213-n4-${{ matrix.os }}-${{ matrix.draw }}
+          path: results/p213-n4
