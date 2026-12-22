@@ -53,7 +53,7 @@ WRAPPERS = {"libmwblas.so": ["dgemm_", "ddot_"], "libmwlapack.so": ["dgeqrf_", "
 # Workflows that future runs use: they must call gate/open and gate/close.
 GATED = {"ref-g1-gated.yml", "probe-p213-n4.yml", "ref-g1-paired.yml", "ref-phase1-gated.yml", "ref-p103-gated.yml", "ref-nm.yml", "ref-nm2.yml", "ref-nm3.yml", "ref-nm4.yml", "ref-nm5.yml", "ref-nm6.yml", "ref-nm6b.yml", "ref-nm6c.yml",
          "ref-nm-rank.yml", "ref-p2.yml", "ref-p2b.yml", "ref-p2c.yml", "ref-p2d.yml", "ref-g2-timing.yml",
-         "ref-g2-firstblind.yml", "ref-g3-timing.yml", "ref-g3-firstblind.yml", "ref-p207a.yml", "ref-p207b.yml", "ref-p207c.yml", "ref-p207e.yml", "ref-p209.yml", "ref-p210.yml", "ref-p210b.yml", "ref-negzero.yml", "ref-negzero2.yml", "ref-negzero3.yml", "ref-p208.yml", "ref-p208-r4.yml", "ref-p208-run5.yml", "ref-p208-run6.yml", "ref-p208-run7.yml", "ref-g4body.yml"}
+         "ref-g2-firstblind.yml", "ref-g3-timing.yml", "ref-g3-firstblind.yml", "ref-p207a.yml", "ref-p207b.yml", "ref-p207c.yml", "ref-p207e.yml", "ref-p209.yml", "ref-p210.yml", "ref-p210b.yml", "ref-negzero.yml", "ref-negzero2.yml", "ref-negzero3.yml", "ref-p208.yml", "ref-p208-r4.yml", "ref-p208-run5.yml", "ref-p208-run6.yml", "ref-p208-run7.yml", "ref-g4body.yml", "ref-p213.yml"}
 # Jobs inside gated workflows that are deliberately not on R2026b (evidence on old releases, no CPU gate).
 UNGATED_JOBS = {("ref-nm2.yml", "old")}
 # Jobs that never run MATLAB (no gate of their own): verdict jobs judge the run from the gated draws' records, and
@@ -61,7 +61,7 @@ UNGATED_JOBS = {("ref-nm2.yml", "old")}
 VERDICT_JOBS = {("ref-g1-gated.yml", "verdict"), ("ref-g1-paired.yml", "verdict"), ("ref-g2-timing.yml", "verdict"),
                 ("trial-p208.yml", "verdict"), ("trial-p208-r4.yml", "verdict"), ("trial-p208-run5.yml", "verdict"),
                 ("trial-p208-run6.yml", "verdict"), ("trial-p208-run7.yml", "verdict"),
-                ("trial-g4body.yml", "verdict"),
+                ("trial-g4body.yml", "verdict"), ("trial-p213.yml", "verdict"),
                 ("ref-g2-firstblind.yml", "verdict"), ("ref-g2-firstblind.yml", "plan"),
                 ("ref-g3-timing.yml", "verdict"), ("ref-g3-firstblind.yml", "verdict"), ("ref-g3-firstblind.yml", "plan")}
 # Byte-identical to harness main fa2b8471 (28 Nov 2026): these back recorded runs (G1 is scored) and stay as
@@ -84,7 +84,12 @@ HISTORICAL_TOOLS = {"tools/cpu_gate.sh": "53b27ad940328c832350d8192fce3afe33e366
 SELFTEST = {"gate-selftest.yml"}
 # Trial lanes (gate/README.md, "Trial runs"): a copy of a battery's workflow on a tiny made-up kit, run before the battery's one registered run.
 # They get every gated-file check GATED gets, and they never touch a registered kit or result (WorkflowTest.test_trial_workflows_...).
-TRIAL = {"trial-p208.yml", "trial-p208-r4.yml", "trial-p208-run5.yml", "trial-p208-run6.yml", "trial-p208-run7.yml", "trial-g4body.yml"}
+TRIAL = {"trial-p208.yml", "trial-p208-r4.yml", "trial-p208-run5.yml", "trial-p208-run6.yml", "trial-p208-run7.yml", "trial-g4body.yml", "trial-p213.yml"}
+# The only MATLAB steps that may stand after gate/close, by workflow and exact step name (P2-13 battery): recorded, never scored, and uploaded
+# apart from the results that the gate covers. late_step_problems() says what they must be; every other workflow has none.
+LATE_STEPS = {name: tuple(f"{word} p213, part {part} (recorded after the gate, may fail)" for part in ("overflow", "unread", "side"))
+              for name, word in (("ref-p213.yml", "Battery"), ("trial-p213.yml", "Trial"))}
+LATE_KEEPS_OUT_OF = "results/p213-a"                             # the folder of the first upload, in the trial with -trial behind it
 RELEASE_CHECK = "addpath('gate'); graph_release_check(); rmpath('gate'); "
 
 # Fake MKL providers (the CPM harness's test fixtures, effective_mkl_v1427_v1428/test_preflight.py and
@@ -594,6 +599,136 @@ class AbiPreflightTest(ProbeTestBase):
         self.assertTrue(result.startswith("PREFLIGHT_ABI_REFUSED"), result)
 
 
+# A registered kit's generator that a trial workflow may name in one place only: as an argument of the sha256sum line that records the scripts in use
+# (the trial's own generator imports it). It is hashed there, never run.
+HASHED_ONLY = {"trial-p213.yml": "tools/gen_p213.py"}
+
+
+def without_hashed_only(name, text):
+    """the workflow's text without that one argument, if it stands in exactly one line that does nothing but hash scripts into inputs_sha256.txt"""
+    script = HASHED_ONLY.get(name)
+    lines = re.findall(r"(?m)^          sha256sum(?: [A-Za-z0-9_./]+)+ \| tee -a results/[a-z0-9-]+-trial/inputs_sha256\.txt$", text)
+    lines = [x for x in lines if script and x.count(f" {script} ") == 1]
+    return text.replace(lines[0], lines[0].replace(f" {script} ", " ")) if len(lines) == 1 else text
+
+
+def late_step_problems(name, body):
+    """What is wrong with the MATLAB steps of a job of a workflow in LATE_STEPS: exactly the named ones stand after the gate's closing and after the
+    first upload, each may fail, has a limit of its own and keeps out of the first upload's folder; every other one stands inside the gate."""
+    steps = re.split(r"(?m)^      - ", body)
+    closing = [i for i, s in enumerate(steps) if "        uses: ./gate/close\n" in s]
+    opening = [i for i, s in enumerate(steps) if "        uses: ./gate/open\n" in s]
+    upload = [i for i, s in enumerate(steps) if "uses: actions/upload-artifact@" in s]
+    if len(opening) != 1 or len(closing) != 1 or not upload:
+        return ["not one opening, one closing and an upload"]
+    problems, late = [], []
+    for i, step in enumerate(steps):
+        if "uses: matlab-actions/run-command@" not in step:
+            continue
+        title = re.match(r'(?:id: \S+\n        )?name: "?([^"\n]*)', step)
+        title = title[1] if title else step.split("\n")[0]
+        command = re.search(r"\n          command: ([^\n]+)", step)
+        if not command or not command[1].startswith(RELEASE_CHECK):
+            problems.append(f"{title}: the release check does not begin its command")
+        if title not in LATE_STEPS[name]:
+            if not opening[0] < i < closing[0]:
+                problems.append(f"{title}: not one of the late steps, but outside the gate")
+            continue
+        late.append(title)
+        if i < closing[0]:
+            problems.append(f"{title}: before the gate's closing")
+        if i < upload[0]:
+            problems.append(f"{title}: before the first upload")
+        if "\n        continue-on-error: true\n" not in step:
+            problems.append(f"{title}: not a step that may fail")
+        if not re.search(r"\n        timeout-minutes: [1-9][0-9]*\n", step):
+            problems.append(f"{title}: no time limit of its own")
+        if LATE_KEEPS_OUT_OF in step:
+            problems.append(f"{title}: writes into the folder of the first upload")
+    if sorted(late) != sorted(LATE_STEPS[name]):
+        problems.append(f"the late steps are {late}")
+    return problems
+
+
+class LateStepsTest(unittest.TestCase):
+    """The exception for the two P2-13 workflows: each demand of late_step_problems() has a changed copy that breaks it alone."""
+
+    def each(self):
+        for name in sorted(LATE_STEPS):
+            body = WorkflowTest.jobs(None, (WORKFLOWS / name).read_text())["battery"]
+            steps = re.split(r"(?m)^      - ", body)
+
+            def find(words, steps=steps):
+                got = [i for i, s in enumerate(steps) if words in s]
+                self.assertEqual(len(got), 1, f"{name}: {words}")
+                return got[0]
+            with self.subTest(name):
+                yield name, steps, find
+
+    def broken(self, name, steps, *want):
+        found = late_step_problems(name, "      - ".join(steps))
+        self.assertEqual(len(found), len(want), found)
+        for w, f in zip(want, found):
+            self.assertIn(w, f)
+
+    @staticmethod
+    def moved(steps, i, before):
+        """a copy with step i standing in front of step `before`"""
+        out = [s for k, s in enumerate(steps) if k != i]
+        out.insert(before - (i < before), steps[i])
+        return out
+
+    def test_only_these_two_workflows_have_late_steps(self):
+        self.assertEqual(set(LATE_STEPS), {"ref-p213.yml", "trial-p213.yml"})
+        self.assertEqual({len(v) for v in LATE_STEPS.values()}, {3})
+        for name, steps, _ in self.each():
+            self.assertEqual(late_step_problems(name, "      - ".join(steps)), [])
+
+    def test_a_scored_step_behind_the_close(self):
+        for name, steps, find in self.each():
+            self.broken(name, self.moved(steps, find("part big ("), find("./gate/close") + 1), "outside the gate")
+
+    def test_a_scored_step_before_the_opening(self):
+        for name, steps, find in self.each():
+            self.broken(name, self.moved(steps, find("part gh ("), find("./gate/open")), "outside the gate")
+
+    def test_a_fourth_late_step(self):
+        for name, steps, find in self.each():
+            i = find("part side (")
+            self.broken(name, steps[:i + 1] + [steps[i].replace("part side (", "part more (")] + steps[i + 1:], "outside the gate")
+            self.broken(name, steps[:i + 1] + [steps[i]] + steps[i + 1:], "the late steps are")
+
+    def test_a_late_step_missing(self):
+        for name, steps, find in self.each():
+            i = find("part unread (")
+            self.broken(name, steps[:i] + steps[i + 1:], "the late steps are")
+
+    def test_a_late_step_before_the_first_upload(self):
+        for name, steps, find in self.each():
+            self.broken(name, self.moved(steps, find("part overflow ("), find("First upload")), "before the first upload")
+
+    def test_a_late_step_before_the_close(self):
+        for name, steps, find in self.each():
+            self.broken(name, self.moved(steps, find("part overflow ("), find("./gate/close")), "before the gate's closing", "before the first upload")
+
+    def test_a_late_step_that_writes_into_the_first_folder(self):
+        for name, steps, find in self.each():
+            i = find("part side (")
+            self.broken(name, steps[:i] + [steps[i].replace("results/p213-b", "results/p213-a")] + steps[i + 1:], "the folder of the first upload")
+
+    def test_a_late_step_that_stops_the_job_or_has_no_limit(self):
+        for name, steps, find in self.each():
+            i = find("part side (")
+            self.broken(name, steps[:i] + [steps[i].replace("        continue-on-error: true\n", "")] + steps[i + 1:], "not a step that may fail")
+            self.broken(name, steps[:i] + [re.sub(r"        timeout-minutes: \d+\n", "", steps[i])] + steps[i + 1:], "no time limit")
+
+    def test_a_command_without_the_release_check(self):
+        for name, steps, find in self.each():
+            for part in ("ms", "side"):
+                i = find(f"part {part} (")
+                self.broken(name, steps[:i] + [steps[i].replace("graph_release_check(); ", "")] + steps[i + 1:], "the release check")
+
+
 class WorkflowTest(unittest.TestCase):
     USES = re.compile(r"^\s*(?:- )?uses: (\S+)\s*$", re.M)
 
@@ -644,6 +779,9 @@ class WorkflowTest(unittest.TestCase):
                 opening = body.find("        uses: ./gate/open\n")
                 closing = body.find("        uses: ./gate/close\n")
                 runs = [m.start() for m in re.finditer(r"uses: matlab-actions/run-command@", body)]
+                if name in LATE_STEPS:
+                    self.assertEqual(late_step_problems(name, body), [], f"{name}/{job}")
+                    runs = [r for r in runs if r < closing]
                 self.assertTrue(runs, f"{name}/{job}")
                 self.assertTrue(0 < opening < runs[0] <= runs[-1] < closing, f"{name}/{job} gate order")
                 self.assertIn("      - id: setup\n", body[:opening])
@@ -688,7 +826,7 @@ class WorkflowTest(unittest.TestCase):
             self.assertGreaterEqual(len(artifacts), 2, name)
             for artifact in artifacts:
                 self.assertTrue(artifact.startswith("trial-"), f"{name}: {artifact}")
-            generators = re.findall(r"tools/(gen_[A-Za-z0-9_]+)\.py", text)
+            generators = re.findall(r"tools/(gen_[A-Za-z0-9_]+)\.py", without_hashed_only(name, text))
             self.assertTrue(generators, name)
             for generator in generators:
                 self.assertRegex(generator, r"^gen_[a-z0-9_]+_trial$", name)
@@ -698,6 +836,29 @@ class WorkflowTest(unittest.TestCase):
             self.assertNotRegex(text, r"(?:cases|results)/[A-Za-z0-9_.-]*-trial", name)
             self.assertNotRegex(text, r"tools/gen_\w+_trial", name)
             self.assertNotIn("trial_check", text, name)
+
+
+class HashedOnlyTest(unittest.TestCase):
+    """The exception for the generator that trial-p213.yml hashes: named anywhere else, or run, it stays forbidden."""
+    FORBIDDEN = r"tools/gen_p213\.py"
+
+    def test_only_the_hash_line_of_this_trial(self):
+        self.assertEqual(HASHED_ONLY, {"trial-p213.yml": "tools/gen_p213.py"})
+        text = (WORKFLOWS / "trial-p213.yml").read_text()
+        self.assertEqual(text.count("tools/gen_p213.py"), 1)
+        self.assertNotRegex(without_hashed_only("trial-p213.yml", text), self.FORBIDDEN)
+        self.assertRegex(without_hashed_only("trial-g4body.yml", text), self.FORBIDDEN)
+
+    def test_every_other_use_stays_forbidden(self):
+        text = (WORKFLOWS / "trial-p213.yml").read_text()
+        run = "python3 -I -B tools/gen_p213_trial.py cases/p213-trial"
+        self.assertEqual(text.count(run), 1)
+        line = next(x for x in text.split("\n") if " tools/gen_p213.py " in x)
+        for old, new in ((run, "python3 -I -B tools/gen_p213.py cases/p213-trial"), (run, run + "\n          python3 -I -B tools/gen_p213.py x"),
+                         (line, line + "; python3 -I -B tools/gen_p213.py x"), (line, line.replace("sha256sum ", "python3 ")),
+                         (line, line.replace(" | tee -a", " && python3 tools/gen_p213.py | tee -a")), (line, line + "\n" + line)):
+            with self.subTest(new[-60:]):
+                self.assertRegex(without_hashed_only("trial-p213.yml", text.replace(old, new)), self.FORBIDDEN)
 
 
 def run_block(text, marker):

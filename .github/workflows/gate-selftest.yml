@@ -2,7 +2,7 @@ name: Gate self-test (no MATLAB)
 # Checks the gate itself on every pull request and push to main: the pins file, the vendored CPM gate files,
 # the CPU guard, the binary-pin enforcement, the MATLAB reaper (gate/matlab_reaper.py), the probe and wrapper-target verdicts on fake libraries, the CPM
 # wrapper-target suite, the shape of every workflow, the G2 input generator and the G2 firstblind tools
-# (firstblind/g2), the G3 firstblind and timing-smoke tools (firstblind/g3, firstblind/g3-timing), the G3 record rule E2 (tools/check_g3_static.py with its mutation tests), the G4 bodies' static check (tools/check_g4_static.py with its mutation tests), the fetch scripts' retry, and the MEX symbol check that battery B runs before any part (tools/mex_symcheck.py). It never installs or runs MATLAB.
+# (firstblind/g2), the G3 firstblind and timing-smoke tools (firstblind/g3, firstblind/g3-timing), the G3 record rule E2 (tools/check_g3_static.py with its mutation tests), the G4 bodies' static check (tools/check_g4_static.py with its mutation tests), the P2-13 battery's static, workflow and kit checks (tools/check_p213_static.py, tools/check_p213.py and their tests), the fetch scripts' retry, and the MEX symbol check that battery B runs before any part (tools/mex_symcheck.py). It never installs or runs MATLAB.
 on:
   pull_request:
   push:
@@ -54,6 +54,20 @@ jobs:
         run: python3 -I -B tools/test_g4fn_static.py -v
       - name: G4 part 1 kits, workflow steps and check tool (made-up records, every broken copy fails with the message that names its fault)
         run: python3 -I -B tools/test_g4body.py -v
+      - name: P2-13 driver and stand-ins static check (drivers/ref_p213.m, drivers/p213, no MATLAB, nothing executed)
+        run: python3 -I -B tools/check_p213_static.py
+      - name: P2-13 static check self-test (every broken copy fails with the message that names its fault)
+        run: python3 -I -B tools/test_p213_static.py -v
+      - name: P2-13 workflows check (ref-p213.yml and trial-p213.yml have the same steps, order and limits, nothing executed)
+        run: python3 -I -B tools/check_p213.py
+      - name: P2-13 workflows check self-test (every broken copy fails with the message that names its fault) and the hash steps on made-up folders
+        run: python3 -I -B tools/test_check_p213.py -v
+      - name: P2-13 input generator self-test
+        run: python3 -I -B tools/test_gen_p213.py -v
+      - name: P2-13 trial kit generator and trial check self-test (made-up records)
+        run: python3 -I -B tools/test_gen_p213_trial.py -v
+      - name: P2-13 kits self-test (the real and the trial kit have the form that the driver reads)
+        run: python3 -I -B tools/test_p213_kits.py -v
       - name: Fetch scripts (a failed transfer is tried 3 times, 5 s and 20 s apart, a wrong hash never, stub curl and no network)
         run: python3 -I -B tools/test_fetch_scripts.py -v
       - name: G3 firstblind and timing smoke (words, outcomes, workflow shape; the committed timing manifest is what its seed generates)
