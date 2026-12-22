@@ -29,6 +29,10 @@ MUTATIONS = [
     ("rec.notes.blas = version('-blas');", "rec.notes.blas = version('-blas'); rec.notes.dir = pwd;", 'pwd'),
     ('    catch err\n        rec.error = ', '        rec.error = ', 'err is neither'),
     ('    W = abs(W);', '    W = abs(V);', 'V is neither'),
+    ('    if isreal(v)\n', '    if true\n', 'split_complex must ask isreal(v)'),
+    ('    rec = split_complex(rec);\n', '', 'the main loop must split complex results'),
+    ("    rec.notes.which = places;\n", "    rec.notes.which = inmem('-completenames');\n", 'inmem stands in ref_g4fn'),
+    ("        W(P > value) = 0;\n", "        W(Q > value) = 0;\n", 'Q is neither'),
     ("[r{:}] = feval(c.fn, args{:});", "[r{:} = feval(c.fn, args{:});", 'an open bracket'),
 ]
 

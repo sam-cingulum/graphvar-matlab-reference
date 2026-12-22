@@ -1,0 +1,433 @@
+# P2-12, made by models/p212_make.py; do not edit by hand. One line per call shape of drivers/ref_g4fn.m (section 9). args: kind:value, or field=kind:value for a refusal, split by |; <...> stands for what the generator puts in, everything else is literal; numbers are written as decimals here.
+use	run	lane	set	item	form	op	fn	from	args	outs	seed	needs	limit	note
+compared	both	1M	RAW-S	construct	(R, none, binary)	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:none|number:0|text:binary|text:	W	-	-	-	-
+compared	both	1M	RAW-S	construct	(R, none, weighted keep)	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:none|number:0|text:weighted|text:keep	W	-	-	-	-
+compared	both	1M	RAW-S	construct	(R, none, weighted zero)	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:none|number:0|text:weighted|text:zero	W	-	-	-	-
+compared	both	1M	RAW-S	construct	(R, none, weighted absolute)	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:none|number:0|text:weighted|text:absolute	W	-	-	-	-
+compared	both	1M	RAW-S	construct	(R, mask n-7, none, binary)	construct	construct	bct	mat:<R>|mat:<keep>|text:none|number:0|text:binary|text:	W	-	-	-	-
+compared	both	1M	RAW-S	construct	(R, absolute 0, binary)	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:absolute|number:0|text:binary|text:	W	-	threshold_absolute:bct	-	-
+compared	both	1M	RAW-S	construct	(R, absolute -0.2, binary)	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:absolute|number:-0.2|text:binary|text:	W	-	threshold_absolute:bct	-	-
+compared	both	1M	RAW-A	construct	(R, proportional 0.1, binary)	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:proportional|number:0.1|text:binary|text:	W	-	threshold_proportional:bct	-	-
+compared	both	1M	NEAR	construct	(R, proportional 0.1, binary)	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:proportional|number:0.1|text:binary|text:	W	-	threshold_proportional:bct	-	-
+compared	both	1M	RAW-A	construct	(R, proportional 0.3, binary)	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:proportional|number:0.3|text:binary|text:	W	-	threshold_proportional:bct	-	-
+compared	both	1M	NEAR	construct	(R, proportional 0.3, binary)	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:proportional|number:0.3|text:binary|text:	W	-	threshold_proportional:bct	-	-
+compared	both	1M	RAW-S	construct	(R, mask n-7, none, weighted keep)	construct	construct	bct	mat:<R>|mat:<keep>|text:none|number:0|text:weighted|text:keep	W	-	-	-	-
+compared	both	1M	RAW-S	construct	(R, absolute 0, weighted keep)	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:absolute|number:0|text:weighted|text:keep	W	-	threshold_absolute:bct	-	-
+compared	both	1M	RAW-S	construct	(R, absolute -0.2, weighted keep)	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:absolute|number:-0.2|text:weighted|text:keep	W	-	threshold_absolute:bct	-	-
+compared	both	1M	RAW-A	construct	(R, proportional 0.1, weighted keep)	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:proportional|number:0.1|text:weighted|text:keep	W	-	threshold_proportional:bct	-	-
+compared	both	1M	NEAR	construct	(R, proportional 0.1, weighted keep)	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:proportional|number:0.1|text:weighted|text:keep	W	-	threshold_proportional:bct	-	-
+compared	both	1M	RAW-A	construct	(R, proportional 0.3, weighted keep)	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:proportional|number:0.3|text:weighted|text:keep	W	-	threshold_proportional:bct	-	-
+compared	both	1M	NEAR	construct	(R, proportional 0.3, weighted keep)	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:proportional|number:0.3|text:weighted|text:keep	W	-	threshold_proportional:bct	-	-
+compared	both	1M	TEXT	threshold, accepted	(texts), one cell	typed	str2double	matlab	texts:<all accepted texts of one type>	value;single;same	-	-	-	one call per threshold type
+compared	both	1M	TEXT	threshold, refused	(text, type)	threshold	g4_threshold	g4	texts:<the one text>|text:<type>	value	-	g4_threshold:g4	-	one call per refused text
+compared	both	1M	MASK-B	M78	(W)	fn	eigenvector_centrality_und	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	MASK-B	M80	(W)	fn	subgraph_centrality	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	MASK-B	M81	(W)	fn	gtom2	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	MASK-W	M79	(W)	fn	eigenvector_centrality_und	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	MASK-W	C1	(W)	fn	modularity_und	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-B	M02	('degrees_dir', handle, W)	rule	degrees_dir	bct	mat:<W>	out	-	g3_rules:rules	-	-
+compared	both	1M	KA-B	M04	(W)	fn	density_dir	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-W	M35	('degrees_dir', handle, W)	rule	degrees_dir	bct	mat:<W>	out	-	g3_rules:rules	-	-
+compared	both	1M	KA-W	M37	(W)	fn	density_dir	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-S	M35	('degrees_dir', handle, W)	rule	degrees_dir	bct	mat:<W>	out	-	g3_rules:rules	-	-
+compared	both	1M	KA-S	M37	(W)	fn	density_dir	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-W	M38	('strengths_dir', handle, W)	rule	strengths_dir	bct	mat:<W>	out	-	g3_rules:rules	-	-
+compared	both	1M	KA-S	M38	('strengths_dir', handle, W)	rule	strengths_dir	bct	mat:<W>	out	-	g3_rules:rules	-	-
+compared	both	1M	KA-B	M15	(W)	fn	clustering_coef_bd	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-B	M16	(W)	fn	clusterMean_bd	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-B	M18	(W)	fn	transitivity_bd	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-B	M20	(W)	fn	assortativity_OutIn	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-B	M21	(W)	fn	assortativity_InOut	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-B	M22	(W)	fn	assortativity_OutOut	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-B	M23	(W)	fn	assortativity_InIn	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-B	M26	(W)	fn	g4e_kcoreness_bd	arme	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-D	M26	(W)	fn	g4e_kcoreness_bd	arme	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-B	M28	(W)	fn	edge_nei_overlap_bd	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-B	M29	('matching_ind_Min', handle, W)	rule	matching_ind_Min	gv	mat:<W>	out	-	g3_rules:rules;matching_ind:bct	-	-
+compared	both	1M	KA-B	M30	('matching_ind_Mout', handle, W)	rule	matching_ind_Mout	gv	mat:<W>	out	-	g3_rules:rules;matching_ind:bct	-	-
+compared	both	1M	KA-B	M33	('rich_club_bd2', handle, W)	rule	rich_club_bd2	gv	mat:<W>	out	-	g3_rules:rules	-	-
+compared	both	1M	KA-W	M54	(W)	fn	assortativity_weiOutIn	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-W	M55	(W)	fn	assortativity_weiInOut	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-W	M56	(W)	fn	assortativity_weiOutOut	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-W	M57	(W)	fn	assortativity_weiInIn	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-W	M59	('rich_club_wd2', handle, W)	rule	rich_club_wd2	gv	mat:<W>	out	-	g3_rules:rules	-	-
+compared	both	1M	KA-S	M54	(W)	fn	assortativity_weiOutIn	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-S	M55	(W)	fn	assortativity_weiInOut	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-S	M56	(W)	fn	assortativity_weiOutOut	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-S	M57	(W)	fn	assortativity_weiInIn	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-W	M66	(W)	fn	clusterMean_wd	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-W	M68	(W)	fn	clusterMean_wd_normalized	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-W	M70	(W)	fn	clustering_coef_wd	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-W	M72	(W)	fn	clustering_coef_wd_normalized	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-W	M74	(W)	fn	transitivity_wd	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-W	M65	(W)	fn	clusterMean_wu	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-W	M67	(W)	fn	clusterMean_wu_normalized	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-W	M69	(W)	fn	clustering_coef_wu	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-W	M71	(W)	fn	clustering_coef_wu_normalized	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-W	M73	(W)	fn	transitivity_wu	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	K-FAN	M65	(W, 'M65')	fn	g4e_clust_wei	arme	mat:<W>|text:M65	out	-	-	-	-
+compared	both	1M	K-FAN	M67	(W, 'M67')	fn	g4e_clust_wei	arme	mat:<W>|text:M67	out	-	-	-	-
+compared	both	1M	K-FAN	M69	(W, 'M69')	fn	g4e_clust_wei	arme	mat:<W>|text:M69	out	-	-	-	-
+compared	both	1M	K-FAN	M71	(W, 'M71')	fn	g4e_clust_wei	arme	mat:<W>|text:M71	out	-	-	-	-
+compared	both	1M	K-FAN	M73	(W, 'M73')	fn	g4e_clust_wei	arme	mat:<W>|text:M73	out	-	-	-	-
+compared	both	1M	KA-B	M120	(W)	fn	g4e_search_info	arme	mat:<W>	out	-	g4e_floyd:arme;g4e_walk:arme	-	-
+compared	both	1M	KA-B	M05	(W)	fn	distance_bin	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-B	M06	('charpath_B', handle, W)	rule	charpath_B	gv	mat:<W>	out	-	g3_rules:rules;distance_bin:bct;charpath:bct	-	-
+compared	both	1M	KA-B	M07	('nodalpath_bin', handle, W)	rule	nodalpath_bin	gv	mat:<W>	out	-	g3_rules:rules;distance_bin:bct	-	-
+compared	both	1M	KA-B	M08	('charpath_B_ecc', handle, W)	rule	charpath_B_ecc	gv	mat:<W>	out	-	g3_rules:rules;distance_bin:bct;charpath:bct	-	-
+compared	both	1M	KA-B	M09	('charpath_B_radius', handle, W)	rule	charpath_B_radius	gv	mat:<W>	out	-	g3_rules:rules;distance_bin:bct;charpath:bct	-	-
+compared	both	1M	KA-B	M10	('charpath_B_diameter', handle, W)	rule	charpath_B_diameter	gv	mat:<W>	out	-	g3_rules:rules;distance_bin:bct;charpath:bct	-	-
+compared	both	1M	KA-B	M12	(W)	fn	efficiency_local_bin	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-B	M31	('matching_ind_Mall', handle, W)	rule	matching_ind_Mall	gv	mat:<W>	out	-	g3_rules:rules;matching_ind:bct	-	-
+compared	both	1M	KA-B	M75	(W)	fn	betweenness_bin	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-W	M43	(W)	fn	distance_wei_length	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-W	M44	('charpath_W', handle, W)	rule	charpath_W	gv	mat:<W>	out	-	g3_rules:rules;distance_wei:bct;charpath:bct	-	-
+compared	both	1M	KA-W	M45	('nodalpath_wei', handle, W)	rule	nodalpath_wei	gv	mat:<W>	out	-	g3_rules:rules;distance_wei:bct	-	-
+compared	both	1M	KA-W	M46	('charpath_W_ecc', handle, W)	rule	charpath_W_ecc	gv	mat:<W>	out	-	g3_rules:rules;distance_wei:bct;charpath:bct	-	-
+compared	both	1M	KA-W	M47	('charpath_W_radius', handle, W)	rule	charpath_W_radius	gv	mat:<W>	out	-	g3_rules:rules;distance_wei:bct;charpath:bct	-	-
+compared	both	1M	KA-W	M48	('charpath_W_diameter', handle, W)	rule	charpath_W_diameter	gv	mat:<W>	out	-	g3_rules:rules;distance_wei:bct;charpath:bct	-	-
+compared	both	1M	KA-W	M60	(W)	fn	betweenness_wei_length	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-W	M61	(W)	fn	edge_betweenness_wei_length	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	K-LONG	M05	(W)	fn	g4e_dist_bin	arme	mat:<W>	out	-	-	-	-
+compared	both	1M	K-LONG	M06	(D, 'M06')	fn	g4e_paths	arme	distances:<W>|text:M06	out	-	g4e_dist_bin:arme	-	-
+compared	both	1M	K-LONG	M07	(D, 'M07')	fn	g4e_paths	arme	distances:<W>|text:M07	out	-	g4e_dist_bin:arme	-	-
+compared	both	1M	K-LONG	M08	(D, 'M08')	fn	g4e_paths	arme	distances:<W>|text:M08	out	-	g4e_dist_bin:arme	-	-
+compared	both	1M	K-LONG	M09	(D, 'M09')	fn	g4e_paths	arme	distances:<W>|text:M09	out	-	g4e_dist_bin:arme	-	-
+compared	both	1M	K-LONG	M10	(D, 'M10')	fn	g4e_paths	arme	distances:<W>|text:M10	out	-	g4e_dist_bin:arme	-	-
+compared	both	1M	K-LONG	M11	(D, 'M11')	fn	g4e_paths	arme	distances:<W>|text:M11	out	-	g4e_dist_bin:arme	-	-
+compared	both	1M	K-LONG	M62	(D, 'M62', W)	fn	g4e_paths	arme	distances:<W>|text:M62|mat:<W>	out	-	g4e_dist_bin:arme	-	-
+compared	both	1M	K-LONG	M63	(D, 'M63', W)	fn	g4e_paths	arme	distances:<W>|text:M63|mat:<W>	out	-	g4e_dist_bin:arme	-	-
+compared	both	1M	K-LONG	M75	(W)	fn	g4e_betw_bin	arme	mat:<W>	out	-	g4e_dist_bin:arme	-	-
+compared	both	1M	K-SINK-B	M06	('charpath_B', handle, W)	rule	charpath_B	gv	mat:<W>	out	-	g3_rules:rules;distance_bin:bct;charpath:bct	-	-
+compared	both	1M	K-SINK-B	M07	('nodalpath_bin', handle, W)	rule	nodalpath_bin	gv	mat:<W>	out	-	g3_rules:rules;distance_bin:bct	-	-
+compared	both	1M	K-SINK-B	M08	('charpath_B_ecc', handle, W)	rule	charpath_B_ecc	gv	mat:<W>	out	-	g3_rules:rules;distance_bin:bct;charpath:bct	-	-
+compared	both	1M	K-SINK-B	M09	('charpath_B_radius', handle, W)	rule	charpath_B_radius	gv	mat:<W>	out	-	g3_rules:rules;distance_bin:bct;charpath:bct	-	-
+compared	both	1M	K-SINK-B	M10	('charpath_B_diameter', handle, W)	rule	charpath_B_diameter	gv	mat:<W>	out	-	g3_rules:rules;distance_bin:bct;charpath:bct	-	-
+compared	both	1M	K-SINK-W	M44	('charpath_W', handle, W)	rule	charpath_W	gv	mat:<W>	out	-	g3_rules:rules;distance_wei:bct;charpath:bct	-	-
+compared	both	1M	K-SINK-W	M45	('nodalpath_wei', handle, W)	rule	nodalpath_wei	gv	mat:<W>	out	-	g3_rules:rules;distance_wei:bct	-	-
+compared	both	1M	K-SINK-W	M46	('charpath_W_ecc', handle, W)	rule	charpath_W_ecc	gv	mat:<W>	out	-	g3_rules:rules;distance_wei:bct;charpath:bct	-	-
+compared	both	1M	K-SINK-W	M47	('charpath_W_radius', handle, W)	rule	charpath_W_radius	gv	mat:<W>	out	-	g3_rules:rules;distance_wei:bct;charpath:bct	-	-
+compared	both	1M	K-SINK-W	M48	('charpath_W_diameter', handle, W)	rule	charpath_W_diameter	gv	mat:<W>	out	-	g3_rules:rules;distance_wei:bct;charpath:bct	-	-
+compared	both	1M	K-ABSORB	M60	(W)	fn	g4e_betw_wei	arme	mat:<W>	BC	-	-	-	-
+compared	both	1M	K-ABSORB	M61	(W)	fn	g4e_betw_wei	arme	mat:<W>	BC;EBC	-	-	-	-
+compared	both	1M	K-EMPTY	M67	(W, 'M67')	fn	g4e_clust_wei	arme	mat:<W>|text:M67	out	-	-	-	-
+compared	both	1M	K-EMPTY	M68	(W, 'M68')	fn	g4e_clust_wei	arme	mat:<W>|text:M68	out	-	clustering_coef_wd:bct	-	-
+compared	both	1M	K-EMPTY	M71	(W, 'M71')	fn	g4e_clust_wei	arme	mat:<W>|text:M71	out	-	-	-	-
+compared	both	1M	K-EMPTY	M72	(W, 'M72')	fn	g4e_clust_wei	arme	mat:<W>|text:M72	out	-	clustering_coef_wd:bct	-	-
+compared	both	1M	KZ-B	M01	(W)	fn	degrees_und	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-B	M02	('degrees_dir', handle, W)	rule	degrees_dir	bct	mat:<W>	out	-	g3_rules:rules	-	-
+compared	both	1M	KZ-B	M03	(W)	fn	density_und	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-B	M04	(W)	fn	density_dir	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-B	M05	(W)	fn	distance_bin	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-B	M06	('charpath_B', handle, W)	rule	charpath_B	gv	mat:<W>	out	-	g3_rules:rules;distance_bin:bct;charpath:bct	-	-
+compared	both	1M	KZ-B	M07	('nodalpath_bin', handle, W)	rule	nodalpath_bin	gv	mat:<W>	out	-	g3_rules:rules;distance_bin:bct	-	-
+compared	both	1M	KZ-B	M08	('charpath_B_ecc', handle, W)	rule	charpath_B_ecc	gv	mat:<W>	out	-	g3_rules:rules;distance_bin:bct;charpath:bct	-	-
+compared	both	1M	KZ-B	M09	('charpath_B_radius', handle, W)	rule	charpath_B_radius	gv	mat:<W>	out	-	g3_rules:rules;distance_bin:bct;charpath:bct	-	-
+compared	both	1M	KZ-B	M10	('charpath_B_diameter', handle, W)	rule	charpath_B_diameter	gv	mat:<W>	out	-	g3_rules:rules;distance_bin:bct;charpath:bct	-	-
+compared	both	1M	KZ-B	M11	(W)	fn	efficiency_bin	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-B	M12	(W)	fn	efficiency_local_bin	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-B	M13	(W)	fn	clustering_coef_bu	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-B	M14	(W)	fn	clusterMean_bu	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-B	M15	(W)	fn	clustering_coef_bd	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-B	M16	(W)	fn	clusterMean_bd	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-B	M17	(W)	fn	transitivity_bu	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-B	M18	(W)	fn	transitivity_bd	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-B	M19	(W)	fn	assortativity_bin2	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-B	M20	(W)	fn	assortativity_OutIn	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-B	M21	(W)	fn	assortativity_InOut	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-B	M22	(W)	fn	assortativity_OutOut	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-B	M23	(W)	fn	assortativity_InIn	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-B	M24	('get_components', handle, W)	rule	get_components	bct	mat:<W>	out	-	g3_rules:rules	-	-
+compared	both	1M	KZ-B	M25	(W)	fn	kcoreness_centrality_bu	bct	mat:<W>	out	-	kcore_bu:bct	-	-
+compared	both	1M	KZ-B	M26	(W)	fn	kcoreness_centrality_bd	bct	mat:<W>	out	-	kcore_bd:bct	-	-
+compared	both	1M	KZ-B	M27	(W)	fn	edge_nei_overlap_bu	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-B	M28	(W)	fn	edge_nei_overlap_bd	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-B	M29	('matching_ind_Min', handle, W)	rule	matching_ind_Min	gv	mat:<W>	out	-	g3_rules:rules;matching_ind:bct	-	-
+compared	both	1M	KZ-B	M30	('matching_ind_Mout', handle, W)	rule	matching_ind_Mout	gv	mat:<W>	out	-	g3_rules:rules;matching_ind:bct	-	-
+compared	both	1M	KZ-B	M31	('matching_ind_Mall', handle, W)	rule	matching_ind_Mall	gv	mat:<W>	out	-	g3_rules:rules;matching_ind:bct	-	-
+compared	both	1M	KZ-B	M32	('rich_club_bu2', handle, W)	rule	rich_club_bu2	gv	mat:<W>	out	-	g3_rules:rules	-	-
+compared	both	1M	KZ-B	M33	('rich_club_bd2', handle, W)	rule	rich_club_bd2	gv	mat:<W>	out	-	g3_rules:rules	-	-
+compared	both	1M	KZ-B	M62	('cost_efficiency_relative_bin', handle, W)	rule	cost_efficiency_relative_bin	gv	mat:<W>	out	-	g3_rules:rules;efficiency_bin:bct;density_und:bct	-	-
+compared	both	1M	KZ-B	M63	(W)	fn	cost_efficiency_absolute_bin	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-B	M64	(W)	fn	edge_betweenness_bin	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-B	M75	(W)	fn	betweenness_bin	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-W	M43	(W)	fn	distance_wei_length	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-W	M44	('charpath_W', handle, W)	rule	charpath_W	gv	mat:<W>	out	-	g3_rules:rules;distance_wei:bct;charpath:bct	-	-
+compared	both	1M	KZ-W	M45	('nodalpath_wei', handle, W)	rule	nodalpath_wei	gv	mat:<W>	out	-	g3_rules:rules;distance_wei:bct	-	-
+compared	both	1M	KZ-W	M46	('charpath_W_ecc', handle, W)	rule	charpath_W_ecc	gv	mat:<W>	out	-	g3_rules:rules;distance_wei:bct;charpath:bct	-	-
+compared	both	1M	KZ-W	M47	('charpath_W_radius', handle, W)	rule	charpath_W_radius	gv	mat:<W>	out	-	g3_rules:rules;distance_wei:bct;charpath:bct	-	-
+compared	both	1M	KZ-W	M48	('charpath_W_diameter', handle, W)	rule	charpath_W_diameter	gv	mat:<W>	out	-	g3_rules:rules;distance_wei:bct;charpath:bct	-	-
+compared	both	1M	KZ-W	M49	(W)	fn	efficiency_wei	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-W	M50	(W)	fn	efficiency_local_wei	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-W	M51	('cost_efficiency_relative_wei', handle, W)	rule	cost_efficiency_relative_wei	gv	mat:<W>	out	-	g3_rules:rules;efficiency_wei:bct;density_und:bct	-	-
+compared	both	1M	KZ-W	M52	(W)	fn	cost_efficiency_absolute_wei	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-W	M58	('rich_club_wu2', handle, W)	rule	rich_club_wu2	gv	mat:<W>	out	-	g3_rules:rules	-	-
+compared	both	1M	KZ-W	M59	('rich_club_wd2', handle, W)	rule	rich_club_wd2	gv	mat:<W>	out	-	g3_rules:rules	-	-
+compared	both	1M	KZ-W	M60	(W)	fn	betweenness_wei_length	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-W	M61	(W)	fn	edge_betweenness_wei_length	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-W	M65	(W)	fn	clusterMean_wu	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-W	M66	(W)	fn	clusterMean_wd	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-W	M67	(W)	fn	clusterMean_wu_normalized	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-W	M68	(W)	fn	clusterMean_wd_normalized	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-W	M69	(W)	fn	clustering_coef_wu	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-W	M70	(W)	fn	clustering_coef_wd	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-W	M71	(W)	fn	clustering_coef_wu_normalized	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-W	M72	(W)	fn	clustering_coef_wd_normalized	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-W	M73	(W)	fn	transitivity_wu	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-W	M74	(W)	fn	transitivity_wd	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-S	M34	(W)	fn	degrees_und	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-S	M35	('degrees_dir', handle, W)	rule	degrees_dir	bct	mat:<W>	out	-	g3_rules:rules	-	-
+compared	both	1M	KZ-S	M36	(W)	fn	density_und	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-S	M37	(W)	fn	density_dir	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-S	M38	('strengths_dir', handle, W)	rule	strengths_dir	bct	mat:<W>	out	-	g3_rules:rules	-	-
+compared	both	1M	KZ-S	M39	(W)	fn	strengths_und_sign_Spos	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-S	M40	(W)	fn	strengths_und_sign_Sneg	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-S	M41	(W)	fn	strengths_und_sign_vpos	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-S	M42	(W)	fn	strengths_und_sign_vneg	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-S	M53	(W)	fn	assortativity_wei2	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-S	M54	(W)	fn	assortativity_weiOutIn	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-S	M55	(W)	fn	assortativity_weiInOut	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-S	M56	(W)	fn	assortativity_weiOutOut	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-S	M57	(W)	fn	assortativity_weiInIn	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	KZ-B	M76	(W)	fn	path_transitivity2	gv	mat:<W>	out	-	distance_wei_floyd:bct;retrieve_shortest_path:bct	-	-
+compared	both	1M	KZA-B	M76	(W)	fn	path_transitivity2	gv	mat:<W>	out	-	distance_wei_floyd:bct;retrieve_shortest_path:bct	-	-
+compared	both	1M	KZC-B	M76	(W)	fn	path_transitivity2	gv	mat:<W>	out	-	distance_wei_floyd:bct;retrieve_shortest_path:bct	-	-
+compared	both	1M	KZ-B	M120	(W)	fn	search_information_adapted	gv	mat:<W>	out	-	distance_wei_floyd:bct;retrieve_shortest_path:bct	-	-
+compared	both	1M	KZA-B	M120	(W)	fn	search_information_adapted	gv	mat:<W>	out	-	distance_wei_floyd:bct;retrieve_shortest_path:bct	-	-
+compared	both	1M	KZC-B	M120	(W)	fn	search_information_adapted	gv	mat:<W>	out	-	distance_wei_floyd:bct;retrieve_shortest_path:bct	-	-
+compared	both	1M	KZ-W	M77	(W)	fn	path_transitivity2	gv	mat:<W>	out	-	distance_wei_floyd:bct;retrieve_shortest_path:bct	-	-
+compared	both	1M	KZA-W	M77	(W)	fn	path_transitivity2	gv	mat:<W>	out	-	distance_wei_floyd:bct;retrieve_shortest_path:bct	-	-
+compared	both	1M	KZC-W	M77	(W)	fn	path_transitivity2	gv	mat:<W>	out	-	distance_wei_floyd:bct;retrieve_shortest_path:bct	-	-
+compared	both	1M	K-WALK	M77	(W)	fn	g4e_path_trans	arme	mat:<W>	out	-	g4e_floyd:arme;g4e_walk:arme	-	-
+compared	both	1M	STD-B	M76	(W)	fn	path_transitivity2	gv	mat:<W>	out	-	distance_wei_floyd:bct;retrieve_shortest_path:bct	-	-
+compared	both	1M	STD-W	M77	(W)	fn	path_transitivity2	gv	mat:<W>	out	-	distance_wei_floyd:bct;retrieve_shortest_path:bct	-	-
+compared	both	1M	KA-NAN	M120	(W)	fn	g4e_search_info	arme	mat:<W>	out	-	g4e_floyd:arme;g4e_walk:arme	-	-
+compared	both	1M	K-TIE-B	M78	(W)	fn	eigenvector_centrality_und	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	K-TIE-W	M79	(W)	fn	eigenvector_centrality_und	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	K-TIE-0	M78	(W)	fn	eigenvector_centrality_und	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	K-TIE-0	M79	(W)	fn	eigenvector_centrality_und	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	K-BIG-B	M78	(W)	fn	g4e_eigcent	arme	mat:<W>	out	-	-	-	-
+compared	both	1M	K-BIG-W	M79	(W)	fn	g4e_eigcent	arme	mat:<W>	out	-	-	-	-
+compared	both	1M	K-BIG-B	M80	(W)	fn	subgraph_centrality	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	KA-B	modularity_dir	(W)	fn	modularity_dir	bct	mat:<W>	Ci;Q	-	-	-	-
+compared	both	1M	KA-W	modularity_dir	(W)	fn	modularity_dir	bct	mat:<W>	Ci;Q	-	-	-	-
+compared	both	1M	PART	agreement	(ci), n x 100 matrix	fn	agreement	bct	mat:<ci>	D	-	dummyvar:matlab	-	-
+compared	both	1M	PART	agreement	(ci), 100 x 1 cell	fn	agreement	bct	columns:<ci>	D	-	dummyvar:matlab	-	-
+compared	both	1M	CONS	consensus_und	(d, 0, 70)	fn	consensus_und	bct	mat:<d>|number:0|number:70	ciu	yes	community_louvain:bct;agreement:bct;dummyvar:matlab	-	-
+compared	both	1M	CONS	consensus_und	(d, 0.3, 70)	fn	consensus_und	bct	mat:<d>|number:0.3|number:70	ciu	yes	community_louvain:bct;agreement:bct;dummyvar:matlab	-	-
+compared	both	1M	PART	partition_distance	(cx, cy)	fn	partition_distance	bct	mat:<cx>|mat:<cy>	VIn;MIn	-	-	-	-
+compared	both	1M	STD-W	strengths_und	(W)	fn	strengths_und	bct	mat:<W>	str	-	-	-	-
+compared	both	1M	KA-B	kcore_bd	(W, k = 2)	fn	kcore_bd	bct	mat:<W>|number:2	K;kn;peelorder;peellevel	-	-	-	-
+compared	both	1M	KA-B	kcore_bd	(W, k = median)	fn	kcore_bd	bct	mat:<W>|number:<median>	K;kn;peelorder;peellevel	-	-	-	-
+compared	both	1M	KA-B	kcore_bd	(W, k = max + 1)	fn	kcore_bd	bct	mat:<W>|number:<max + 1>	K;kn;peelorder;peellevel	-	-	-	-
+compared	both	1M	STD-B	kcore_bu	(W, k = 2)	fn	kcore_bu	bct	mat:<W>|number:2	K;kn;peelorder;peellevel	-	-	-	-
+compared	both	1M	STD-B	kcore_bu	(W, k = median)	fn	kcore_bu	bct	mat:<W>|number:<median>	K;kn;peelorder;peellevel	-	-	-	-
+compared	both	1M	STD-B	kcore_bu	(W, k = max + 1)	fn	kcore_bu	bct	mat:<W>|number:<max + 1>	K;kn;peelorder;peellevel	-	-	-	-
+compared	both	1M	PART-BAD	agreement	(ci), matrix, one label 0	fn	agreement	bct	mat:<ci>	D	-	dummyvar:matlab	-	the call raises the error
+compared	both	1M	PART-BAD	agreement	(ci), matrix, one label 1.5	fn	agreement	bct	mat:<ci>	D	-	dummyvar:matlab	-	the call raises the error
+compared	both	1M	PART-BAD	agreement	(ci), matrix, one label -1	fn	agreement	bct	mat:<ci>	D	-	dummyvar:matlab	-	the call raises the error
+compared	both	1M	PART-BAD	agreement	(ci), matrix, one label -Inf	fn	agreement	bct	mat:<ci>	D	-	dummyvar:matlab	-	the call raises the error
+compared	both	1M	PART-BAD	agreement	(ci), matrix, one label Inf	fn	agreement	bct	mat:<ci>	D	-	dummyvar:matlab	-	the call raises the error
+compared	both	1M	PART-BAD	partition_distance	(cx, cy), one label 0	fn	partition_distance	bct	mat:<cx>|mat:<cy>	VIn;MIn	-	-	-	the call raises the error
+compared	both	1M	PART-BAD	partition_distance	(cx, cy), one label 1.5	fn	partition_distance	bct	mat:<cx>|mat:<cy>	VIn;MIn	-	-	-	the call raises the error
+compared	both	1M	PART-BAD	partition_distance	(cx, cy), one label -1	fn	partition_distance	bct	mat:<cx>|mat:<cy>	VIn;MIn	-	-	-	the call raises the error
+compared	both	1M	PART-BAD	partition_distance	(cx, cy), one label NaN	fn	partition_distance	bct	mat:<cx>|mat:<cy>	VIn;MIn	-	-	-	the call raises the error
+compared	both	1M	PART-BAD	partition_distance	(cx, cy), one label Inf	fn	partition_distance	bct	mat:<cx>|mat:<cy>	VIn;MIn	-	-	-	the call raises the error
+compared	both	1M	PART-BAD	partition_distance	(cx, cy), one label -Inf	fn	partition_distance	bct	mat:<cx>|mat:<cy>	VIn;MIn	-	-	-	the call raises the error
+compared	both	1R	KA-B	randmio_dir	(W, ITER)	fn	randmio_dir	bct	mat:<W>|number:<ITER>	R;eff	yes	-	-	-
+compared	both	1R	KA-W	randmio_dir	(W, ITER)	fn	randmio_dir	bct	mat:<W>|number:<ITER>	R;eff	yes	-	-	-
+compared	both	1R	KA-B	randmio_dir_connected	(W, ITER)	fn	randmio_dir_connected	bct	mat:<W>|number:<ITER>	R;eff	yes	-	-	-
+compared	both	1R	KA-W	randmio_dir_connected	(W, ITER)	fn	randmio_dir_connected	bct	mat:<W>|number:<ITER>	R;eff	yes	-	-	-
+compared	both	1R	KA-S	randmio_dir_signed	(W, ITER)	fn	randmio_dir_signed	bct	mat:<W>|number:<ITER>	R;eff	yes	-	-	-
+compared	both	1R	KA-S	null_model_dir_sign	(W, swaps)	fn	null_model_dir_sign	bct	mat:<W>|number:<swaps>	W0;R	yes	-	-	-
+compared	both	1R	STD-S	c_null_model_und_sign	(W, swaps, 1)	fn	null_model_und_sign	bct	mat:<W>|number:<swaps>|number:1	W0;R	yes	-	-	-
+compared	both	1R	STD-S	null_model_und_sign	(W, swaps)	fn	null_model_und_sign	bct	mat:<W>|number:<swaps>	W0;R	yes	-	-	-
+compared	both	1R	STD-W	randmio_und	(W, ITER)	fn	randmio_und	bct	mat:<W>|number:<ITER>	R;eff	yes	-	-	-
+compared	both	1R	STD-W	randmio_und_connected	(W, ITER)	fn	randmio_und_connected	bct	mat:<W>|number:<ITER>	R;eff	yes	-	-	-
+compared	both	1R	STD-S	randmio_und_signed	(W, ITER)	fn	randmio_und_signed	bct	mat:<W>|number:<ITER>	R;eff	yes	-	-	-
+compared	both	1R	STD-B	randomizer_bin_und	(W, alpha)	fn	randomizer_bin_und	bct	mat:<W>|number:<alpha>	R	yes	-	-	-
+compared	both	1R	K-FULL	randomizer_bin_und	(W, alpha)	fn	randomizer_bin_und	bct	mat:<W>|number:<alpha>	R	yes	-	-	-
+compared	both	1R	K-RANK	null_model_und_sign	(W, swaps)	fn	null_model_und_sign	bct	mat:<W>|number:<swaps>	W0;R	yes	-	-	the call raises the error
+compared	both	1R	K-RANK	randmio_und_signed	(W, ITER)	fn	randmio_und_signed	bct	mat:<W>|number:<ITER>	R;eff	yes	-	-	-
+compared	both	1R	STD-B	SWP-B	(W)	fn	small_world_propensity_bin	gv	mat:<W>	SWP	yes	small_world_propensity:gv;distance_wei:bct	-	-
+compared	both	1R	STD-W	SWP-W	(W)	fn	small_world_propensity	gv	mat:<W>	SWP	yes	distance_wei:bct	-	-
+compared	both	1M	PRIM-INT	A^3	A^3	prim	cube	matlab	mat:<A>	P	-	-	-	-
+compared	both	1M	PRIM-POS	A^3	A^3	prim	cube	matlab	mat:<A>	P	-	-	-	-
+compared	both	1M	PRIM-SGN	A^3	A^3	prim	cube	matlab	mat:<A>	P	-	-	-	-
+compared	both	1M	PRIM-Z	A^3	A^3	prim	cube	matlab	mat:<A>	P	-	-	-	-
+compared	both	1M	K-SUM-B	M11	(W)	fn	efficiency_bin	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	K-SUM-W	M44	('charpath_W', handle, W)	rule	charpath_W	gv	mat:<W>	out	-	g3_rules:rules;distance_wei:bct;charpath:bct	-	-
+compared	both	1M	K-SUM-W	M49	(W)	fn	efficiency_wei	bct	mat:<W>	out	-	-	-	-
+compared	both	1M	K-SUM-W	M51	('cost_efficiency_relative_wei', handle, W)	rule	cost_efficiency_relative_wei	gv	mat:<W>	out	-	g3_rules:rules;efficiency_wei:bct;density_und:bct	-	-
+compared	both	1M	K-SUM-W	M52	(W)	fn	cost_efficiency_absolute_wei	gv	mat:<W>	out	-	-	-	-
+compared	both	1M	PRIM-SGN	MM5	X.'*X	prim	gram	matlab	mat:<X>	G	-	-	-	-
+compared	both	1M	PRIM-SGN	MM6	a.'*b	prim	tmul	matlab	mat:<a, n x 1>|mat:<b, n x 1>	C	-	-	-	-
+compared	both	1M	PRIM-SGN	MM7	A.'*B	prim	tmul	matlab	mat:<A>|mat:<B>	C	-	-	-	-
+compared	both	1M	PRIM-SGN	MM7	A.'*b	prim	tmul	matlab	mat:<A>|mat:<b, n x 1>	C	-	-	-	-
+compared	both	1M	EIG	eig	[V, D] = eig(A)	prim	eig	matlab	mat:<A>	V;D	-	-	-	-
+compared	both	1M	EIG-HUGE	eig	[V, D] = eig(A)	prim	eig	matlab	mat:<A>	V;D	-	-	-	-
+compared	both	1M	EIG-NAN	eig	[V, D] = eig(A)	prim	eig	matlab	mat:<A>	V;D	-	-	-	-
+refusal	both	1M	R1	construct	refused, and once more on the neighbour: passed = 1	refuse	construct	g4	R=mat:<R>|id=text:<subject id>|type=text:<type>|P=mat:<P>|keep=mat:<keep>	passed	-	g4_refuse:g4	-	0 x 0 where P is missing or not asked for; one flag per region in keep, also when all stay
+neighbour	both	1M	R1	construct	type none	construct	construct	bct	mat:<R>|mat:<keep>|text:none|number:0|text:<mode>|text:<rule>	W	-	-	-	mat:<0 x 0> as keep when every region stays
+neighbour	both	1M	R1	construct	type absolute	construct	construct	bct	mat:<R>|mat:<keep>|text:absolute|number:<value>|text:<mode>|text:<rule>	W	-	threshold_absolute:bct	-	mat:<0 x 0> as keep when every region stays
+neighbour	both	1M	R1	construct	type proportional	construct	construct	bct	mat:<R>|mat:<keep>|text:proportional|number:<value>|text:<mode>|text:<rule>	W	-	threshold_proportional:bct	-	mat:<0 x 0> as keep when every region stays
+neighbour	both	1M	R1	construct	type significance	construct	construct	bct	mat:<R>|mat:<keep>|text:significance|number:<value>|text:<mode>|text:<rule>|mat:<P>	W	-	-	-	mat:<0 x 0> as keep when every region stays
+refusal	both	1M	R2	construct	refused, and once more on the neighbour: passed = 1	refuse	construct	g4	R=mat:<R>|id=text:<subject id>|type=text:<type>|P=mat:<P>|keep=mat:<keep>	passed	-	g4_refuse:g4	-	0 x 0 where P is missing or not asked for; one flag per region in keep, also when all stay
+neighbour	both	1M	R2	construct	type none	construct	construct	bct	mat:<R>|mat:<keep>|text:none|number:0|text:<mode>|text:<rule>	W	-	-	-	mat:<0 x 0> as keep when every region stays
+neighbour	both	1M	R2	construct	type absolute	construct	construct	bct	mat:<R>|mat:<keep>|text:absolute|number:<value>|text:<mode>|text:<rule>	W	-	threshold_absolute:bct	-	mat:<0 x 0> as keep when every region stays
+neighbour	both	1M	R2	construct	type proportional	construct	construct	bct	mat:<R>|mat:<keep>|text:proportional|number:<value>|text:<mode>|text:<rule>	W	-	threshold_proportional:bct	-	mat:<0 x 0> as keep when every region stays
+neighbour	both	1M	R2	construct	type significance	construct	construct	bct	mat:<R>|mat:<keep>|text:significance|number:<value>|text:<mode>|text:<rule>|mat:<P>	W	-	-	-	mat:<0 x 0> as keep when every region stays
+refusal	both	1M	R4	construct	refused, and once more on the neighbour: passed = 1	refuse	construct	g4	R=mat:<R>|id=text:<subject id>|type=text:<type>|P=mat:<P>|keep=mat:<keep>	passed	-	g4_refuse:g4	-	0 x 0 where P is missing or not asked for; one flag per region in keep, also when all stay
+neighbour	both	1M	R4	construct	type none	construct	construct	bct	mat:<R>|mat:<keep>|text:none|number:0|text:<mode>|text:<rule>	W	-	-	-	mat:<0 x 0> as keep when every region stays
+neighbour	both	1M	R4	construct	type absolute	construct	construct	bct	mat:<R>|mat:<keep>|text:absolute|number:<value>|text:<mode>|text:<rule>	W	-	threshold_absolute:bct	-	mat:<0 x 0> as keep when every region stays
+neighbour	both	1M	R4	construct	type proportional	construct	construct	bct	mat:<R>|mat:<keep>|text:proportional|number:<value>|text:<mode>|text:<rule>	W	-	threshold_proportional:bct	-	mat:<0 x 0> as keep when every region stays
+neighbour	both	1M	R4	construct	type significance	construct	construct	bct	mat:<R>|mat:<keep>|text:significance|number:<value>|text:<mode>|text:<rule>|mat:<P>	W	-	-	-	mat:<0 x 0> as keep when every region stays
+refusal	both	1M	R5	construct	refused, and once more on the neighbour: passed = 1	refuse	construct	g4	R=mat:<R>|id=text:<subject id>|type=text:<type>|P=mat:<P>|keep=mat:<keep>	passed	-	g4_refuse:g4	-	0 x 0 where P is missing or not asked for; one flag per region in keep, also when all stay
+neighbour	both	1M	R5	construct	type none	construct	construct	bct	mat:<R>|mat:<keep>|text:none|number:0|text:<mode>|text:<rule>	W	-	-	-	mat:<0 x 0> as keep when every region stays
+neighbour	both	1M	R5	construct	type absolute	construct	construct	bct	mat:<R>|mat:<keep>|text:absolute|number:<value>|text:<mode>|text:<rule>	W	-	threshold_absolute:bct	-	mat:<0 x 0> as keep when every region stays
+neighbour	both	1M	R5	construct	type proportional	construct	construct	bct	mat:<R>|mat:<keep>|text:proportional|number:<value>|text:<mode>|text:<rule>	W	-	threshold_proportional:bct	-	mat:<0 x 0> as keep when every region stays
+neighbour	both	1M	R5	construct	type significance	construct	construct	bct	mat:<R>|mat:<keep>|text:significance|number:<value>|text:<mode>|text:<rule>|mat:<P>	W	-	-	-	mat:<0 x 0> as keep when every region stays
+refusal	both	1M	R3	construct	refused, and once more on the neighbour: passed = 1	refuse	construct	g4	R=mat:<R>|id=text:<subject id>|type=text:<type>|P=mat:<P>|keep=mat:<keep>	passed	-	g4_refuse:g4	-	P as the case has it, for type absolute too (R3-a3: P with one NaN); 0 x 0 only where P is missing; one flag per region in keep, also when all stay
+neighbour	both	1M	R3	construct	type significance	construct	construct	bct	mat:<R>|mat:<keep>|text:significance|number:<value>|text:<mode>|text:<rule>|mat:<P>	W	-	-	-	mat:<0 x 0> as keep when every region stays
+neighbour	both	1M	R3	construct	type absolute	construct	construct	bct	mat:<R>|mat:<keep>|text:absolute|number:<value>|text:<mode>|text:<rule>	W	-	threshold_absolute:bct	-	mat:<0 x 0> as keep when every region stays
+refusal	both	1M	R6	construct	refused	threshold	g4_threshold	g4	texts:<the one text>|text:<type>	value	-	g4_threshold:g4	-	-
+neighbour	both	1M	R6	construct	the text as a number	typed	str2double	matlab	texts:<accepted texts of one type>	value;single;same	-	-	-	line 10 holds these texts already
+neighbour	both	1M	R6	construct	type absolute	construct	construct	bct	mat:<R>|mat:<keep>|text:absolute|number:<value>|text:<mode>|text:<rule>	W	-	threshold_absolute:bct	-	value is the word of the accepted text; mat:<0 x 0> as keep when every region stays
+neighbour	both	1M	R6	construct	type proportional	construct	construct	bct	mat:<R>|mat:<keep>|text:proportional|number:<value>|text:<mode>|text:<rule>	W	-	threshold_proportional:bct	-	value is the word of the accepted text; mat:<0 x 0> as keep when every region stays
+neighbour	both	1M	R6	construct	type significance	construct	construct	bct	mat:<R>|mat:<keep>|text:significance|number:<value>|text:<mode>|text:<rule>|mat:<P>	W	-	-	-	value is the word of the accepted text; mat:<0 x 0> as keep when every region stays
+refusal	both	1M	R7	construct	refused	threshold	g4_threshold	g4	texts:<the one text>|text:proportional	value	-	g4_threshold:g4	-	-
+neighbour	both	1M	R7	construct	the text as a number	typed	str2double	matlab	texts:<accepted texts of one type>	value;single;same	-	-	-	line 10 holds these texts already
+neighbour	both	1M	R7	construct	type proportional	construct	construct	bct	mat:<R>|mat:<keep>|text:proportional|number:<value>|text:<mode>|text:<rule>	W	-	threshold_proportional:bct	-	value is the word of the accepted text; mat:<0 x 0> as keep when every region stays
+refusal	both	1M	R8	construct	refused	threshold	g4_threshold	g4	texts:<the one text>|text:absolute	value	-	g4_threshold:g4	-	-
+neighbour	both	1M	R8	construct	the text as a number	typed	str2double	matlab	texts:<accepted texts of one type>	value;single;same	-	-	-	line 10 holds these texts already
+neighbour	both	1M	R8	construct	type absolute	construct	construct	bct	mat:<R>|mat:<keep>|text:absolute|number:<value>|text:<mode>|text:<rule>	W	-	threshold_absolute:bct	-	value is the word of the accepted text; mat:<0 x 0> as keep when every region stays
+refusal	both	1M	R9	construct	refused	threshold	g4_threshold	g4	texts:<the one text>|text:significance	value	-	g4_threshold:g4	-	-
+neighbour	both	1M	R9	construct	the text as a number	typed	str2double	matlab	texts:<accepted texts of one type>	value;single;same	-	-	-	line 10 holds these texts already
+neighbour	both	1M	R9	construct	type significance	construct	construct	bct	mat:<R>|mat:<keep>|text:significance|number:<value>|text:<mode>|text:<rule>|mat:<P>	W	-	-	-	value is the word of the accepted text; mat:<0 x 0> as keep when every region stays
+refusal	both	1M	R10	construct	refused	threshold	g4_threshold	g4	texts:<the one text>|text:none	value	-	g4_threshold:g4	-	-
+neighbour	both	1M	R10	construct	type none, no value	threshold	g4_threshold	g4	texts:<empty list>|text:none	value	-	g4_threshold:g4	-	value is 1 x 0
+neighbour	both	1M	R10	construct	type none	construct	construct	bct	mat:<R>|mat:<keep>|text:none|number:0|text:<mode>|text:<rule>	W	-	-	-	mat:<0 x 0> as keep when every region stays
+refusal	both	1M	R11	M77	refused, and once more on the neighbour: passed = 1	refuse	paths	g4	W=mat:<W>|label=text:<menu label>	passed	-	g4_refuse:g4	-	M76 is on the binary list, M77 on the weighted one
+neighbour	both	1M	R11	M77	the accepted matrix	fn	path_transitivity2	gv	mat:<W>	out	-	distance_wei_floyd:bct;retrieve_shortest_path:bct	-	-
+refusal	both	1M	R12	M77	refused, and once more on the neighbour: passed = 1	refuse	paths	g4	W=mat:<W>|label=text:<menu label>	passed	-	g4_refuse:g4	-	M76 is on the binary list, M77 on the weighted one
+neighbour	both	1M	R12	M77	the accepted matrix	fn	path_transitivity2	gv	mat:<W>	out	-	distance_wei_floyd:bct;retrieve_shortest_path:bct	-	-
+refusal	both	1M	R13	M76;M77	refused, and once more on the neighbour: passed = 1	refuse	paths	g4	W=mat:<W>|label=text:<menu label>	passed	-	g4_refuse:g4	-	M76 is on the binary list, M77 on the weighted one
+neighbour	both	1M	R13	M76;M77	the accepted matrix	fn	path_transitivity2	gv	mat:<W>	out	-	distance_wei_floyd:bct;retrieve_shortest_path:bct	-	-
+refusal	both	1M	R14	M78;M79;M80	refused, and once more on the neighbour: passed = 1	refuse	spectral	g4	W=mat:<W>|label=text:<menu label>|measure=text:<measure>	passed	-	g4_refuse:g4	-	measure: eigenvector centrality or subgraph centrality
+neighbour	both	1M	R14	M78;M79	the accepted matrix	fn	eigenvector_centrality_und	bct	mat:<W>	out	-	-	-	-
+neighbour	both	1M	R14	M80	the accepted matrix	fn	subgraph_centrality	bct	mat:<W>	out	-	-	-	-
+refusal	both	1M	R15	M78;M79;M80	refused, and once more on the neighbour: passed = 1	refuse	spectral	g4	W=mat:<W>|label=text:<menu label>|measure=text:<measure>	passed	-	g4_refuse:g4	-	measure as R14; the neighbours are line 47
+neighbour	both	1M	R15	M78;M79	n = 1,000	fn	g4e_eigcent	arme	mat:<W>	out	-	-	-	-
+neighbour	both	1M	R15	M80	n = 1,000	fn	subgraph_centrality	bct	mat:<W>	out	-	-	-	-
+refusal	both	2J	R16	M88;M89;M90	refused, and once more on the neighbour: passed = 1	refuse	route	g4	W=mat:<W>|label=text:<menu label>	passed	-	g4_refuse:g4	-	-
+neighbour	both	2J	R16	M88	the accepted matrix	fn	rout_efficiency2	gv	mat:<W>	out	-	rout_efficiency:bct;distance_wei_floyd:bct	-	the helper; the menu names do not exist (row 48)
+neighbour	both	2J	R16	M89	the accepted matrix	fn	rout_efficiency_Erout	gv	mat:<W>	out	-	rout_efficiency:bct;distance_wei_floyd:bct	-	the helper; the menu names do not exist (row 48)
+neighbour	both	2J	R16	M90	the accepted matrix	fn	rout_efficiency_Eloc	gv	mat:<W>	out	-	rout_efficiency:bct;distance_wei_floyd:bct	-	the helper; the menu names do not exist (row 48)
+refusal	both	2J	R17	C1;C3	refused, and once more on the neighbour: passed = 1	refuse	symmetric	g4	W=mat:<W>|fn=text:modularity_und	passed	-	g4_refuse:g4	-	C3 runs as a job in lane 2J
+neighbour	both	2J	R17	C1	the accepted matrix	fn	modularity_und	bct	mat:<W>	out	-	-	-	-
+neighbour	both	2J	R17	modularity_dir	the refused matrix	fn	modularity_dir	bct	mat:<W>	Ci;Q	-	-	-	-
+refusal	both	2J	R18	C6;C7	refused, and once more on the neighbour: passed = 1	refuse	symmetric	g4	W=mat:<W>|fn=text:modularity_louvain_und_sign	passed	-	g4_refuse:g4	-	-
+neighbour	both	2J	R18	C6	the accepted matrix	fn	modularity_louvain_und_sign	gv	mat:<W>	out	yes	-	-	C7 runs as a job in lane 2J
+neighbour	both	2J	R18	C8	asymmetric, n = 20 at most	fn	modularity_finetune_und_sign	gv	mat:<W>	out	yes	-	own step	C9 runs as a job in lane 2J
+refusal	both	1M	R19a	participation_coef;module_degree_zscore;diversity_coef_sign	refused, and once more on the neighbour: passed = 1	refuse	partition	g4	Ci=mat:<Ci>|n=number:<nodes>|fn=text:<function>	passed	-	g4_refuse:g4	-	-
+neighbour	both	1M	R19a	participation_coef	accepted labels	fn	participation_coef	bct	mat:<W>|mat:<Ci>	P	-	-	-	-
+neighbour	both	1M	R19a	module_degree_zscore	accepted labels	fn	module_degree_zscore	bct	mat:<W>|mat:<Ci>	Z	-	-	-	-
+neighbour	both	1M	R19a	diversity_coef_sign	accepted labels	fn	diversity_coef_sign	bct	mat:<W>|mat:<Ci>	Hpos;Hneg	-	-	-	-
+refusal	both	1M	R19b	participation_coef;module_degree_zscore;diversity_coef_sign	refused, and once more on the neighbour: passed = 1	refuse	partition	g4	Ci=mat:<Ci>|n=number:<nodes>|fn=text:<function>	passed	-	g4_refuse:g4	-	-
+neighbour	both	1M	R19b	participation_coef	accepted labels	fn	participation_coef	bct	mat:<W>|mat:<Ci>	P	-	-	-	-
+neighbour	both	1M	R19b	module_degree_zscore	accepted labels	fn	module_degree_zscore	bct	mat:<W>|mat:<Ci>	Z	-	-	-	-
+neighbour	both	1M	R19b	diversity_coef_sign	accepted labels	fn	diversity_coef_sign	bct	mat:<W>|mat:<Ci>	Hpos;Hneg	-	-	-	-
+refusal	both	1M	R19c	agreement	matrix, refused, and once more on the neighbour: passed = 1	refuse	agreement	g4	ci=mat:<ci>	passed	-	g4_refuse:g4	-	-
+neighbour	both	1M	R19c	agreement	matrix, accepted labels	fn	agreement	bct	mat:<ci>	D	-	dummyvar:matlab	-	-
+refusal	both	1M	R19c	agreement	cell, refused, and once more on the neighbour: passed = 1	refuse	agreement	g4	ci=columns:<ci>	passed	-	g4_refuse:g4	-	-
+neighbour	both	1M	R19c	agreement	cell, accepted labels	fn	agreement	bct	columns:<ci>	D	-	dummyvar:matlab	-	-
+refusal	both	1M	R19d	agreement	matrix, refused, and once more on the neighbour: passed = 1	refuse	agreement	g4	ci=mat:<ci>	passed	-	g4_refuse:g4	-	-
+neighbour	both	1M	R19d	agreement	matrix, accepted labels	fn	agreement	bct	mat:<ci>	D	-	dummyvar:matlab	-	-
+refusal	both	1M	R19d	agreement	cell, refused, and once more on the neighbour: passed = 1	refuse	agreement	g4	ci=columns:<ci>	passed	-	g4_refuse:g4	-	-
+neighbour	both	1M	R19d	agreement	cell, accepted labels	fn	agreement	bct	columns:<ci>	D	-	dummyvar:matlab	-	-
+refusal	both	1M	R19e	partition_distance	refused, and once more on the neighbour: passed = 1	refuse	partition_distance	g4	cx=mat:<cx>|cy=mat:<cy>	passed	-	g4_refuse:g4	-	the refused inputs are 0 x 1
+neighbour	both	1M	R19e	partition_distance	1 row on both sides	fn	partition_distance	bct	mat:<cx>|mat:<cy>	VIn;MIn	-	-	-	-
+refusal	both	1R	R20	randmio_und;randmio_dir;randmio_und_connected;randmio_dir_connected	refused, and once more on the neighbour: passed = 1	refuse	noswap	g4	W=mat:<W>|directed=flag:<1 for the directed functions>|iter=number:<ITER>|network=text:<network>|fn=text:<function>	passed	-	g4_refuse:g4	-	-
+neighbour	both	1R	R20	randmio_und	accepted network	fn	randmio_und	bct	mat:<W>|number:<ITER>	R;eff	yes	-	-	-
+neighbour	both	1R	R20	randmio_dir	accepted network	fn	randmio_dir	bct	mat:<W>|number:<ITER>	R;eff	yes	-	-	-
+neighbour	both	1R	R20	randmio_und_connected	accepted network	fn	randmio_und_connected	bct	mat:<W>|number:<ITER>	R;eff	yes	-	-	-
+neighbour	both	1R	R20	randmio_dir_connected	accepted network	fn	randmio_dir_connected	bct	mat:<W>|number:<ITER>	R;eff	yes	-	-	-
+neighbour	both	1R	R20	randmio_und_signed	accepted network	fn	randmio_und_signed	bct	mat:<W>|number:<ITER>	R;eff	yes	-	-	-
+refusal	both	1R	R21	SWP-W	refused, and once more on the neighbour: passed = 1	refuse	nonneg	g4	W=mat:<W>|label=text:<menu label>	passed	-	g4_refuse:g4	-	-
+neighbour	both	1R	R21	SWP-W	the accepted matrix	fn	small_world_propensity	gv	mat:<W>	SWP	yes	distance_wei:bct	-	-
+neighbour	both	1R	R21	SWP-B	the refused matrix	fn	small_world_propensity_bin	gv	mat:<W>	SWP	yes	small_world_propensity:gv;distance_wei:bct	-	-
+refusal	both	2J	R22	the K-ZMEAN item	refused, and once more on the neighbour: passed = 1	refuse	zeromean	g4	M=mat:<M>|label=text:<menu label>|network=text:<network>	passed	-	g4_refuse:g4	-	its neighbours run as jobs in lane 2J
+recorded	disclosed	1M	TEXT	threshold, refused	arm G beside it	typed	str2double	matlab	texts:<all refused texts of one type>	value;single;same	-	-	-	what MATLAB reads there
+recorded	disclosed	1M	KA-B	M26	arm G beside it	fn	kcoreness_centrality_bd	bct	mat:<W>	out	-	kcore_bd:bct	-	-
+recorded	disclosed	1M	KA-D	M26	arm G beside it	fn	kcoreness_centrality_bd	bct	mat:<W>	out	-	kcore_bd:bct	-	-
+recorded	disclosed	1M	K-FAN	M65	arm G beside it	fn	clusterMean_wu	gv	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-FAN	M67	arm G beside it	fn	clusterMean_wu_normalized	gv	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-FAN	M69	arm G beside it	fn	clustering_coef_wu	bct	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-FAN	M71	arm G beside it	fn	clustering_coef_wu_normalized	gv	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-FAN	M73	arm G beside it	fn	transitivity_wu	bct	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	KA-B	M120	arm G beside it	fn	search_information_adapted	gv	mat:<W>	out	-	distance_wei_floyd:bct;retrieve_shortest_path:bct	-	-
+recorded	disclosed	1M	K-LONG	M05	arm G beside it	fn	distance_bin	bct	mat:<W>	out	-	-	own step	-
+recorded	disclosed	1M	K-SINK-B	M06	arm G beside it	fn	charpath_B	gv	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-SINK-B	M07	arm G beside it	fn	nodalpath_bin	gv	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-SINK-B	M08	arm G beside it	fn	charpath_B_ecc	gv	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-SINK-B	M09	arm G beside it	fn	charpath_B_radius	gv	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-SINK-B	M10	arm G beside it	fn	charpath_B_diameter	gv	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-SINK-W	M44	arm G beside it	fn	charpath_W	gv	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-SINK-W	M45	arm G beside it	fn	nodalpath_wei	gv	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-SINK-W	M46	arm G beside it	fn	charpath_W_ecc	gv	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-SINK-W	M47	arm G beside it	fn	charpath_W_radius	gv	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-SINK-W	M48	arm G beside it	fn	charpath_W_diameter	gv	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-ABSORB	M60	arm G beside it	fn	betweenness_wei_length	gv	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-ABSORB	M61	arm G beside it	fn	edge_betweenness_wei_length	gv	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-EMPTY	M67	arm G beside it	fn	clusterMean_wu_normalized	gv	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-EMPTY	M68	arm G beside it	fn	clusterMean_wd_normalized	gv	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-EMPTY	M71	arm G beside it	fn	clustering_coef_wu_normalized	gv	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-EMPTY	M72	arm G beside it	fn	clustering_coef_wd_normalized	gv	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-WALK	M77	arm G beside it	fn	path_transitivity2	gv	mat:<W>	out	-	distance_wei_floyd:bct;retrieve_shortest_path:bct	-	-
+recorded	disclosed	1M	KA-NAN	M120	arm G beside it	fn	search_information_adapted	gv	mat:<W>	out	-	distance_wei_floyd:bct;retrieve_shortest_path:bct	-	-
+recorded	disclosed	1M	K-TIE-B	M78	the bundled copy	fn	eigenvector_centrality_und	bundled	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-TIE-W	M79	the bundled copy	fn	eigenvector_centrality_und	bundled	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-TIE-0	M78	the bundled copy	fn	eigenvector_centrality_und	bundled	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-TIE-0	M79	the bundled copy	fn	eigenvector_centrality_und	bundled	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-BIG-B	M78	arm G beside it	fn	eigenvector_centrality_und	bct	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	K-BIG-W	M79	arm G beside it	fn	eigenvector_centrality_und	bct	mat:<W>	out	-	-	-	-
+recorded	disclosed	1M	R1	construct	n x (n-1), type none	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:none|number:0|text:<mode>|text:<rule>	W	-	-	own step	the steps of P1-01 section 4 without its checks, not the job path
+recorded	disclosed	1M	R2	construct	NaN or Inf in R, type none	construct	construct	bct	mat:<R>|mat:<keep>|text:none|number:0|text:<mode>|text:<rule>	W	-	-	own step	the steps of P1-01 section 4 without its checks, not the job path
+recorded	disclosed	1M	R1	construct	n x (n-1), type absolute	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:absolute|number:<value>|text:<mode>|text:<rule>	W	-	threshold_absolute:bct	own step	the steps of P1-01 section 4 without its checks, not the job path
+recorded	disclosed	1M	R2	construct	NaN or Inf in R, type absolute	construct	construct	bct	mat:<R>|mat:<keep>|text:absolute|number:<value>|text:<mode>|text:<rule>	W	-	threshold_absolute:bct	own step	the steps of P1-01 section 4 without its checks, not the job path
+recorded	disclosed	1M	R1	construct	n x (n-1), type proportional	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:proportional|number:<value>|text:<mode>|text:<rule>	W	-	threshold_proportional:bct	own step	the steps of P1-01 section 4 without its checks, not the job path
+recorded	disclosed	1M	R2	construct	NaN or Inf in R, type proportional	construct	construct	bct	mat:<R>|mat:<keep>|text:proportional|number:<value>|text:<mode>|text:<rule>	W	-	threshold_proportional:bct	own step	the steps of P1-01 section 4 without its checks, not the job path
+recorded	disclosed	1M	R3	construct	P with a NaN or an Inf	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:significance|number:<value>|text:<mode>|text:<rule>|mat:<P>	W	-	-	own step	the steps of P1-01 section 4 without its checks, not the job path; a missing or smaller P has no call
+recorded	disclosed	1M	R4	construct	1 or 0 regions kept	construct	construct	bct	mat:<R>|mat:<keep>|text:none|number:0|text:<mode>|text:<rule>	W	-	-	own step	the steps of P1-01 section 4 without its checks, not the job path
+recorded	disclosed	1M	R5	construct	mask too short or too long	construct	construct	bct	mat:<R>|mat:<keep>|text:none|number:0|text:<mode>|text:<rule>	W	-	-	own step	the steps of P1-01 section 4 without its checks, not the job path
+recorded	disclosed	1M	R6	construct	the value NaN, type absolute	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:absolute|number:<NaN>|text:<mode>|text:<rule>	W	-	threshold_absolute:bct	own step	the steps of P1-01 section 4 without its checks, not the job path
+recorded	disclosed	1M	R6	construct	the value NaN, type proportional	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:proportional|number:<NaN>|text:<mode>|text:<rule>	W	-	threshold_proportional:bct	own step	the steps of P1-01 section 4 without its checks, not the job path
+recorded	disclosed	1M	R6	construct	the value NaN, type significance	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:significance|number:<NaN>|text:<mode>|text:<rule>|mat:<P>	W	-	-	own step	the steps of P1-01 section 4 without its checks, not the job path
+recorded	disclosed	1M	R7	construct	the refused value, type proportional	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:proportional|number:<value>|text:<mode>|text:<rule>	W	-	threshold_proportional:bct	own step	the steps of P1-01 section 4 without its checks, not the job path
+recorded	disclosed	1M	R8	construct	the refused value, type absolute	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:absolute|number:<value>|text:<mode>|text:<rule>	W	-	threshold_absolute:bct	own step	the steps of P1-01 section 4 without its checks, not the job path
+recorded	disclosed	1M	R9	construct	the refused value, type significance	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:significance|number:<value>|text:<mode>|text:<rule>|mat:<P>	W	-	-	own step	the steps of P1-01 section 4 without its checks, not the job path
+recorded	disclosed	1M	R10	construct	the refused value, type none	construct	construct	bct	mat:<R>|mat:<0 x 0>|text:none|number:<value>|text:<mode>|text:<rule>	W	-	-	own step	the steps of P1-01 section 4 without its checks, not the job path
+recorded	disclosed	1M	R11	M77	the refused matrix	fn	path_transitivity2	gv	mat:<W>	out	-	distance_wei_floyd:bct;retrieve_shortest_path:bct	own step	-
+recorded	disclosed	1M	R12	M77	the refused matrix	fn	path_transitivity2	gv	mat:<W>	out	-	distance_wei_floyd:bct;retrieve_shortest_path:bct	own step	-
+recorded	disclosed	1M	R13	M76;M77	the refused matrix	fn	path_transitivity2	gv	mat:<W>	out	-	distance_wei_floyd:bct;retrieve_shortest_path:bct	own step	-
+recorded	disclosed	1M	R14	M78;M79	the refused matrix	fn	eigenvector_centrality_und	bct	mat:<W>	out	-	-	own step	-
+recorded	disclosed	1M	R14	M80	the refused matrix	fn	subgraph_centrality	bct	mat:<W>	out	-	-	own step	-
+recorded	disclosed	1M	R15	M78;M79	the refused matrix	fn	eigenvector_centrality_und	bct	mat:<W>	out	-	-	own step	-
+recorded	disclosed	1M	R15	M80	the refused matrix	fn	subgraph_centrality	bct	mat:<W>	out	-	-	own step	-
+recorded	disclosed	2J	R16	M88	the refused matrix	fn	rout_efficiency2	gv	mat:<W>	out	-	rout_efficiency:bct;distance_wei_floyd:bct	own step	the helper; the menu names do not exist (row 48)
+recorded	disclosed	2J	R16	M89	the refused matrix	fn	rout_efficiency_Erout	gv	mat:<W>	out	-	rout_efficiency:bct;distance_wei_floyd:bct	own step	the helper; the menu names do not exist (row 48)
+recorded	disclosed	2J	R16	M90	the refused matrix	fn	rout_efficiency_Eloc	gv	mat:<W>	out	-	rout_efficiency:bct;distance_wei_floyd:bct	own step	the helper; the menu names do not exist (row 48)
+recorded	disclosed	2J	R17	C1	the refused matrix	fn	modularity_und	bct	mat:<W>	out	-	-	own step	-
+recorded	disclosed	1M	R19a	participation_coef	the refused labels	fn	participation_coef	bct	mat:<W>|mat:<Ci>	P	-	-	own step	never with a label above ten times the nodes (Inf included)
+recorded	disclosed	1M	R19b	participation_coef	the refused labels	fn	participation_coef	bct	mat:<W>|mat:<Ci>	P	-	-	own step	-
+recorded	disclosed	1M	R19a	module_degree_zscore	the refused labels	fn	module_degree_zscore	bct	mat:<W>|mat:<Ci>	Z	-	-	own step	never with a label above ten times the nodes (Inf included)
+recorded	disclosed	1M	R19b	module_degree_zscore	the refused labels	fn	module_degree_zscore	bct	mat:<W>|mat:<Ci>	Z	-	-	own step	-
+recorded	disclosed	1M	R19a	diversity_coef_sign	the refused labels	fn	diversity_coef_sign	bct	mat:<W>|mat:<Ci>	Hpos;Hneg	-	-	own step	-
+recorded	disclosed	1M	R19b	diversity_coef_sign	the refused labels	fn	diversity_coef_sign	bct	mat:<W>|mat:<Ci>	Hpos;Hneg	-	-	own step	-
+recorded	disclosed	1M	R19c	agreement	cell	fn	agreement	bct	columns:<ci>	D	-	dummyvar:matlab	own step	-
+recorded	disclosed	1M	R19c	agreement	1 x p matrix with one NaN	fn	agreement	bct	mat:<ci>	D	-	dummyvar:matlab	own step	-
+recorded	disclosed	1M	R19d	agreement	cell	fn	agreement	bct	columns:<ci>	D	-	dummyvar:matlab	own step	-
+recorded	disclosed	1M	R19d	agreement	matrix	fn	agreement	bct	mat:<ci>	D	-	dummyvar:matlab	own step	-
+recorded	disclosed	1M	R19e	partition_distance	0 rows on both sides	fn	partition_distance	bct	mat:<cx>|mat:<cy>	VIn;MIn	-	-	own step	-
+recorded	disclosed	1R	R21	SWP-W	the refused matrix	fn	small_world_propensity	gv	mat:<W>	SWP	yes	distance_wei:bct	own step	-
+recorded	disclosed	1M	EIG-Q	eig	n = 537, 665, 793 and 921	prim	eig	matlab	mat:<A>	V;D	-	-	own step	ruling 141 section 5, for P2-04

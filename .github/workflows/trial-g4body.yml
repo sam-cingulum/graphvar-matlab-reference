@@ -1,0 +1,742 @@
+name: "G4 TRIAL (tiny made-up kit) of drivers/ref_g4fn.m on genuine MATLAB, gated: run this before the registered ref-g4body.yml run"
+# What this is: ref-g4body.yml's battery on a tiny made-up kit (tools/gen_g4body_trial.py, TRIAL_EXPECT.json beside it), so that a plain harness bug
+# is found here and not in the registered run. Never scored; may be dispatched again until it passes; it never reads or writes the registered kit.
+# Same gate, release, products, fetched GraphVar and BCT, and the same driver call per part. Only here: part con0 (construct against ref_phase1),
+# part cplx (two complex results) and step phase1c. A step with continue-on-error holds recorded calls that may fail; the check reads their records.
+# The verdict job (tools/check_g4body.py verdict): PASS only if at least 2 draws had an approved CPU, all of them passed, and they wrote identical
+# outputs_sha256.txt; fewer approved draws is COVERAGE: dispatch it again. The steps are written from the kit's plan (tools/test_g4body.py checks it).
+on: workflow_dispatch
+permissions:
+  contents: read
+env:
+  MKL_CBWR: COMPATIBLE
+  MKL_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+jobs:
+  battery:
+    name: battery (${{ matrix.os }}, ${{ matrix.draw }}, ${{ matrix.group }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+        draw: [1, 2, 3, 4, 5, 6]
+        group: [a]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      # A refused CPU (cpu_guard.sh exit 86) ends the draw early: the refusal is recorded and uploaded as the draw record, every later step is
+      # skipped, and the job ends success. Any other guard failure fails the job.
+      - id: cpu
+        name: Approved CPU only
+        env:
+          DRAW: ${{ matrix.os }} draw ${{ matrix.draw }} group ${{ matrix.group }}
+        run: |
+          set -uo pipefail
+          mkdir -p results/g4body-trial
+          rc=0
+          gate/cpu_guard.sh results/g4body-trial/cpu.txt 2> "$RUNNER_TEMP/cpu_guard_stderr.txt" || rc=$?
+          cat "$RUNNER_TEMP/cpu_guard_stderr.txt" >&2
+          if [ "$rc" = 0 ]; then
+            echo "approved=true" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" = 86 ]; then
+            printf 'REFUSED\t%s\t%s\trun=%s attempt=%s sha=%s\n' "$DRAW" "$(head -n 1 "$RUNNER_TEMP/cpu_guard_stderr.txt")" \
+              "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" | tee results/g4body-trial/refused.txt
+            echo "approved=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=CPU refused::$DRAW: $(head -n 1 "$RUNNER_TEMP/cpu_guard_stderr.txt"); draw recorded and skipped"
+          else
+            echo "cpu_guard.sh failed with exit $rc, which is not a refusal" >&2
+            exit "$rc"
+          fi
+      - name: Generate the kit
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          python3 -I -B tools/gen_g4body_trial.py cases/g4body-trial
+      - name: Record input hashes
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: |
+          set -euo pipefail
+          (cd cases/g4body-trial && find . -type f | LC_ALL=C sort | xargs sha256sum) > results/g4body-trial/inputs_sha256.txt
+          sha256sum tools/gen_g4body_trial.py tools/g4body_kit.py tools/g4/p212_calls.tsv tools/check_g4body.py drivers/ref_g4fn.m drivers/ref_phase1.m drivers/g3/g3_record.m | tee -a results/g4body-trial/inputs_sha256.txt
+          find drivers/g3 drivers/g4 -type f | LC_ALL=C sort | xargs sha256sum >> results/g4body-trial/inputs_sha256.txt
+          sha256sum results/g4body-trial/inputs_sha256.txt
+      - name: Fetch and verify GraphVar 2.03a from NITRC (never committed)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: tools/fetch_graphvar.sh "$RUNNER_TEMP/gv"
+      - name: Fetch and verify BCT 2019-03-03 (never committed)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        run: tools/fetch_bct.sh "$RUNNER_TEMP/bct"
+      # No MEX file is built or used: every part is plain MATLAB.
+      - id: setup
+        name: Genuine MATLAB R2026b, gated (exact CPU, pinned binaries, ABI preflight, effective-MKL probe)
+        if: ${{ steps.cpu.outputs.approved == 'true' }}
+        uses: ./gate/open
+        with:
+          products: Statistics_and_Machine_Learning_Toolbox
+          record: results/g4body-trial/cpu.txt
+          out: results/g4body-trial/gate
+      - name: "Trial g4body, part env (the place of every function, before anything runs)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/env', 'results/g4body-trial', 'env', 'g4body_trial')
+      - name: "Trial g4body, part con1 (construct on raw matrices, 24 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/con1', 'results/g4body-trial', 'con1', 'g4body_trial')
+      - name: "Trial g4body, part std1 (thresholded graphs and masks, 24 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/std1', 'results/g4body-trial', 'std1', 'g4body_trial')
+      - name: "Trial g4body, part dir1 (directed graphs, 24 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/dir1', 'results/g4body-trial', 'dir1', 'g4body_trial')
+      - name: "Trial g4body, part spc1 (special graphs, 24 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/spc1', 'results/g4body-trial', 'spc1', 'g4body_trial')
+      - name: "Trial g4body, part zer1 (graphs with -0 and their twins, 24 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/zer1', 'results/g4body-trial', 'zer1', 'g4body_trial')
+      - name: "Trial g4body, part par1 (partitions, 24 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/par1', 'results/g4body-trial', 'par1', 'g4body_trial')
+      - name: "Trial g4body, part rnd1 (random networks, 24 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/rnd1', 'results/g4body-trial', 'rnd1', 'g4body_trial')
+      - name: "Trial g4body, part pri1 (matrix products and long sums, 24 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/pri1', 'results/g4body-trial', 'pri1', 'g4body_trial')
+      - name: "Trial g4body, part eig1 (eig, 24 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/eig1', 'results/g4body-trial', 'eig1', 'g4body_trial')
+      - name: "Trial g4body, part ref1 (refusals, 24 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/ref1', 'results/g4body-trial', 'ref1', 'g4body_trial')
+      - name: "Trial g4body, part nei1 (accepted neighbours of the refusals, 24 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/nei1', 'results/g4body-trial', 'nei1', 'g4body_trial')
+      - name: "Trial g4body, part own_r1_none (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r1_none', 'results/g4body-trial', 'own_r1_none', 'g4body_trial')
+      - name: "Trial g4body, part own_r2_none (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r2_none', 'results/g4body-trial', 'own_r2_none', 'g4body_trial')
+      - name: "Trial g4body, part own_r1_absolute (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r1_absolute', 'results/g4body-trial', 'own_r1_absolute', 'g4body_trial')
+      - name: "Trial g4body, part own_r2_absolute (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r2_absolute', 'results/g4body-trial', 'own_r2_absolute', 'g4body_trial')
+      - name: "Trial g4body, part own_r1_proportional (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r1_proportional', 'results/g4body-trial', 'own_r1_proportional', 'g4body_trial')
+      - name: "Trial g4body, part own_r2_proportional (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r2_proportional', 'results/g4body-trial', 'own_r2_proportional', 'g4body_trial')
+      - name: "Trial g4body, part own_r3_p (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r3_p', 'results/g4body-trial', 'own_r3_p', 'g4body_trial')
+      - name: "Trial g4body, part own_r4_mask (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r4_mask', 'results/g4body-trial', 'own_r4_mask', 'g4body_trial')
+      - name: "Trial g4body, part own_r5_mask (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r5_mask', 'results/g4body-trial', 'own_r5_mask', 'g4body_trial')
+      - name: "Trial g4body, part own_r6_absolute (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r6_absolute', 'results/g4body-trial', 'own_r6_absolute', 'g4body_trial')
+      - name: "Trial g4body, part own_r6_proportional (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r6_proportional', 'results/g4body-trial', 'own_r6_proportional', 'g4body_trial')
+      - name: "Trial g4body, part own_r6_significance (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r6_significance', 'results/g4body-trial', 'own_r6_significance', 'g4body_trial')
+      - name: "Trial g4body, part own_r7_value (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r7_value', 'results/g4body-trial', 'own_r7_value', 'g4body_trial')
+      - name: "Trial g4body, part own_r8_value (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r8_value', 'results/g4body-trial', 'own_r8_value', 'g4body_trial')
+      - name: "Trial g4body, part own_r9_value (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r9_value', 'results/g4body-trial', 'own_r9_value', 'g4body_trial')
+      - name: "Trial g4body, part own_r10_value (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r10_value', 'results/g4body-trial', 'own_r10_value', 'g4body_trial')
+      - name: "Trial g4body, part own_r11_r1_1 (recorded, may not return)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r11_r1_1', 'results/g4body-trial', 'own_r11_r1_1', 'g4body_trial')
+      - name: "Trial g4body, part own_r11_r2_1 (recorded, may not return)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r11_r2_1', 'results/g4body-trial', 'own_r11_r2_1', 'g4body_trial')
+      - name: "Trial g4body, part own_r11_r3_1 (recorded, may not return)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r11_r3_1', 'results/g4body-trial', 'own_r11_r3_1', 'g4body_trial')
+      - name: "Trial g4body, part own_r11_r4_1 (recorded, may not return)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r11_r4_1', 'results/g4body-trial', 'own_r11_r4_1', 'g4body_trial')
+      - name: "Trial g4body, part own_r12_r1_1 (recorded, may not return)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r12_r1_1', 'results/g4body-trial', 'own_r12_r1_1', 'g4body_trial')
+      - name: "Trial g4body, part own_r12_r2_1 (recorded, may not return)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r12_r2_1', 'results/g4body-trial', 'own_r12_r2_1', 'g4body_trial')
+      - name: "Trial g4body, part own_r12_r3_1 (recorded, may not return)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r12_r3_1', 'results/g4body-trial', 'own_r12_r3_1', 'g4body_trial')
+      - name: "Trial g4body, part own_r13_r1_m77_1 (recorded, may not return)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r13_r1_m77_1', 'results/g4body-trial', 'own_r13_r1_m77_1', 'g4body_trial')
+      - name: "Trial g4body, part own_r13_r1b_m76_1 (recorded, may not return)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r13_r1b_m76_1', 'results/g4body-trial', 'own_r13_r1b_m76_1', 'g4body_trial')
+      - name: "Trial g4body, part own_r13_r2_m77_1 (recorded, may not return)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r13_r2_m77_1', 'results/g4body-trial', 'own_r13_r2_m77_1', 'g4body_trial')
+      - name: "Trial g4body, part own_r13_r3_m76_1 (recorded, may not return)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r13_r3_m76_1', 'results/g4body-trial', 'own_r13_r3_m76_1', 'g4body_trial')
+      - name: "Trial g4body, part own_r14_m78 (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r14_m78', 'results/g4body-trial', 'own_r14_m78', 'g4body_trial')
+      - name: "Trial g4body, part own_r14_m80 (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r14_m80', 'results/g4body-trial', 'own_r14_m80', 'g4body_trial')
+      - name: "Trial g4body, part own_r14_m79 (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r14_m79', 'results/g4body-trial', 'own_r14_m79', 'g4body_trial')
+      - name: "Trial g4body, part own_r16_m88 (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r16_m88', 'results/g4body-trial', 'own_r16_m88', 'g4body_trial')
+      - name: "Trial g4body, part own_r16_m89 (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r16_m89', 'results/g4body-trial', 'own_r16_m89', 'g4body_trial')
+      - name: "Trial g4body, part own_r16_m90 (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r16_m90', 'results/g4body-trial', 'own_r16_m90', 'g4body_trial')
+      - name: "Trial g4body, part own_r17_c1 (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r17_c1', 'results/g4body-trial', 'own_r17_c1', 'g4body_trial')
+      - name: "Trial g4body, part own_tune (fine-tuning, asymmetric, n = 20)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_tune', 'results/g4body-trial', 'own_tune', 'g4body_trial')
+      - name: "Trial g4body, part own_r21_r1_1 (recorded, may not return)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r21_r1_1', 'results/g4body-trial', 'own_r21_r1_1', 'g4body_trial')
+      - name: "Trial g4body, part own_r21_r2_1 (recorded, may not return)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r21_r2_1', 'results/g4body-trial', 'own_r21_r2_1', 'g4body_trial')
+      - name: "Trial g4body, part own_r19a_participation_coef (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r19a_participation_coef', 'results/g4body-trial', 'own_r19a_participation_coef', 'g4body_trial')
+      - name: "Trial g4body, part own_r19a_module_degree_zscore (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r19a_module_degree_zscore', 'results/g4body-trial', 'own_r19a_module_degree_zscore', 'g4body_trial')
+      - name: "Trial g4body, part own_r19a_diversity_coef_sign (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r19a_diversity_coef_sign', 'results/g4body-trial', 'own_r19a_diversity_coef_sign', 'g4body_trial')
+      - name: "Trial g4body, part own_r19b_participation_coef (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r19b_participation_coef', 'results/g4body-trial', 'own_r19b_participation_coef', 'g4body_trial')
+      - name: "Trial g4body, part own_r19b_module_degree_zscore (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r19b_module_degree_zscore', 'results/g4body-trial', 'own_r19b_module_degree_zscore', 'g4body_trial')
+      - name: "Trial g4body, part own_r19b_diversity_coef_sign (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r19b_diversity_coef_sign', 'results/g4body-trial', 'own_r19b_diversity_coef_sign', 'g4body_trial')
+      - name: "Trial g4body, part own_r19c_cell (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r19c_cell', 'results/g4body-trial', 'own_r19c_cell', 'g4body_trial')
+      - name: "Trial g4body, part own_r19c_matrix (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r19c_matrix', 'results/g4body-trial', 'own_r19c_matrix', 'g4body_trial')
+      - name: "Trial g4body, part own_r19d_matrix (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r19d_matrix', 'results/g4body-trial', 'own_r19d_matrix', 'g4body_trial')
+      - name: "Trial g4body, part own_r19d_cell (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r19d_cell', 'results/g4body-trial', 'own_r19d_cell', 'g4body_trial')
+      - name: "Trial g4body, part own_r19e_rows (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r19e_rows', 'results/g4body-trial', 'own_r19e_rows', 'g4body_trial')
+      - name: "Trial g4body, part rec1 (recorded beside the engine rules, 24 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/rec1', 'results/g4body-trial', 'rec1', 'g4body_trial')
+      - name: "Trial g4body, part own_long_1 (recorded, may not return)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_long_1', 'results/g4body-trial', 'own_long_1', 'g4body_trial')
+      - name: "Trial g4body, part bod1 (clean bodies on ordinary graphs, 24 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/bod1', 'results/g4body-trial', 'bod1', 'g4body_trial')
+      - name: "Trial g4body, part con2 (construct on raw matrices, 30 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/con2', 'results/g4body-trial', 'con2', 'g4body_trial')
+      - name: "Trial g4body, part std2 (thresholded graphs and masks, 30 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/std2', 'results/g4body-trial', 'std2', 'g4body_trial')
+      - name: "Trial g4body, part dir2 (directed graphs, 30 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/dir2', 'results/g4body-trial', 'dir2', 'g4body_trial')
+      - name: "Trial g4body, part spc2 (special graphs, 30 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/spc2', 'results/g4body-trial', 'spc2', 'g4body_trial')
+      - name: "Trial g4body, part zer2 (graphs with -0 and their twins, 30 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/zer2', 'results/g4body-trial', 'zer2', 'g4body_trial')
+      - name: "Trial g4body, part par2 (partitions, 30 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/par2', 'results/g4body-trial', 'par2', 'g4body_trial')
+      - name: "Trial g4body, part rnd2 (random networks, 30 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/rnd2', 'results/g4body-trial', 'rnd2', 'g4body_trial')
+      - name: "Trial g4body, part pri2 (matrix products and long sums, 30 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/pri2', 'results/g4body-trial', 'pri2', 'g4body_trial')
+      - name: "Trial g4body, part eig2 (eig, 30 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/eig2', 'results/g4body-trial', 'eig2', 'g4body_trial')
+      - name: "Trial g4body, part ref2 (refusals, 30 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/ref2', 'results/g4body-trial', 'ref2', 'g4body_trial')
+      - name: "Trial g4body, part nei2 (accepted neighbours of the refusals, 30 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/nei2', 'results/g4body-trial', 'nei2', 'g4body_trial')
+      - name: "Trial g4body, part rec2 (recorded beside the engine rules, 30 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/rec2', 'results/g4body-trial', 'rec2', 'g4body_trial')
+      - name: "Trial g4body, part own_long_2 (recorded, may not return)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_long_2', 'results/g4body-trial', 'own_long_2', 'g4body_trial')
+      - name: "Trial g4body, part bod2 (clean bodies on ordinary graphs, 30 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/bod2', 'results/g4body-trial', 'bod2', 'g4body_trial')
+      - name: "Trial g4body, part txt (threshold texts)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/txt', 'results/g4body-trial', 'txt', 'g4body_trial')
+      - name: "Trial g4body, part rec (recorded beside the engine rules)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/rec', 'results/g4body-trial', 'rec', 'g4body_trial')
+      - name: "Trial g4body, part big (1,000 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/big', 'results/g4body-trial', 'big', 'g4body_trial')
+      - name: "Trial g4body, part recbig (recorded, 1,000 nodes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/recbig', 'results/g4body-trial', 'recbig', 'g4body_trial')
+      - name: "Trial g4body, part own_r15_m78 (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r15_m78', 'results/g4body-trial', 'own_r15_m78', 'g4body_trial')
+      - name: "Trial g4body, part own_r15_m80 (recorded, unchecked input)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_r15_m80', 'results/g4body-trial', 'own_r15_m80', 'g4body_trial')
+      - name: "Trial g4body, part own_eig (eig on four other sizes)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/own_eig', 'results/g4body-trial', 'own_eig', 'g4body_trial')
+      - name: "Trial g4body, part con0 (construct against ref_phase1)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/con0', 'results/g4body-trial', 'con0', 'g4body_trial')
+      - name: "Trial g4body, part cplx (two complex results)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_g4fn(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), fullfile(getenv('RUNNER_TEMP'),'gv','GraphVar_2.03a'), 'cases/g4body-trial/cplx', 'results/g4body-trial', 'cplx', 'g4body_trial')
+      - name: "Trial g4body, part phase1m (the older bodies of ref_phase1)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_phase1(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), 'cases/g4body-trial/phase1m', 'results/g4body-trial/phase1m', 'g1measures')
+      - name: "Trial g4body, part phase1c (construct of ref_phase1)"
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' && matrix.group == 'a' }}
+        timeout-minutes: 10
+        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5
+        with:
+          command: addpath('gate'); graph_release_check(); rmpath('gate'); maxNumCompThreads(1); addpath('drivers'); ref_phase1(fullfile(getenv('RUNNER_TEMP'),'bct','2019_03_03_BCT'), 'cases/g4body-trial/phase1c', 'results/g4body-trial/phase1c', 'construct')
+      - name: Genuine MATLAB R2026b, gated (closing effective-MKL probe)
+        if: ${{ !cancelled() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        uses: ./gate/close
+        with:
+          out: results/g4body-trial/gate
+      - name: Hash outputs
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          cd results/g4body-trial
+          mkdir -p blobs phase1m phase1c
+          {
+            find . -maxdepth 1 -name 'g4fn_*.jsonl' | sed 's|^[.]/||' | LC_ALL=C sort | xargs -r sha256sum
+            find phase1m phase1c -maxdepth 1 -name '*.jsonl' | LC_ALL=C sort | xargs -r sha256sum
+            find blobs phase1m/blobs phase1c/blobs -type f 2> /dev/null | LC_ALL=C sort | xargs -r cat | sha256sum | sed 's/-$/ blobs (concatenated, sorted by name)/'
+          } | tee outputs_sha256.txt
+      - name: Trial check (every expected record, every outcome, the pairs that must agree, places and reached files)
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          python3 -I -B tools/check_g4body.py draw results/g4body-trial cases/g4body-trial --group "${{ matrix.group }}" | tee results/g4body-trial/trial_check.txt
+      - name: Upload
+        if: ${{ always() && steps.cpu.outputs.approved == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: trial-g4body-${{ matrix.os }}-${{ matrix.draw }}-${{ matrix.group }}
+          path: results/g4body-trial
+      - name: Draw record (the CPU refusal, or the gate's verdicts, the check and the output hashes)
+        if: ${{ always() && steps.cpu.outputs.approved != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: trial-draw-g4body-${{ matrix.os }}-${{ matrix.draw }}-${{ matrix.group }}-a${{ github.run_attempt }}
+          path: |
+            results/g4body-trial/cpu.txt
+            results/g4body-trial/refused.txt
+            results/g4body-trial/gate/gate_open.txt
+            results/g4body-trial/gate/gate_close.txt
+            results/g4body-trial/trial_check.txt
+            results/g4body-trial/outputs_sha256.txt
+          if-no-files-found: error
+  # The verdict reads only draw records fetched through this repository's own run API, each checked against the provider's SHA-256 digest before any
+  # record is read. It runs even if draws failed, and it needs every draw.
+  verdict:
+    needs: battery
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch this attempt's jobs, artifact listing and trial draw records (this repository's own run API)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          v="$RUNNER_TEMP/verdict"
+          mkdir -p "$v/zips"
+          gh api --paginate "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | {name, conclusion, steps: [.steps[] | {name, started_at, completed_at}]} | tojson' > "$v/jobs.jsonl"
+          gh api --paginate "repos/$REPO/actions/runs/$RUN/artifacts?per_page=100" --jq '.artifacts[] | tojson' > "$v/artifacts.jsonl"
+          python3 -I -B tools/check_g4body.py fetch-list "$v/artifacts.jsonl" "$RUN" "$ATTEMPT" > "$v/fetch.txt"
+          while read -r id name; do
+            gh api "repos/$REPO/actions/artifacts/$id/zip" > "$v/zips/$name.zip"
+          done < "$v/fetch.txt"
+          python3 -I -B tools/gen_g4body_trial.py "$v/kit"
+          cat "$v/fetch.txt"
+      - name: Verdict (each archive's bytes checked against the provider's digest before its record is read)
+        env:
+          BATTERY_RESULT: ${{ needs.battery.result }}
+        run: >-
+          python3 -I -B tools/check_g4body.py verdict "$RUNNER_TEMP/verdict/jobs.jsonl" "$RUNNER_TEMP/verdict/artifacts.jsonl"
+          "$RUNNER_TEMP/verdict/zips" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" "$BATTERY_RESULT"
+          "$RUNNER_TEMP/verdict/kit/TRIAL_EXPECT.json"
