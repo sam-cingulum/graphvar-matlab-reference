@@ -291,6 +291,31 @@ What differs from the run-4 lane:
   byte-identical), `P208Run5KitTest` (the pinned real kit, a trial twin for every real job shape, no shared input), `P208Run5WorkflowShapeTest`,
   `TrialCheckRun5Test`, `TrialVerdictRun5Test`.
 
+**The fourth lane: P2-08 run 6 (`trial-p208-run6.yml` before `ref-p208-run6.yml`).** Design `P208-RUN6-DESIGN-2026-12-22` with the lead's
+rulings 107 to 117. Driver `drivers/ref_p208_run6.m` (a copy of `ref_p208_run5.m`, which stays byte-identical, with the run-6 changes), helpers
+in `drivers/p208`, `drivers/p208r4` and `drivers/p208run5` (shared, unchanged) and `drivers/p208run6/wraprec` (the matrix recorder: it stores
+the matrix a helper is called with and hands everything on unchanged). Real kit `tools/gen_p208_run6.py` (`cases/p208-run6`, artifacts
+`p208-run6-<os>-<draw>-<group>`, 2 groups x 2 OS x 10 draws; group a: `rs6 rb6 as6 th6 rc6 pv6 sh6`, group b: `md6 bg6`); trial kit
+`tools/gen_p208_run6_trial.py` (`cases/p208-run6-trial`, 2 x 2 x 6) with `TRIAL_EXPECT_RUN6.json` (battery `p208-run6`). What differs from the
+run-5 lane:
+- **Every part is a step and a MATLAB process of its own**, and a part that fails or runs out of time ends no other part. No part is `may_fail`, and
+  no step has `continue-on-error`. Job limits: 150 minutes for group a and 90 for group b; in the trial 20 minutes a part at most and 120 a job.
+- **Every job of the real kit has one trial job with the same fields**, in the same order; the direct calls have four, the largest of which writes
+  blob files. The second subject of `trl6_x2` has a non-zero diagonal, only so that no matrix is shared with the real kit (`trial_check.py overlap`).
+- **`any_error`** is on every `as_read` record of the first table: the display steps, the sheet jobs, and the few jobs that are only recorded.
+  The rules are run 5's; `harness_code` is `drivers/ref_p208_run6.m`, `drivers/p208run5/common` and `drivers/p208run6/wraprec`. The recorder's two
+  functions carry the names of the GraphVar helpers they stand in front of, so an error whose top frame is one of those names is refused under
+  `any_error` and needs its exact entry in the table.
+- **After trial 1 the outcome table takes the exact outcomes** (`EXPECT_ERROR_RUN6`, `EXPECT_STOP_RUN6`, `EXPECT_NESTED_RUN6`, as run 5's three). **The
+  trial that clears the real run has no `any_error` left**: its verdict summary must read `ANY_ERROR_SPECS 0`.
+- Between the first trial and the real run only the outcome table (and so `TRIAL_EXPECT_RUN6.json`) may change, on the branch `p208-run6-trial`, never
+  on main. The driver check above applies with `drivers/ref_p208_run6.m drivers/p208 drivers/p208r4 drivers/p208run5 drivers/p208run6
+  tools/p208_make_logged.py`. Compare `tools/gen_p208_run6.py`, `tools/gen_p208.py` and `ref-p208-run6.yml` with `git diff` between the two
+  commits: a trial workflow names no real generator, so its `inputs_sha256.txt` does not list them.
+- `gate/tests/test_gate.py`: `P208Run6FrozenAndDriverTest` (run 5's lane by sha256, every unchanged driver function byte-identical),
+  `P208Run6KitTest` (the pinned real kit, the pinned first expectation, a trial twin for every real job, no shared input), `TrialCheckRun6Test`,
+  `TrialVerdictRun6Test`, `P208Run6WorkflowShapeTest`.
+
 ## Self-test
 
 `.github/workflows/gate-selftest.yml` runs `python3 -I gate/tests/test_gate.py` on every pull request, with no MATLAB.
