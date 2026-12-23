@@ -2,7 +2,7 @@ name: Gate self-test (no MATLAB)
 # Checks the gate itself on every pull request and push to main: the pins file, the vendored CPM gate files,
 # the CPU guard, the binary-pin enforcement, the MATLAB reaper (gate/matlab_reaper.py), the probe and wrapper-target verdicts on fake libraries, the CPM
 # wrapper-target suite, the shape of every workflow, the G2 input generator and the G2 firstblind tools
-# (firstblind/g2), the G3 firstblind and timing-smoke tools (firstblind/g3, firstblind/g3-timing), the G3 record rule E2 (tools/check_g3_static.py with its mutation tests), the G4 bodies' static check (tools/check_g4_static.py with its mutation tests), the G4-1 firstblind's tools and workflow (firstblind/g4, tools/check_g4_firstblind.py), the P2-13 battery's static, workflow and kit checks (tools/check_p213_static.py, tools/check_p213.py and their tests), the P2-07d battery's static, workflow, kit and trial checks (tools/check_p207d_static.py, tools/check_p207d.py and their tests, tools/test_gen_p207d.py, tools/test_trial_p207d.py), the checks of the second P2-07d batteries ref-p207m and ref-p207f (tools/check_p207mf_static.py, tools/check_p207mf.py and their tests, the tests of their generator, digest tool, trial verdict and check of the trial's records, a kit of full size), the checks of the batteries ref-p207n, ref-p207o and ref-p207q (tools/check_p207n.py, tools/check_p207o.py, tools/check_p207q.py with their tests and those of their generators), the fetch scripts' retry, and the MEX symbol check that battery B runs before any part (tools/mex_symcheck.py). It never installs or runs MATLAB.
+# (firstblind/g2), the G3 firstblind and timing-smoke tools (firstblind/g3, firstblind/g3-timing), the G3 record rule E2 (tools/check_g3_static.py with its mutation tests), the G4 bodies' static check (tools/check_g4_static.py with its mutation tests), the G4-1 firstblind's tools and workflow (firstblind/g4, tools/check_g4_firstblind.py), the P2-13 battery's static, workflow and kit checks (tools/check_p213_static.py, tools/check_p213.py and their tests), the P2-07d battery's static, workflow, kit and trial checks (tools/check_p207d_static.py, tools/check_p207d.py and their tests, tools/test_gen_p207d.py, tools/test_trial_p207d.py), the checks of the second P2-07d batteries ref-p207m and ref-p207f (tools/check_p207mf_static.py, tools/check_p207mf.py and their tests, the tests of their generator, digest tool, trial verdict and check of the trial's records, a kit of full size), the checks of the batteries ref-p207n, ref-p207o, ref-p207q and ref-p207r (tools/check_p207n.py, tools/check_p207o.py, tools/check_p207q.py, tools/check_p207r.py with their tests and those of their generators), the fetch scripts' retry, and the MEX symbol check that battery B runs before any part (tools/mex_symcheck.py). It never installs or runs MATLAB.
 on:
   pull_request:
   push:
@@ -112,6 +112,12 @@ jobs:
         run: python3 -I -B tools/test_check_p207q.py -v
       - name: P2-07d battery ref-p207q, input generator self-test (with the kit of full size)
         run: python3 -I -B tools/test_gen_p207q.py -v
+      - name: P2-07d battery ref-p207r, workflow and generator check (ref-p207r.yml has the steps of ref-p207o.yml, nothing executed)
+        run: python3 -I -B tools/check_p207r.py
+      - name: P2-07d battery ref-p207r, self-test of the check (every broken copy fails by the rule that it breaks)
+        run: python3 -I -B tools/test_check_p207r.py -v
+      - name: P2-07d battery ref-p207r, input generator self-test (with the kit of full size)
+        run: python3 -I -B tools/test_gen_p207r.py -v
       - name: P2-07d second batteries, kit of full size (its digest is that of the kit made elsewhere)
         env:
           KIT: "3055d1acef3544c55c5b15a845f15e79120d80badf2947e9fb4489747584e7bd"
