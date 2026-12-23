@@ -16,7 +16,7 @@ env:
   P207_RUN: "m"
   P207_SEED: "20261223"
   P207_DRAWS: "tools/draws_p207m.json"
-  P207_KIT: "to be pinned"
+  P207_KIT: "1ad35ba074cf1b8ae5b7f4f3a94c36ed08ba1e7aeee43eb72f36436655809a3d"
   P207_FOLD: ""
   P207_MOST: "24"
 jobs:
