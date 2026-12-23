@@ -77,7 +77,7 @@ TABLE = [
     ("limits", "1R\tfew\t5\t", "1R\tfew2\t5\t", 1),
     ("limits", "1M\ttext\t5\t3\t", "1M\ttext\t5\tPENDING\t", 1),              # some holdout limits, but not all
     ("limits", "1M\ttext\t5\t3\t", "1M\ttext\t5\t2\t", 1),                    # below the least limit
-    ("limits", "1M\tn379-ma\t20\t21\t", "1M\tn379-ma\t20\t20\t", 1),          # below twice the slowest smoke time
+    ("limits", "1M\tn379-ma\t20\t20\t", "1M\tn379-ma\t20\t19\t", 1),          # below twice the slowest smoke time
     ("limits", "1R\tn379-nd\t50\t45\t", "1R\tn379-nd\t50\t44\t", 1),
 ]
 

@@ -5,7 +5,7 @@ lane	step	smoke	holdout	reason of the smoke limit
 1M	big	5	3	3 times the slowest step of run 51069694640 (99 s), whose kit is smaller
 1M	bare	5	3	3 times the slowest step of run 51069694640 (99 s), whose kit is smaller
 1M	n268-c	3	3	above the longest time estimated for the same step at 379 nodes from the times of run 51069694640 (62 s)
-1M	n268-ma	12	11	above the longest time estimated from the times of run 51069694640 (458 s)
+1M	n268-ma	12	10	above the longest time estimated from the times of run 51069694640 (458 s)
 1M	n268-p	4	3	above the longest time estimated for the same step at 379 nodes from the times of run 51069694640 (168 s)
 1M	n268-s	10	3	above the longest time estimated from the times of run 51069694640 (355 s)
 1M	n268-ms	3	3	above the longest time estimated for the same step at 379 nodes from the times of run 51069694640 (120 s)
@@ -16,11 +16,11 @@ lane	step	smoke	holdout	reason of the smoke limit
 1M	n268-ca	3	3	above the longest time estimated for the same step at 379 nodes from the times of run 51069694640 (29 s)
 1M	n268-cz	4	3	above the longest time estimated for the same step at 379 nodes from the times of run 51069694640 (164 s)
 1M	n379-c	3	3	above the longest time estimated from the times of run 51069694640 (62 s)
-1M	n379-ma	20	21	above the longest time estimated from the times of run 51069694640 (751 s)
+1M	n379-ma	20	20	above the longest time estimated from the times of run 51069694640 (751 s)
 1M	n379-p	5	3	above the longest time estimated from the times of run 51069694640 (168 s)
-1M	n379-s	15	8	above the longest time estimated from the times of run 51069694640 (595 s)
+1M	n379-s	15	7	above the longest time estimated from the times of run 51069694640 (595 s)
 1M	n379-ms	4	4	above the longest time estimated from the times of run 51069694640 (120 s)
-1M	n379-mz	7	11	above the longest time estimated from the times of run 51069694640 (264 s)
+1M	n379-mz	7	10	above the longest time estimated from the times of run 51069694640 (264 s)
 1M	n379-dr	3	3	above the longest time estimated from the times of run 51069694640 (57 s)
 1M	n379-cm	5	3	above the longest time estimated from the times of run 51069694640 (201 s)
 1M	n379-cn	3	3	above the longest time estimated from the times of run 51069694640 (15 s)
@@ -28,11 +28,11 @@ lane	step	smoke	holdout	reason of the smoke limit
 1M	n379-cz	5	3	above the longest time estimated from the times of run 51069694640 (164 s)
 1R	env	5	5	3 times the slowest step of run 51069694640 (99 s), whose kit is smaller
 1R	few	5	5	3 times the slowest step of run 51069694640 (99 s), whose kit is smaller
-1R	n268-nu	15	14	above the longest time estimated from the times of run 51069694640 (680 s)
+1R	n268-nu	15	13	above the longest time estimated from the times of run 51069694640 (680 s)
 1R	n268-nd	23	21	above the longest time estimated from the times of run 51069694640 (1104 s)
 1R	n268-nr	3	5	above the longest time estimated from the times of run 51069694640 (108 s)
 1R	n268-nm2	6	5	above the longest time estimated from the times of run 51069694640 (251 s)
-1R	n379-nu	30	29	above the longest time estimated from the times of run 51069694640 (1392 s)
+1R	n379-nu	30	30	above the longest time estimated from the times of run 51069694640 (1392 s)
 1R	n379-nd	50	45	above the longest time estimated from the times of run 51069694640 (2376 s)
 1R	n379-nr	6	5	above the longest time estimated from the times of run 51069694640 (227 s)
-1R	n379-nm2	9	7	above the longest time estimated from the times of run 51069694640 (381 s)
+1R	n379-nm2	9	8	above the longest time estimated from the times of run 51069694640 (381 s)
