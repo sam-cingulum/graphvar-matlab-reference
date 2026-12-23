@@ -44,6 +44,7 @@ CHANGES = [
     (MAKE, '          python3 -I -B tools/gen_p207n.py "$P207_SEED" cases/p207w | tee ' + PROV + '/kit.txt\n', 1),
     (LIST, LIST + W.PINNED.replace('results/X', 'results/p207w'), 1),
     ('sha256sum tools/gen_p207mf.py "$P207_DRAWS" ' + CHECKS, 'sha256sum tools/gen_p207n.py tools/gen_p207mf.py ' + CHECKS + ' tools/check_p207n.py', 1),
+    ('        draw: [1, 2, 3, 4]\n', '        draw: [1, 2, 3, 4, 5, 6, 7, 8]\n', 1),
     ('words-p207mf', 'ref-p207n', 2),
     ('p207w', 'p207n', None),
 ]

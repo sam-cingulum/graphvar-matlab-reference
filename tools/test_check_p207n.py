@@ -20,7 +20,7 @@ BREAKS = [
     ('same', FLOW, 'MKL_CBWR: COMPATIBLE', 'MKL_CBWR: AUTO'),
     ('same', FLOW, 'P207_FOLD: "all"', 'P207_FOLD: ""'),
     ('same', FLOW, 'P207_MOST: "4"', 'P207_MOST: "5"'),
-    ('same', FLOW, 'draw: [1, 2, 3, 4]', 'draw: [1, 2, 3]'),
+    ('same', FLOW, 'draw: [1, 2, 3, 4, 5, 6, 7, 8]', 'draw: [1, 2, 3, 4]'),
     ('same', FLOW, 'timeout-minutes: 240', 'timeout-minutes: 360'),
     ('same', FLOW, 'test "$GITHUB_RUN_ATTEMPT" = 1', 'true'),
     ('same', FLOW, 'gate/cpu_guard.sh', 'true gate/cpu_guard.sh'),
