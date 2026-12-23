@@ -121,7 +121,7 @@ class Tables(unittest.TestCase):
             n, C = len(K.table(run)), K.cases(run, seed)
             self.assertEqual([c[0] for c in C], ["%s%04d" % (run, k + 1) for k in range(n + len(A))])
             self.assertEqual(sorted(c[1:] for c in C[:n]), [(k + 1,) + c for k, c in enumerate(K.table(run))])
-            self.assertEqual([c[1:] for c in C[n:]], [(n + k + 1, "inv1" if a[0] in K.MATS else "mfpt1", a[0], a[1], a[2:], ()) for k, a in enumerate(A)])
+            self.assertEqual([c[1:] for c in C[n:]], [(n + k + 1, "inv1" if a[0] in K.MATS else "mfpt1", a[0], a[1], a[2:], ("probe_gehrd_A",) if a[0] in K.KEPT else ()) for k, a in enumerate(A)])
             for c in C[n:]:
                 if c[4] <= UPTO:
                     self.assertEqual(len(K.make(run, seed, c, 0)), c[4] ** 2)
@@ -165,6 +165,84 @@ class Tables(unittest.TestCase):
                     d = dig(c[4], K.make(run, seeds[0], c, 0))
                     self.assertNotIn(d, seen, "%s and %s" % (c[:6], seen.get(d)))
                     seen[d] = (run, c[0])
+
+
+STAND_INS = ["ftest"] + ["ftest%d" % k for k in range(2, 16)]
+OLD_CASES, NEW_LINES = 1653, 36
+OLD_TABLE = {"ftest": "d6837a21ff1166661c969f7f0ecac92435b90a18220c5cca01ca96d70f12c67a", "ftest2": "b96e7f4afd1b3792450e49130f174899854d6f5add5b3ead4c9d2d1ebf28e300",
+             "ftest15": "19b1529f21c26b14e54c9b9182b8bc8a9acbca617d9189a8ba287b423d027d95"}      # sha256 of repr(K.cases("f", seed)[:1653])
+
+
+class Lines(unittest.TestCase):
+    """the 36 lines after f1653"""
+    def test_names_and_order(self):
+        C = K.cases("f", "ftest")
+        self.assertEqual(len(C), OLD_CASES + NEW_LINES)
+        self.assertEqual([c[0] for c in C[OLD_CASES:]], ["f%04d" % k for k in range(OLD_CASES + 1, OLD_CASES + NEW_LINES + 1)])
+        self.assertEqual(sorted(c[3] for c in C[OLD_CASES:]), ["built"] * 12 + ["chained"] * 12 + ["large"] * 12)
+        for s in STAND_INS[1:] + ["other"]:
+            self.assertEqual([c[1:] for c in K.cases("f", s)[OLD_CASES:]], [c[1:] for c in C[OLD_CASES:]])
+            self.assertEqual(sorted(c[1:] for c in K.cases("f", s)[:OLD_CASES]), sorted(c[1:] for c in C[:OLD_CASES]))
+
+    def test_old_cases_are_the_same(self):
+        got = {s: hashlib.sha256(repr(K.cases("f", s)[:OLD_CASES]).encode()).hexdigest() for s in ("ftest", "ftest2", "ftest15")}
+        self.assertEqual(got, OLD_TABLE)
+
+    def test_limits(self):
+        for s in STAND_INS + ["other"]:
+            B = K.blocks("f", K.cases("f", s))
+            self.assertLessEqual(len(B), 88)
+            self.assertLessEqual(-(-len(B) // K.GROUP), 22)
+            self.assertLessEqual(max(20 + sum(map(K.length, cs)) for _, cs in B), 33_000_000)
+
+    def test_kept(self):
+        for c in K.cases("f", "ftest")[OLD_CASES:]:
+            self.assertEqual(c[6], ("probe_gehrd_A",) if c[3] == "chained" else (), c[0])
+        self.assertTrue(all(c[6] in ((), ("Z",), ("probe_gehrd_A",)) for c in K.cases("f", "ftest")))
+        self.assertEqual([c[0] for c in K.cases("f", "ftest")[:OLD_CASES] if c[3] in K.KEPT], [])
+
+    def test_sample_is_random_sample(self):
+        for k in range(600):
+            r0 = random.Random("sample/%d" % k)
+            n, m = r0.choice((3, 10, 21, 22, 64, 85, 86, 100, 300)), r0.randint(0, 12)
+            m = min(m, n)
+            pop = range(5, 5 + n) if k % 2 else list(range(5, 5 + n))
+            self.assertEqual(K.sample(random.Random(k), pop, m), random.Random(k).sample(pop, m), (n, m))
+
+    def test_pick_is_choice(self):
+        for k in range(300):
+            s = tuple(range(1 + k % 9))
+            self.assertEqual(K.pick(random.Random(k), s), random.Random(k).choice(s))
+
+    def test_chained_shape(self):
+        for n, h, d in ((44, 35, 0), (51, 36, 3), (100, 60, 12), (200, 100, 0)):
+            for a in range(4):
+                W = K.chained(random.Random("chained/%d/%d" % (n, a)), n, h, d)
+                at = lambda i, j: W[i + j * n]
+                weak = {at(d + q, d + i) for q in range(h) for i in range(q + 2, h)}
+                self.assertEqual(len(weak), 1)
+                e = weak.pop()
+                self.assertIn(e, [math.ldexp(1.0, -x) for x in (12, 13, 14, 16)])
+                self.assertTrue(all(at(d + q, d + (q + 1) % h) == 1.0 for q in range(h)))
+                want = {(q, (q + 1) % h) for q in range(h)} | {(q, i) for q in range(h) for i in range(q + 2, h)}
+                self.assertEqual({(i - d, j - d) for i in range(d, d + h) for j in range(d, d + h) if at(i, j)}, want)
+                self.assertEqual([at(i, i - 1) for i in range(1, d)], [1.0] * (d - 1))
+                if d:
+                    self.assertEqual(at(0, 0), 1.0)
+                    self.assertIn(at(d + h - 1, d - 1), (1.0, 0.5, 0.25, 0.125))
+                chain = [i for i in range(d + h, n)]
+                self.assertEqual([sum(map(bool, W[i::n])) for i in chain], [1] * len(chain))
+                self.assertTrue(all(at(i, j) == -1.0 for i in chain for j in range(n) if at(i, j)))
+                self.assertTrue(all(sum(W[i::n]) != 0 for i in range(n)))
+
+    def test_rows_do_not_sum_to_zero(self):
+        for name, f, lo, hi, more in (("built", K.built, 66, 260, (24, 37)), ("large", K.large, 129, 379, (86, 115, 127))):      # more: a sum is 0 before the last step
+            for k in (*range(12), *more):
+                n = random.Random("n/%s/%d" % (name, k)).randint(lo, min(hi, 200))
+                W = f(random.Random("rows/%s/%d" % (name, k)), n)
+                self.assertEqual(len(W), n * n)
+                self.assertTrue(all(sum(W[i::n]) != 0 for i in range(n)))
+                self.assertTrue(any(W[i + j * n] for j in range(n) for i in range(j)) and any(W[i + j * n] for j in range(n) for i in range(j + 1, n)))
 
 
 class Pieces(unittest.TestCase):

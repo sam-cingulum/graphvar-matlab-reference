@@ -21,7 +21,7 @@ FLOWS = [
     ('start', (M,), 'contents: read', 'contents: write'),
     ('env', (F,), 'P207_RUN: "f"', 'P207_RUN: "m"'),
     ('env', (X,), "'20261223'", "'20261224'"),
-    ('env', (F,), 'P207_SEED: "to be pinned"', 'P207_SEED: "20261223"'),
+    ('env', (F,), 'P207_SEED: "', 'P207_SEED: "x'),
     ('draws', (M,), '14, 15]', '14]'),
     ('draws', ALL, 'timeout-minutes: 240', 'timeout-minutes: 360'),
     ('steps, attempt', ALL, 'test "$GITHUB_RUN_ATTEMPT" = 1', 'true'),

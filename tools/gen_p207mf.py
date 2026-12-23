@@ -11,8 +11,8 @@ Writes OUTDIR/bNN/p207d_inv1.json   {"mats":   [{"name", "n", "A"}]}   or
        OUTDIR/keep.txt              block, case and output, with tabs between: outputs whose words are kept
 and prints the number of cases, of blocks, the largest file and the digest of the whole folder.
 Hex words are 16-hex big-endian binary64. Matrices are column-major; W(i, j) is the weight of the edge from i to j.
-Everything is made up. Each case has its own random.Random("p207mf/RUN/SEED/NAME/ATTEMPT"). Only random(), whole-number draws, + - *, literals and ldexp
-make the numbers, so the files are byte-identical on every machine.
+Everything is made up. Each case has its own random.Random("p207mf/RUN/SEED/NAME/ATTEMPT"). Only random(), whole-number draws, + - *, division by 8, literals
+and ldexp make the numbers, so the files are byte-identical on every machine.
 """
 import hashlib, json, math, os, random, struct, sys
 
@@ -330,13 +330,197 @@ def listed(r, n, s):
     return W
 
 
+def pick(r, s):
+    """one of the places of a sequence, with one whole-number draw"""
+    return s[r.randrange(len(s))]
+
+
+def sample(r, s, k):
+    """k different places of a sequence, in the order drawn. From 22 places on (more with k above 5) a place that was drawn already is drawn again, below that
+    each draw is from the places that are left"""
+    n, out, most = len(s), [], 4
+    while most < 3 * k:
+        most *= 4
+    if n <= 21 + (most if k > 5 else 0):
+        pool = list(s)
+        for i in range(k):
+            j = r.randrange(n - i)
+            out.append(pool[j])
+            pool[j] = pool[n - i - 1]
+        return out
+    seen = set()
+    for _ in range(k):
+        j = r.randrange(n)
+        while j in seen:
+            j = r.randrange(n)
+        seen.add(j)
+        out.append(s[j])
+    return out
+
+
+def built(r, n):
+    """n nodes, every edge drawn. One to three nodes are a ring (one alone has an edge to itself), and every other node has an edge into it. A run of 64 columns and
+    one to four places in it are drawn: edges into these nodes from later ones, edges among them, an edge between two later nodes, and up to six edges at drawn
+    places. By a draw of four, the last node has negative weights into the places, or some nodes have a self-weight, or every node from a drawn one to the last has
+    one, or none of these. At the end one edge to a later node and one to an earlier one. The weights are eighths"""
+    run = r.randint(1, (n - 1) // 64)
+    top = 64 * run
+    kind = r.randrange(4)
+    first = top - r.randint(1, 20) if kind == 2 else n + 1
+    places = sorted(sample(r, range(top - 63, top + 1), r.randint(1, 4)))
+    free = [i for i in range(1, min(first, n)) if i not in places]
+    ring = sample(r, free, pick(r, (1, 1, 1, 2, 3)))
+    W = {}
+    for x, i in enumerate(ring):
+        W[i, ring[(x + 1) % len(ring)]] = 1.0
+    others = [i for i in range(1, n + 1) if i not in ring]
+    for i in others:
+        W[i, pick(r, ring)] = 1.0
+
+    def eighth():
+        return pick(r, (8, 8, 4, 2, 16, 12, -2, -4)) / 8
+
+    def put(i, j, x):
+        if i not in ring and i < first and i != j and j not in ring:
+            W[i, j] = x
+    source = r.randint(top + 1, n)
+    if kind != 3 and r.randrange(2):
+        source = n
+    for k, c in enumerate(places):
+        put(source if r.randrange(10) < 7 else r.randint(top + 1, n), c, eighth())
+        if k and r.randrange(10) < 8:
+            put(c, places[k - 1], eighth())
+    if r.randrange(10) < 7:
+        put((n - 1) // 64 * 64 + 1 if r.randrange(10) < 6 else r.randint(top + 1, n), source, eighth())
+    if kind == 3:
+        for c in places:
+            put(n, c, pick(r, (-2, -4)) / 8)
+    elif r.randrange(2):
+        put(n, pick(r, places), eighth())
+    for _ in range(r.randint(0, 6)):
+        put(pick(r, others), r.randint(1, n), eighth())
+    if kind == 1:
+        for i in sorted(set(places) | set(sample(r, range(1, places[-1] + 1), min(places[-1], r.randint(3, 8))))):
+            if i not in ring and i < n:
+                W[i, i] = 2.0
+                put(i, r.randint(i + 1, n), -17 / 8)
+    if kind == 2:
+        low = [i for i in others if i < first]
+        for i in range(first, n + 1):
+            for j in ring:
+                W.pop((i, j), None)
+            W[i, i] = 1.5
+            W[i, ring[0]] = 0.5
+            W[i, r.randint(i + 1, n) if i < n else pick(r, low)] = -1.0
+    low = [i for i in others if i < first]
+    i, j = sorted(sample(r, low, 2))
+    W[i, j] = 1.0
+    i, j = sorted(sample(r, low, 2))
+    W[j, i] = 1.0
+    X = [0.0] * (n * n)
+    for (i, j), x in W.items():
+        X[i - 1 + (j - 1) * n] = x
+    for i in others:                               # where the sum is 0, the largest weight is doubled
+        row = [X[i - 1 + j * n] for j in range(n)]
+        if sum(row) == 0:
+            X[i - 1 + row.index(max(row)) * n] *= 2
+    return X
+
+
+def large(r, n):
+    """n nodes. One of them has an edge to itself, and every other one an edge to it; further edges, some of them from a node to itself, are at drawn places. The
+    weights are eighths"""
+    run = r.randint(1, (n - 1) // 64)
+    top = 64 * run
+    kind = r.randrange(4)
+    hub = r.randint(1, n)
+    W = {(i, hub): 1.0 for i in range(1, n + 1)}
+
+    def eighth():
+        return pick(r, (8, 8, 4, 2, 16, 12, -2, -4)) / 8
+
+    def put(i, j, x):
+        if i != hub and j != hub and i != j:
+            W[i, j] = x
+
+    def loop(i, j):
+        if i != hub and j != hub and i != j:
+            W[i, hub] = 0.5
+            W[i, i] = 1.5
+            W[i, j] = -1.0
+    places = sorted(sample(r, range(top - 63, top + 1), r.randint(1, 4)))
+    if kind != 2:
+        source = n if r.randrange(2) else r.randint(top + 1, n)
+        for k, c in enumerate(places):
+            put(source if r.randrange(10) < 7 else r.randint(top + 1, n), c, eighth())
+            if k and r.randrange(10) < 8:
+                put(c, places[k - 1], eighth())
+        if r.randrange(10) < 7:
+            put((n - 1) // 64 * 64 + 1 if r.randrange(10) < 6 else r.randint(top + 1, n), source, eighth())
+    if kind == 3:
+        for c in places:
+            put(n, c, pick(r, (-2, -4)) / 8)
+    elif kind == 1:
+        first, share = r.randint(2, top), pick(r, (1, 3, 6, 9))
+        for i in range(first, n):
+            if r.randrange(10) < share:
+                loop(i, r.randint(i + 1, n) if r.randrange(2) else r.randint(1, n))
+    elif kind == 2:
+        first = max(3, top - r.randint(1, 40))
+        for i in range(first, n + 1):
+            loop(i, r.randint(i + 1, n) if i < n else r.randint(1, first - 1))
+    for _ in range(r.randint(0, 6)):
+        i, j = r.randint(1, n), r.randint(1, n)
+        if (i, j) not in W:
+            put(i, j, eighth())
+    free = [i for i in range(1, n + 1) if i != hub and (i, i) not in W]
+    if len(free) > 1:
+        i, j = sorted(sample(r, free, 2))
+        W[i, j] = 1.0
+        i, j = sorted(sample(r, free, 2))
+        W[j, i] = 1.0
+    X = [0.0] * (n * n)
+    for (i, j), x in W.items():
+        X[i - 1 + (j - 1) * n] = x
+    for i in range(n):                             # where the sum is 0, the largest weight is doubled
+        row = [X[i + j * n] for j in range(n)]
+        if sum(row) == 0:
+            X[i + row.index(max(row)) * n] *= 2
+    return X
+
+
+def chained(r, n, h, d):
+    """n nodes: d in front, then h in a core, then a chain of the rest. In front, the first node has an edge to itself and each later one an edge to the
+    one before. In the core, each node has an edge of weight 1 to the next one (the last to the first), and an edge of weight 2^-x to every node from the second one after it
+    on, with x drawn from 12, 13, 14 and 16. The last node of the core has an edge into the last one in front, of a drawn weight from 1 / 8 to 1. In the chain every node has an
+    edge of weight -1 to its neighbour, in a drawn direction; the node at the end of the chain that the edges lead to has its edge into the first node of the core"""
+    x = pick(r, (12, 12, 12, 13, 14, 16))
+    w = pick(r, (1.0, 0.5, 0.25, 0.125)) if d else 0.0
+    turned = r.randrange(2)
+    e = math.ldexp(1.0, -x)
+    c = d + h
+    W = [0.0] * (n * n)
+    for a in range(d):
+        W[a + (a - 1 if a else 0) * n] = 1.0
+    for q in range(h):
+        for i in range(q + 2, h):
+            W[d + q + (d + i) * n] = e
+        W[d + q + (d + (q + 1) % h) * n] = 1.0
+    if d:
+        W[c - 1 + (d - 1) * n] = w
+    for a in range(c, n):
+        W[a + ((a - 1 if a > c else d) if turned else (a + 1 if a < n - 1 else d)) * n] = -1.0
+    return W
+
+
 MATS = {"bell": bell, "holes": holes, "near": near, "scaled": scaled, "diagonal": diagonal, "cycle": cycle, "ends": ends, "gap": gap, "one_nan": one_nan}
 GRAPHS = {"directed": directed, "weighted": undirected, "binary": lambda r, n: undirected(r, n, None, True), "signed": signed,
           "dense": lambda r, n: directed(r, n, 0.8), "sparse": sparse, "sources": sources, "sources_sink": lambda r, n: sources(r, n, True),
           "stripped": stripped, "directed_binary": lambda r, n: directed(r, n, None, True), "signed_zero": signed_zero, "spread": spread, "lattice": lattice,
           "core": core, "ring_plus": ring_plus, "balance": balance, "copies": copies, "pair": pair, "exits": exits, "small": small, "listed": listed,
-          "regular": regular,
+          "regular": regular, "built": built, "large": large, "chained": chained,
           "one": lambda r, n: [weight(r)]}
+KEPT = ("chained",)      # kinds of the lines of MORE whose probe_gehrd_A is kept
 SWEEP_MATS = ("bell", "holes", "near", "scaled", "diagonal")
 SWEEP_GRAPHS = ("directed", "weighted", "binary", "signed", "dense", "sparse", "sources", "sources_sink", "stripped", "directed_binary", "signed_zero",
                 "spread", "lattice")
@@ -496,6 +680,42 @@ MORE = {
         ("core", 100, 2, 0.3),
         ("core", 100, 8, 0.3),
         ("core", 268, 20, 0.3),
+        ("chained", 96, 65, 0),
+        ("large", 151),
+        ("built", 131),
+        ("chained", 117, 70, 0),
+        ("built", 130),
+        ("large", 260),
+        ("large", 140),
+        ("built", 233),
+        ("chained", 300, 204, 0),
+        ("built", 241),
+        ("large", 340),
+        ("large", 205),
+        ("built", 67),
+        ("built", 163),
+        ("built", 167),
+        ("large", 379),
+        ("large", 211),
+        ("large", 333),
+        ("chained", 51, 36, 0),
+        ("chained", 181, 99, 5),
+        ("large", 301),
+        ("built", 70),
+        ("chained", 71, 51, 3),
+        ("built", 201),
+        ("large", 295),
+        ("chained", 264, 165, 0),
+        ("chained", 150, 100, 6),
+        ("built", 99),
+        ("chained", 64, 44, 3),
+        ("large", 375),
+        ("chained", 56, 35, 0),
+        ("chained", 231, 130, 0),
+        ("chained", 371, 241, 7),
+        ("built", 97),
+        ("built", 203),
+        ("large", 257),
     ],
 }
 
@@ -507,7 +727,7 @@ def cases(run, seed):
     T = [(k + 1,) + c for k, c in enumerate(table(run))]
     random.Random("p207mf/%s/%s/order" % (run, seed)).shuffle(T)
     for kind, n, *p in MORE.get((run, None), []) + MORE.get((run, seed), []):
-        T.append((len(T) + 1, "inv1" if kind in MATS else "mfpt1", kind, n, tuple(p), ()))
+        T.append((len(T) + 1, "inv1" if kind in MATS else "mfpt1", kind, n, tuple(p), ("probe_gehrd_A",) if kind in KEPT else ()))
     return [("%s%04d" % (run, k + 1),) + c for k, c in enumerate(T)]
 
 
