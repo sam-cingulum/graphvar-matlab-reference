@@ -300,6 +300,27 @@ def small(r, n, e):
     return [math.ldexp(x, e) for x in undirected(r, n, 0.6)]
 
 
+def regular(r, n, k):
+    """undirected, every weight 1, every node with the same number of neighbours: k drawn distances on a ring through the nodes in a drawn order"""
+    while True:
+        d = list(range(1, n // 2 + 1))
+        r.shuffle(d)
+        g = n
+        for x in d[:k]:
+            while x:
+                g, x = x, g % x
+        if g == 1:      # connected
+            break
+    o = list(range(n))
+    r.shuffle(o)
+    W = [0.0] * (n * n)
+    for x in d[:k]:
+        for a in range(n):
+            i, j = o[a], o[(a + x) % n]
+            W[i + j * n] = W[j + i * n] = 1.0
+    return W
+
+
 def listed(r, n, s):
     """directed graph from a list "from to weight, ...", nodes from 1; every other entry is +0"""
     W = [0.0] * (n * n)
@@ -314,6 +335,7 @@ GRAPHS = {"directed": directed, "weighted": undirected, "binary": lambda r, n: u
           "dense": lambda r, n: directed(r, n, 0.8), "sparse": sparse, "sources": sources, "sources_sink": lambda r, n: sources(r, n, True),
           "stripped": stripped, "directed_binary": lambda r, n: directed(r, n, None, True), "signed_zero": signed_zero, "spread": spread, "lattice": lattice,
           "core": core, "ring_plus": ring_plus, "balance": balance, "copies": copies, "pair": pair, "exits": exits, "small": small, "listed": listed,
+          "regular": regular,
           "one": lambda r, n: [weight(r)]}
 SWEEP_MATS = ("bell", "holes", "near", "scaled", "diagonal")
 SWEEP_GRAPHS = ("directed", "weighted", "binary", "signed", "dense", "sparse", "sources", "sources_sink", "stripped", "directed_binary", "signed_zero",
@@ -407,12 +429,85 @@ def table(run):
     return T
 
 
+# (kind, n, parameters ...) for a run and its seed, or for a run and every seed (None). Their names follow those of the table, in this order;
+# a new line goes to the end
+MORE = {
+    ("m", "20261223"): [
+        ("sources_sink", 3),
+        ("sources_sink", 3),
+        ("core", 12, 2, 0.3, True),
+        ("core", 100, 2, 0.3, True),
+        ("signed", 6),
+        ("signed", 20),
+        ("signed_zero", 32),
+        ("signed", 9),
+        ("signed_zero", 32),
+        ("signed_zero", 6),
+        ("signed", 9),
+        ("balance", 5, 12),
+        ("signed_zero", 32),
+        ("holes", 2),
+        ("gap", 5),
+        ("gap", 12),
+        ("lattice", 437),
+        ("lattice", 385),
+        ("lattice", 193),
+        ("ring_plus", 200),
+        ("ring_plus", 379),
+        ("ring_plus", 454),
+        ("ring_plus", 268),
+        ("ring_plus", 379),
+        ("ring_plus", 200),
+        ("ring_plus", 379),
+        ("ring_plus", 379),
+        ("ring_plus", 500),
+        ("lattice", 437),
+        ("regular", 7, 2),
+        ("regular", 33, 16),
+        ("regular", 50, 1),
+        ("regular", 100, 10),
+        ("regular", 268, 40),
+        ("regular", 379, 1),
+        ("regular", 454, 60),
+        ("regular", 100, 15),
+        ("regular", 80, 15),
+        ("regular", 454, 29),
+        ("ring_plus", 454),
+        ("ring_plus", 500),
+        ("lattice", 86),
+        ("lattice", 100),
+        ("sources_sink", 6),
+        ("stripped", 4),
+        ("core", 80, 2, 0.3),
+        ("core", 80, 3, 0.3),
+        ("core", 100, 8, 0.3),
+        ("core", 100, 20, 0.3),
+        ("core", 268, 20, 0.3),
+        ("listed", 2, "1 2 0.5,2 1 0.25"),
+        ("core", 127, 4, 0.3),
+    ],
+    ("f", None): [
+        ("regular", 7, 2),
+        ("regular", 50, 1),
+        ("regular", 100, 10),
+        ("regular", 268, 40),
+        ("regular", 379, 1),
+        ("regular", 454, 60),
+        ("core", 100, 2, 0.3),
+        ("core", 100, 8, 0.3),
+        ("core", 268, 20, 0.3),
+    ],
+}
+
+
 def cases(run, seed):
     """[(name, number, sort, kind, n, parameters, kept outputs)] in the order of the names"""
     if "/" in seed or not seed:
         raise ValueError("seed")
     T = [(k + 1,) + c for k, c in enumerate(table(run))]
     random.Random("p207mf/%s/%s/order" % (run, seed)).shuffle(T)
+    for kind, n, *p in MORE.get((run, None), []) + MORE.get((run, seed), []):
+        T.append((len(T) + 1, "inv1" if kind in MATS else "mfpt1", kind, n, tuple(p), ()))
     return [("%s%04d" % (run, k + 1),) + c for k, c in enumerate(T)]
 
 

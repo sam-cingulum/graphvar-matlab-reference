@@ -113,6 +113,37 @@ class Tables(unittest.TestCase):
             if n >= 3:
                 self.assertFalse(k[0] & k[1], n)
 
+    def test_more_cases(self):
+        for run, seed in K.MORE:
+            every = K.MORE.get((run, None), [])
+            A = every + K.MORE.get((run, seed), []) if seed else every
+            seed = seed or "any"
+            n, C = len(K.table(run)), K.cases(run, seed)
+            self.assertEqual([c[0] for c in C], ["%s%04d" % (run, k + 1) for k in range(n + len(A))])
+            self.assertEqual(sorted(c[1:] for c in C[:n]), [(k + 1,) + c for k, c in enumerate(K.table(run))])
+            self.assertEqual([c[1:] for c in C[n:]], [(n + k + 1, "inv1" if a[0] in K.MATS else "mfpt1", a[0], a[1], a[2:], ()) for k, a in enumerate(A)])
+            for c in C[n:]:
+                if c[4] <= UPTO:
+                    self.assertEqual(len(K.make(run, seed, c, 0)), c[4] ** 2)
+            self.assertEqual(len(K.cases(run, "other")), n + len(every))
+
+    def test_regular(self):
+        for n, k in ((3, 1), (7, 2), (8, 4), (12, 1), (30, 4), (31, 15)):
+            for a in range(3):
+                W = K.regular(random.Random("test/%d/%d/%d" % (n, k, a)), n, k)
+                C = [W[j * n:(j + 1) * n] for j in range(n)]
+                self.assertEqual(set(W), {0.0, 1.0})
+                self.assertEqual(len({sum(c) for c in C}), 1)
+                self.assertTrue(all(C[i][j] == C[j][i] and not C[i][i] for i in range(n) for j in range(n)))
+                self.assertIn(sum(C[0]), (2 * k,) if n % 2 else (2 * k, 2 * k - 1))
+                seen, st = {0}, [0]
+                while st:
+                    for v, x in enumerate(C[st.pop()]):
+                        if x and v not in seen:
+                            seen.add(v)
+                            st.append(v)
+                self.assertEqual(len(seen), n)
+
     def test_block_sizes(self):
         for run in "mf":
             for seed in ("20261223", "kitcheck", "0123456789abcdef", "other"):
