@@ -53,7 +53,7 @@ WRAPPERS = {"libmwblas.so": ["dgemm_", "ddot_"], "libmwlapack.so": ["dgeqrf_", "
 # Workflows that future runs use: they must call gate/open and gate/close.
 GATED = {"ref-g1-gated.yml", "probe-p213-n4.yml", "ref-g1-paired.yml", "ref-phase1-gated.yml", "ref-p103-gated.yml", "ref-nm.yml", "ref-nm2.yml", "ref-nm3.yml", "ref-nm4.yml", "ref-nm5.yml", "ref-nm6.yml", "ref-nm6b.yml", "ref-nm6c.yml",
          "ref-nm-rank.yml", "ref-p2.yml", "ref-p2b.yml", "ref-p2c.yml", "ref-p2d.yml", "ref-g2-timing.yml",
-         "ref-g2-firstblind.yml", "ref-g3-timing.yml", "ref-g3-firstblind.yml", "ref-p207a.yml", "ref-p207b.yml", "ref-p207c.yml", "ref-p207e.yml", "ref-p209.yml", "ref-p210.yml", "ref-p210b.yml", "ref-negzero.yml", "ref-negzero2.yml", "ref-negzero3.yml", "ref-p208.yml", "ref-p208-r4.yml", "ref-p208-run5.yml", "ref-p208-run6.yml", "ref-p208-run7.yml", "ref-g4body.yml", "ref-p213.yml", "ref-p207d.yml", "ref-p207m.yml", "ref-p207f.yml", "words-p207mf.yml", "ref-p207n.yml", "ref-p207o.yml",
+         "ref-g2-firstblind.yml", "ref-g3-timing.yml", "ref-g3-firstblind.yml", "ref-p207a.yml", "ref-p207b.yml", "ref-p207c.yml", "ref-p207e.yml", "ref-p209.yml", "ref-p210.yml", "ref-p210b.yml", "ref-negzero.yml", "ref-negzero2.yml", "ref-negzero3.yml", "ref-p208.yml", "ref-p208-r4.yml", "ref-p208-run5.yml", "ref-p208-run6.yml", "ref-p208-run7.yml", "ref-g4body.yml", "ref-p213.yml", "ref-p207d.yml", "ref-p207m.yml", "ref-p207f.yml", "words-p207mf.yml", "ref-p207n.yml", "ref-p207o.yml", "ref-p207q.yml",
          "ref-g4-firstblind.yml"}
 # Jobs inside gated workflows that are deliberately not on R2026b (evidence on old releases, no CPU gate).
 UNGATED_JOBS = {("ref-nm2.yml", "old")}
@@ -93,7 +93,7 @@ TRIAL = {"trial-p208.yml", "trial-p208-r4.yml", "trial-p208-run5.yml", "trial-p2
 LATE_STEPS = {name: tuple(f"{word} p213, part {part} (recorded after the gate, may fail)" for part in ("overflow", "unread", "side"))
               for name, word in (("ref-p213.yml", "Battery"), ("trial-p213.yml", "Trial"))}
 # The P2-07d workflows keep the CPU record and the gate's folder in provenance/ below the results folder, beside outputs/, and upload the whole folder.
-PROVENANCE = {"ref-p207d.yml", "trial-p207d.yml", "ref-p207m.yml", "ref-p207f.yml", "words-p207mf.yml", "ref-p207n.yml", "ref-p207o.yml", "trial-p207mf.yml"}
+PROVENANCE = {"ref-p207d.yml", "trial-p207d.yml", "ref-p207m.yml", "ref-p207f.yml", "words-p207mf.yml", "ref-p207n.yml", "ref-p207o.yml", "ref-p207q.yml", "trial-p207mf.yml"}
 LATE_KEEPS_OUT_OF = "results/p213-a"                             # the folder of the first upload, in the trial with -trial behind it
 RELEASE_CHECK = "addpath('gate'); graph_release_check(); rmpath('gate'); "
 
