@@ -25,7 +25,7 @@ env:
   MKL_NUM_THREADS: "1"
   OMP_NUM_THREADS: "1"
   P207_RUN: "${{ inputs.run }}"
-  P207_SEED: "${{ inputs.run == 'm' && '20261223' || inputs.run == 'f' && 'to be pinned' || 'trial' }}"
+  P207_SEED: "${{ inputs.run == 'm' && '20261223' || inputs.run == 'f' && 'd6b45975f7787d9b' || 'trial' }}"
   P207_DRAWS: "tools/draws_p207${{ inputs.run }}.json"
   P207_NAMES: "${{ inputs.names }}"
   P207_FOLD: "all"
