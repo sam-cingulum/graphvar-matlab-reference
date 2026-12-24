@@ -14,9 +14,9 @@ env:
   MKL_NUM_THREADS: "1"
   OMP_NUM_THREADS: "1"
   P207_RUN: "f"
-  P207_SEED: "to be pinned"
+  P207_SEED: "d6b45975f7787d9b"
   P207_DRAWS: "tools/draws_p207f.json"
-  P207_KIT: "to be pinned"
+  P207_KIT: "a75fdcea33f6e54b92c782c45de62021e238a06642f4cd408c0b9fe9eb01f93f"
   P207_FOLD: ""
   P207_MOST: "24"
 jobs:
